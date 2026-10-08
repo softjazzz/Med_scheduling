@@ -7,6 +7,7 @@ mutate them to construct invalid inputs.
 from __future__ import annotations
 
 import copy
+from datetime import date, timedelta
 from typing import Any
 
 
@@ -79,3 +80,32 @@ def base_problem(**overrides: Any) -> dict[str, Any]:
     }
     payload.update(overrides)
     return copy.deepcopy(payload)
+
+
+def rule(rule_id: str, template: str, params: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {
+        "id": rule_id,
+        "template": template,
+        "business_label": rule_id,
+        "params": params,
+        **extra,
+    }
+
+
+def validated(payload: dict[str, Any]) -> Any:
+    """Parse a payload and fail loudly if it is invalid."""
+    from nsched_engine.problem import parse_problem
+
+    parsed = parse_problem(payload)
+    assert parsed.problem is not None, parsed.issues
+    return parsed.problem
+
+
+def roster(start: str, rows: dict[str, str]) -> dict[tuple[str, date], str]:
+    """Build a roster from space-separated shift codes per staff, starting at ``start``."""
+    first = date.fromisoformat(start)
+    cells: dict[tuple[str, date], str] = {}
+    for staff_id, row in rows.items():
+        for offset, code in enumerate(row.split()):
+            cells[(staff_id, first + timedelta(days=offset))] = code
+    return cells
