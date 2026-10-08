@@ -1,0 +1,87 @@
+"""Problem fingerprint stability (S01 AC-04)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from factories import base_problem
+
+from nsched_engine.problem import fingerprint, parse_problem
+
+
+def fp(payload: dict[str, Any]) -> str:
+    parsed = parse_problem(payload)
+    assert parsed.problem is not None, parsed.issues
+    return fingerprint(parsed.problem)
+
+
+def test_fingerprint_format() -> None:
+    value = fp(base_problem())
+
+    assert value.startswith("sha256:") and len(value) == len("sha256:") + 64
+
+
+def test_fingerprint_ignores_order_of_set_like_collections() -> None:
+    a = base_problem()
+    b = base_problem()
+    b["shift_types"].reverse()
+    b["staff"].reverse()
+    b["staff"][0]["labels"] = list(reversed(b["staff"][0]["labels"] + ["mentor"]))
+    a["staff"][-1]["labels"] = a["staff"][-1]["labels"] + ["mentor"]
+    b["shift_types"][0]["tags"] = ["off"]  # same content, reversed list position only
+    a["rules"].append(
+        {
+            "id": "n-elig",
+            "template": "T03",
+            "business_label": "夜班资格",
+            "params": {"staff": {"labels_any": ["N1", "N2"]}, "shifts": {"codes": ["N"]}},
+        }
+    )
+    b["rules"].insert(
+        0,
+        {
+            "id": "n-elig",
+            "template": "T03",
+            "business_label": "夜班资格",
+            "params": {"shifts": {"codes": ["N"]}, "staff": {"labels_any": ["N2", "N1"]}},
+        },
+    )
+
+    assert fp(a) == fp(b)
+
+
+def test_fingerprint_fills_param_defaults() -> None:
+    explicit = base_problem()
+    explicit["rules"][0]["params"]["staff"] = {}
+    implicit = base_problem()
+
+    assert fp(explicit) == fp(implicit)
+
+
+def test_semantic_changes_change_the_fingerprint() -> None:
+    base = fp(base_problem())
+    variants: list[dict[str, Any]] = []
+
+    v = base_problem()
+    v["rules"][0]["params"]["min"] = 2
+    variants.append(v)
+
+    v = base_problem()
+    v["staff"][0]["labels"] = ["N4"]
+    variants.append(v)
+
+    v = base_problem()
+    v["shift_types"][0]["segments"] = [{"start": "07:30", "end": "16:00"}]
+    variants.append(v)
+
+    v = base_problem()
+    v["horizon"]["end"] = "2026-11-09"
+    variants.append(v)
+
+    v = base_problem()
+    v["fixed"] = [{"staff_id": "S01", "date": "2026-11-02", "shift_code": "A", "reason": "locked"}]
+    variants.append(v)
+
+    fingerprints = [fp(x) for x in variants]
+    assert base not in fingerprints
+    assert len(set(fingerprints)) == len(fingerprints)

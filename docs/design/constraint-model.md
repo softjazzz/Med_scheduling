@@ -44,8 +44,8 @@ ScheduleProblem（一次求解的完整输入，不可变，带指纹）
  ├─ Horizon            排班周期：起止日期、时区、节假日日历
  ├─ ShiftType[]        班种：时段 + 属性标签 + 工时 + 休息语义 + 院区
  ├─ Staff[]            人员：标签 + 人员池 + 在册窗口 + 长期不可用 + 个人参数
- ├─ Demand[]           需求：日期 × 班种选择器 × 人员选择器 × 人数
  ├─ RuleInstance[]     规则实例 = 约束模板 + 选择器 + 参数 + 优先级
+ │                     （业务层的"每班需求人数"在提交引擎前转换为 T02 覆盖规则实例）
  ├─ Fixed[]            锁定与已发布的班次（硬固定）
  ├─ Baseline?          重排时的基线班表
  └─ HistoryContext     上周期末尾若干天的班次 + 累计台账
@@ -80,6 +80,15 @@ ScheduleProblem（一次求解的完整输入，不可变，带指纹）
 
 个人例外（如暂时不上夜班）不放在人员字段里，统一作为规则实例存在规则记忆库中（PRD F14）。
 
+在册窗口和长期不可用是人员自身的属性，引擎**始终**执行（与 T01 一样不可关闭）：窗口外和不可用期间只能排 `rest` / `leave` 状态的班种。诊断中以 `staff.employment_window`、`staff.long_absence` 作为规则来源标识。
+
+### 3.4 时间语义
+
+- **时段**：`{start, end, day_offset}` 表示从"班次日期 + `day_offset` 天"的 `start` 开始；`end ≤ start` 表示跨零点，在次日 `end` 结束。时长必须大于 0；同一班种的各时段不得重叠。
+- **工作班必须有时段；**`rest` / `leave` 状态的班种没有时段，`paid_minutes` 为 0。
+- **窗口计数（T06）**：`rolling:N` 只检查完全落在周期内的窗口；`week`（ISO 周）和 `month` 在周期首尾可能不完整，此时 `max` 照常检查，`min` 只检查完整的窗口。
+- **在册窗口与计数**：人员不在册的日期不参与任何计数；`min` 只对该人员在整个窗口内都在册的窗口生效。
+
 ### 3.3 选择器 Selector
 
 所有规则通过三类选择器限定作用范围。选择器在编译前一次性解析为集合，求解器内部不做字符串匹配。
@@ -105,7 +114,7 @@ ScheduleProblem（一次求解的完整输入，不可变，带指纹）
 - `source_level`：`national` / `hospital` / `ward` / `personal`；
 - `business_label`。
 
-为支撑规则记忆（PRD F14），规则实例还带：`origin`、`utterance`（原话）、`evidence`、`valid_from` / `valid_until` / `review_at`、`confirmed_by` / `confirmed_at`、`reason_visibility`。**求解编译只读取已确认且在有效期内的实例**；其余字段只用于审计、解释和到期提醒，不参与求解。
+为支撑规则记忆（PRD F14），业务层保存的规则实例还带：`origin`、`utterance`（原话）、`evidence`、`valid_from` / `valid_until` / `review_at`、`confirmed_by` / `confirmed_at`、`reason_visibility`。业务层只把**已确认且在有效期内**的实例提交给引擎，并去掉这些记忆字段；引擎的输入模型里没有它们。
 
 | 模板 | 语义 | 主要参数 | 典型需求 |
 |---|---|---|---|
@@ -129,7 +138,7 @@ ScheduleProblem（一次求解的完整输入，不可变，带指纹）
 - **T05 Transition**
   - 两两禁止：编译为 `x[p,d,a] + x[p,d+1,b] ≤ 1`。
   - `min_rest_hours`：**编译前**根据班种时段，静态算出"休息不足的班种对"，再转为禁止对。默认采用自然日语义（决策 D1：两种语义都支持，默认自然日），求解代价不变。
-  - 多日序列（如 `夜 → 夜下 → 休`）：用 CP-SAT `AddAutomaton` 表达；状态数通常 < 10，规模可控。
+  - 多日序列（如 `夜 → 夜下 → 休`，即 `steps = [S0, S1, S2]`）：对每名人员每天建一个指示变量 `b[d] = d 天的班属于 S0`，然后对每个 `i ≥ 1` 加约束 `b[d] → d+i 天的班属于 Si`。这是线性的蕴含约束，比自动机简单，也便于诊断。序列在周期末尾被截断时，只约束周期内的部分。
 - **T06 Counter / T07 RunLength**：滑动窗口线性求和；最短连续长度用"起始指示变量"建模。窗口跨越周期起点时，从 `HistoryContext` 取上周期末尾已确定的班次作为常量。
 - **T08 Pairing**
   - `apart`：`x[a,d,s] + x[b,d,s] ≤ 1`。

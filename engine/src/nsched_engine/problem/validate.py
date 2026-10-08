@@ -1,0 +1,357 @@
+"""Two-stage problem validation (S01 AC-01, AC-02).
+
+Stage 1 (structure) is pydantic parsing; all structural errors are returned
+together. Stage 2 (semantics) runs only when stage 1 passes and also returns all
+of its issues together.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, cast
+
+from pydantic import ValidationError
+from pydantic_core import ErrorDetails
+
+from nsched_engine.problem.issues import IssueCode, ProblemIssue, join_path
+from nsched_engine.problem.models import (
+    DateRange,
+    DateSelector,
+    EngineModel,
+    Fixed,
+    Horizon,
+    RuleInstance,
+    ScheduleProblem,
+    ShiftSelector,
+    ShiftType,
+    Staff,
+    StaffSelector,
+)
+from nsched_engine.selectors import resolve_dates, resolve_shifts, resolve_staff
+from nsched_engine.templates.params import (
+    PARAM_ADAPTERS,
+    RAW_SELECTOR_FIELDS,
+    SUPPORTED_PRIORITIES,
+    Selector,
+    TemplateParams,
+)
+
+MAX_HORIZON_DAYS = 62
+
+_OUT_OF_RANGE_ERRORS = frozenset(
+    {
+        "greater_than",
+        "greater_than_equal",
+        "less_than",
+        "less_than_equal",
+        "too_short",
+        "too_long",
+        "param_out_of_range",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ValidatedProblem:
+    """A problem that passed both validation stages, with typed rule params."""
+
+    model: ScheduleProblem
+    params: Mapping[str, TemplateParams]
+
+    @property
+    def horizon(self) -> Horizon:
+        return self.model.horizon
+
+    @property
+    def shift_types(self) -> tuple[ShiftType, ...]:
+        return self.model.shift_types
+
+    @property
+    def staff(self) -> tuple[Staff, ...]:
+        return self.model.staff
+
+    @property
+    def rules(self) -> tuple[RuleInstance, ...]:
+        return self.model.rules
+
+    @property
+    def fixed(self) -> tuple[Fixed, ...]:
+        return self.model.fixed
+
+
+@dataclass(frozen=True)
+class ParseResult:
+    problem: ValidatedProblem | None
+    issues: tuple[ProblemIssue, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return self.problem is not None
+
+
+def parse_problem(data: Mapping[str, Any]) -> ParseResult:
+    try:
+        model = ScheduleProblem.model_validate(data)
+    except ValidationError as exc:
+        return ParseResult(None, tuple(_schema_issues(exc.errors(), "")))
+    checker = _SemanticChecker(model)
+    params = checker.run()
+    if checker.issues:
+        return ParseResult(None, tuple(checker.issues))
+    return ParseResult(ValidatedProblem(model, params))
+
+
+def _schema_issues(errors: Iterable[ErrorDetails], prefix: str) -> Iterable[ProblemIssue]:
+    for err in errors:
+        yield ProblemIssue(IssueCode.SCHEMA_INVALID, join_path(prefix, err["loc"]), err["msg"])
+
+
+def _param_issues(errors: Iterable[ErrorDetails], prefix: str) -> Iterable[ProblemIssue]:
+    for err in errors:
+        code = (
+            IssueCode.PARAM_OUT_OF_RANGE
+            if err["type"] in _OUT_OF_RANGE_ERRORS
+            else IssueCode.PARAM_INVALID
+        )
+        yield ProblemIssue(code, join_path(prefix, err["loc"]), err["msg"])
+
+
+@dataclass
+class _SemanticChecker:
+    model: ScheduleProblem
+    issues: list[ProblemIssue] = field(default_factory=list)
+
+    def add(self, code: IssueCode, path: str, message: str) -> None:
+        self.issues.append(ProblemIssue(code, path, message))
+
+    def run(self) -> dict[str, TemplateParams]:
+        m = self.model
+        self.horizon_ok = self._check_horizon(m.horizon)
+        self.shift_codes = {s.code for s in m.shift_types}
+        self.staff_ids = {s.id for s in m.staff}
+        self.labels = {label for s in m.staff for label in s.labels}
+        self.pools = {pool for s in m.staff for pool in s.pools}
+        self.tags = {tag for s in m.shift_types for tag in s.tags}
+        self.sites = {s.site for s in m.shift_types if s.site is not None}
+        self._check_shift_types(m.shift_types)
+        self._check_staff(m.staff)
+        params = self._check_rules(m.rules)
+        self._check_fixed(m.fixed)
+        return params
+
+    # -- horizon ---------------------------------------------------------------
+
+    def _check_horizon(self, horizon: Horizon) -> bool:
+        if horizon.end < horizon.start:
+            self.add(IssueCode.DATE_RANGE_INVERTED, "horizon", "horizon end is before start")
+            return False
+        days = (horizon.end - horizon.start).days + 1
+        if days > MAX_HORIZON_DAYS:
+            self.add(
+                IssueCode.HORIZON_TOO_LONG,
+                "horizon",
+                f"horizon has {days} days; at most {MAX_HORIZON_DAYS} are allowed",
+            )
+            return False
+        return True
+
+    def _in_horizon(self, day: Any) -> bool:
+        h = self.model.horizon
+        return h.start <= day <= h.end
+
+    # -- shift types -------------------------------------------------------------
+
+    def _check_shift_types(self, shift_types: Sequence[ShiftType]) -> None:
+        seen: set[str] = set()
+        for i, shift in enumerate(shift_types):
+            base = f"shift_types[{i}]"
+            if shift.code in seen:
+                self.add(IssueCode.DUPLICATE_SHIFT_CODE, f"{base}.code", f"duplicate {shift.code}")
+            seen.add(shift.code)
+            if shift.state == "work" and not shift.segments:
+                self.add(IssueCode.SHIFT_STATE_MISMATCH, base, "work shifts need segments")
+            if shift.state != "work" and (shift.segments or shift.paid_minutes):
+                self.add(
+                    IssueCode.SHIFT_STATE_MISMATCH,
+                    base,
+                    "rest/leave shifts must have no segments and no paid minutes",
+                )
+            spans: list[tuple[int, int] | None] = []
+            for j, seg in enumerate(shift.segments):
+                if seg.start == seg.end:
+                    self.add(IssueCode.SEGMENT_ZERO_LENGTH, f"{base}.segments[{j}]", "zero-length")
+                    spans.append(None)
+                    continue
+                span = seg.absolute_minutes()
+                for k, other in enumerate(spans):
+                    if other is not None and span[0] < other[1] and other[0] < span[1]:
+                        self.add(
+                            IssueCode.SEGMENT_OVERLAP,
+                            f"{base}.segments[{j}]",
+                            f"overlaps segments[{k}]",
+                        )
+                        break
+                spans.append(span)
+
+    # -- staff ---------------------------------------------------------------------
+
+    def _check_staff(self, staff: Sequence[Staff]) -> None:
+        seen: set[str] = set()
+        for i, member in enumerate(staff):
+            base = f"staff[{i}]"
+            if member.id in seen:
+                self.add(IssueCode.DUPLICATE_STAFF_ID, f"{base}.id", f"duplicate {member.id}")
+            seen.add(member.id)
+            if (
+                member.employment_start is not None
+                and member.employment_end is not None
+                and member.employment_end < member.employment_start
+            ):
+                self.add(IssueCode.DATE_RANGE_INVERTED, base, "employment window is inverted")
+            for k, absence in enumerate(member.long_absences):
+                self._check_range(absence, f"{base}.long_absences[{k}]", within_horizon=False)
+
+    def _check_range(self, rng: DateRange, path: str, *, within_horizon: bool) -> None:
+        if rng.end < rng.start:
+            self.add(IssueCode.DATE_RANGE_INVERTED, path, "range end is before start")
+        elif (
+            within_horizon
+            and self.horizon_ok
+            and not (self._in_horizon(rng.start) and self._in_horizon(rng.end))
+        ):
+            self.add(IssueCode.DATE_OUT_OF_HORIZON, path, "range must lie within the horizon")
+
+    # -- rules ---------------------------------------------------------------------
+
+    def _check_rules(self, rules: Sequence[RuleInstance]) -> dict[str, TemplateParams]:
+        parsed: dict[str, TemplateParams] = {}
+        seen: set[str] = set()
+        for i, rule in enumerate(rules):
+            base = f"rules[{i}]"
+            if rule.id in seen:
+                self.add(IssueCode.DUPLICATE_RULE_ID, f"{base}.id", f"duplicate {rule.id}")
+            seen.add(rule.id)
+            if rule.priority not in SUPPORTED_PRIORITIES:
+                self.add(
+                    IssueCode.UNSUPPORTED_PRIORITY,
+                    f"{base}.priority",
+                    f"priority {rule.priority} is not supported yet",
+                )
+            adapter = PARAM_ADAPTERS.get(rule.template)
+            if adapter is None:
+                self.add(
+                    IssueCode.UNSUPPORTED_TEMPLATE,
+                    f"{base}.template",
+                    f"template {rule.template} is not supported",
+                )
+                continue
+            prefix = f"{base}.params"
+            try:
+                params = adapter.validate_python(rule.params)
+            except ValidationError as exc:
+                self.issues.extend(_param_issues(exc.errors(), prefix))
+                self._check_raw_selectors(rule.template, rule.params, prefix)
+                continue
+            refs_ok = True
+            for name, selector in params.selectors():
+                refs_ok &= self._check_selector_refs(selector, f"{prefix}.{name}")
+            ranges = getattr(params, "ranges", ())
+            for k, rng in enumerate(ranges):
+                self._check_range(rng, f"{prefix}.ranges[{k}]", within_horizon=False)
+            if refs_ok and self.horizon_ok and not rule.allow_empty:
+                for name, selector in params.selectors():
+                    self._check_not_empty(selector, f"{prefix}.{name}")
+            parsed[rule.id] = params
+        return parsed
+
+    def _check_raw_selectors(self, template: str, raw: Mapping[str, Any], prefix: str) -> None:
+        for name, model_type in RAW_SELECTOR_FIELDS.get(template, {}).items():
+            value = raw.get(name)
+            if value is None:
+                continue
+            try:
+                selector = model_type.model_validate(value)
+            except ValidationError:
+                continue  # already reported by the params schema
+            self._check_selector_refs(cast(Selector, selector), f"{prefix}.{name}")
+
+    def _check_selector_refs(self, selector: EngineModel, path: str) -> bool:
+        before = len(self.issues)
+        if isinstance(selector, StaffSelector):
+            for attr in ("ids", "exclude_ids"):
+                self._unknown(
+                    getattr(selector, attr),
+                    self.staff_ids,
+                    IssueCode.UNKNOWN_STAFF,
+                    f"{path}.{attr}",
+                )
+            for attr in ("labels_any", "labels_all"):
+                self._unknown(
+                    getattr(selector, attr), self.labels, IssueCode.UNKNOWN_LABEL, f"{path}.{attr}"
+                )
+            self._unknown(
+                selector.pools_any, self.pools, IssueCode.UNKNOWN_POOL, f"{path}.pools_any"
+            )
+        elif isinstance(selector, ShiftSelector):
+            self._unknown(
+                selector.codes, self.shift_codes, IssueCode.UNKNOWN_SHIFT, f"{path}.codes"
+            )
+            self._unknown(selector.tags_any, self.tags, IssueCode.UNKNOWN_TAG, f"{path}.tags_any")
+            self._unknown(selector.sites, self.sites, IssueCode.UNKNOWN_SITE, f"{path}.sites")
+        elif isinstance(selector, DateSelector):
+            if selector.range is not None:
+                self._check_range(selector.range, f"{path}.range", within_horizon=True)
+            if selector.dates is not None and self.horizon_ok:
+                outside = sorted(d for d in selector.dates if not self._in_horizon(d))
+                if outside:
+                    self.add(
+                        IssueCode.DATE_OUT_OF_HORIZON,
+                        f"{path}.dates",
+                        f"outside horizon: {', '.join(d.isoformat() for d in outside)}",
+                    )
+        return len(self.issues) == before
+
+    def _unknown(
+        self, values: frozenset[str] | None, known: set[str], code: IssueCode, path: str
+    ) -> None:
+        if values is None:
+            return
+        missing = sorted(values - known)
+        if missing:
+            self.add(code, path, f"unknown: {', '.join(missing)}")
+
+    def _check_not_empty(self, selector: EngineModel, path: str) -> None:
+        if isinstance(selector, StaffSelector):
+            empty = not resolve_staff(selector, self.model)
+        elif isinstance(selector, ShiftSelector):
+            empty = not resolve_shifts(selector, self.model)
+        elif isinstance(selector, DateSelector):
+            empty = not resolve_dates(selector, self.model)
+        else:  # pragma: no cover - exhaustive over selector types
+            return
+        if empty:
+            self.add(
+                IssueCode.EMPTY_SELECTION,
+                path,
+                "selector matches nothing; set allow_empty if intended",
+            )
+
+    # -- fixed ---------------------------------------------------------------------
+
+    def _check_fixed(self, fixed: Sequence[Fixed]) -> None:
+        seen: set[tuple[str, Any]] = set()
+        for i, cell in enumerate(fixed):
+            base = f"fixed[{i}]"
+            if cell.staff_id not in self.staff_ids:
+                self.add(IssueCode.UNKNOWN_STAFF, f"{base}.staff_id", f"unknown {cell.staff_id}")
+            if cell.shift_code not in self.shift_codes:
+                self.add(
+                    IssueCode.UNKNOWN_SHIFT, f"{base}.shift_code", f"unknown {cell.shift_code}"
+                )
+            if self.horizon_ok and not self._in_horizon(cell.date):
+                self.add(IssueCode.DATE_OUT_OF_HORIZON, f"{base}.date", "outside horizon")
+            key = (cell.staff_id, cell.date)
+            if key in seen:
+                self.add(IssueCode.DUPLICATE_FIXED, base, "cell is fixed more than once")
+            seen.add(key)

@@ -1,0 +1,85 @@
+"""Resolve selectors to concrete sets (constraint model 3.3).
+
+Resolution happens once before compilation; the solver never matches strings.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import date, timedelta
+from typing import Protocol
+
+from nsched_engine.problem.models import (
+    DateSelector,
+    Horizon,
+    ShiftSelector,
+    ShiftType,
+    Staff,
+    StaffSelector,
+)
+
+
+class HasEntities(Protocol):
+    @property
+    def horizon(self) -> Horizon: ...
+
+    @property
+    def shift_types(self) -> Sequence[ShiftType]: ...
+
+    @property
+    def staff(self) -> Sequence[Staff]: ...
+
+
+def horizon_dates(horizon: Horizon) -> tuple[date, ...]:
+    days = (horizon.end - horizon.start).days
+    return tuple(horizon.start + timedelta(days=i) for i in range(days + 1))
+
+
+def resolve_staff(selector: StaffSelector, problem: HasEntities) -> frozenset[str]:
+    selected: set[str] = set()
+    for member in problem.staff:
+        if selector.ids is not None and member.id not in selector.ids:
+            continue
+        if selector.labels_any is not None and not (member.labels & selector.labels_any):
+            continue
+        if selector.labels_all is not None and not (selector.labels_all <= member.labels):
+            continue
+        if selector.pools_any is not None and not (member.pools & selector.pools_any):
+            continue
+        if member.id in selector.exclude_ids:
+            continue
+        selected.add(member.id)
+    return frozenset(selected)
+
+
+def resolve_shifts(selector: ShiftSelector, problem: HasEntities) -> frozenset[str]:
+    selected: set[str] = set()
+    for shift in problem.shift_types:
+        if selector.codes is not None and shift.code not in selector.codes:
+            continue
+        if selector.tags_any is not None and not (shift.tags & selector.tags_any):
+            continue
+        if selector.states is not None and shift.state not in selector.states:
+            continue
+        if selector.sites is not None and shift.site not in selector.sites:
+            continue
+        selected.add(shift.code)
+    return frozenset(selected)
+
+
+def resolve_dates(selector: DateSelector, problem: HasEntities) -> tuple[date, ...]:
+    holidays = problem.horizon.holidays
+    selected: list[date] = []
+    for day in horizon_dates(problem.horizon):
+        if selector.range is not None and not selector.range.contains(day):
+            continue
+        if selector.dates is not None and day not in selector.dates:
+            continue
+        if selector.weekdays is not None and day.weekday() not in selector.weekdays:
+            continue
+        if selector.holidays is True and day not in holidays:
+            continue
+        if selector.holidays is False and day in holidays:
+            continue
+        selected.append(day)
+    return tuple(selected)

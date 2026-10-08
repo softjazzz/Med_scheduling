@@ -1,0 +1,57 @@
+"""Stable problem fingerprint (S01 AC-04).
+
+Set-like collections are sorted and rule params are dumped from their typed,
+default-filled form, so only semantic changes alter the fingerprint.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import TYPE_CHECKING, Any
+
+from nsched_engine.templates.params import PARAM_ADAPTERS
+
+if TYPE_CHECKING:
+    from nsched_engine.problem.validate import ValidatedProblem
+
+
+def canonical(problem: ValidatedProblem) -> dict[str, Any]:
+    model = problem.model
+    shift_types = []
+    for shift in sorted(model.shift_types, key=lambda s: s.code):
+        dumped = shift.model_dump(mode="json")
+        dumped["segments"] = sorted(dumped["segments"], key=lambda s: (s["day_offset"], s["start"]))
+        shift_types.append(dumped)
+    staff = []
+    for member in sorted(model.staff, key=lambda s: s.id):
+        dumped = member.model_dump(mode="json")
+        dumped["long_absences"] = sorted(
+            dumped["long_absences"], key=lambda r: (r["start"], r["end"])
+        )
+        staff.append(dumped)
+    rules = []
+    for rule in sorted(model.rules, key=lambda r: r.id):
+        dumped = rule.model_dump(mode="json")
+        params = problem.params[rule.id]
+        dumped["params"] = PARAM_ADAPTERS[rule.template].dump_python(params, mode="json")
+        rules.append(dumped)
+    fixed = sorted(
+        (cell.model_dump(mode="json") for cell in model.fixed),
+        key=lambda c: (c["staff_id"], c["date"]),
+    )
+    return {
+        "schema_version": model.schema_version,
+        "horizon": model.horizon.model_dump(mode="json"),
+        "shift_types": shift_types,
+        "staff": staff,
+        "rules": rules,
+        "fixed": fixed,
+    }
+
+
+def fingerprint(problem: ValidatedProblem) -> str:
+    payload = json.dumps(
+        canonical(problem), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
