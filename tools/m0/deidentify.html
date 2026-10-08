@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 禁止一切网络访问：脚本和样式只能是本文件内联的，不能连接任何服务器。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>班表脱敏工具</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1f2328; --muted: #5f6670; --line: #d9dcdf;
+    --accent: #1f6feb; --accent-text: #ffffff; --warn-bg: #fff4e5; --warn: #8a4b00;
+    --ok-bg: #e9f7ef; --ok: #116329; --code-bg: #eef2f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15181c; --panel: #1d2126; --text: #e6e8eb; --muted: #9aa3ad; --line: #343a42;
+      --accent: #4c8dff; --accent-text: #0b0d10; --warn-bg: #3a2a12; --warn: #ffcf8a;
+      --ok-bg: #12301f; --ok: #7ee2a8; --code-bg: #262c34;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.6 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  p { margin: 6px 0; }
+  .muted { color: var(--muted); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+            padding: 16px; margin-top: 16px; }
+  .notice { background: var(--ok-bg); color: var(--ok); border-radius: 8px; padding: 10px 12px; }
+  .warn { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  label { cursor: pointer; }
+  select, textarea, input[type=text] { font: inherit; color: var(--text); background: var(--bg);
+            border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  textarea { width: 100%; min-height: 90px; }
+  button { font: inherit; border: 1px solid var(--accent); background: var(--accent);
+           color: var(--accent-text); border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 24px; text-align: center; }
+  #drop.over { border-color: var(--accent); }
+  .cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; }
+  .table-wrap { overflow: auto; max-height: 420px; border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid var(--line); padding: 3px 7px; white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--panel); }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  ol { padding-left: 20px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>班表脱敏工具</h1>
+  <p class="muted">把真实班表中的姓名换成代号、删除敏感信息，再发给开发团队。</p>
+  <p class="notice"><strong>数据不会离开你的电脑。</strong>本页面在浏览器里本地运行，并且被设置为禁止连接任何网络。你也可以先断开网络再使用，效果完全一样。</p>
+
+  <section>
+    <h2>第 1 步：导入班表</h2>
+    <div id="drop">
+      <p>把 Excel（.xlsx）或 CSV 文件拖到这里，或者
+        <label><u>点击选择文件</u><input id="file" type="file" accept=".xlsx,.csv,.txt" class="hidden"></label></p>
+      <p class="muted">不支持旧版 .xls：请先在 Excel 里"另存为" .xlsx。</p>
+    </div>
+    <p style="margin-top:12px">也可以在 Excel 里选中整张表复制，直接粘贴到下面：</p>
+    <textarea id="paste" placeholder="在这里粘贴从 Excel 复制的内容"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="usePaste" class="secondary">使用粘贴的内容</button>
+      <span id="sheetBox" class="hidden">工作表：<select id="sheet"></select></span>
+      <label><input id="dateConv" type="checkbox" checked> 把 Excel 日期序号转换为日期</label>
+    </div>
+    <p id="loadInfo" class="muted"></p>
+  </section>
+
+  <section id="step2" class="hidden">
+    <h2>第 2 步：设置脱敏方式</h2>
+    <div class="row">
+      <span>姓名所在的列：<select id="nameCol"></select></span>
+      <span>表头在第 <select id="headerRow"></select> 行</span>
+    </div>
+    <p style="margin-top:12px">其他位置可能出现、但不在姓名列里的姓名（如带教老师、已调走的同事），每行一个：</p>
+    <textarea id="extraNames" placeholder="例如：&#10;王小红&#10;李主任"></textarea>
+    <p style="margin-top:12px">要整列删除的列（工号、电话、请假原因、备注等）：</p>
+    <div id="dropCols" class="cols"></div>
+    <div class="row" style="margin-top:12px">
+      <label><input id="scrubIds" type="checkbox" checked> 清除手机号、身份证号等号码</label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="run">生成脱敏结果</button>
+    </div>
+  </section>
+
+  <section id="step3" class="hidden">
+    <h2>第 3 步：检查并下载</h2>
+    <p id="summary"></p>
+    <div id="residual" class="warn hidden"></div>
+    <div class="table-wrap" style="margin-top:12px"><table id="preview"></table></div>
+    <div class="row" style="margin-top:12px">
+      <button id="dlData">下载脱敏班表（发给开发团队）</button>
+      <button id="dlMap" class="secondary">下载姓名对照表（自己保存，请勿外发）</button>
+    </div>
+    <ol class="muted" style="margin-top:12px">
+      <li>请逐行看一遍预览，确认没有残留的姓名、电话或请假原因。</li>
+      <li>姓名对照表只在你自己这里保存，用于以后核对；<strong>不要</strong>发给任何人。</li>
+      <li>只把"脱敏班表"文件发给开发团队。</li>
+    </ol>
+  </section>
+</main>
+
+<script>
+"use strict";
+(() => {
+  // ---------------------------------------------------------------- state
+  let workbook = null;   // { sheets: [{ name, rows: string[][] }] }
+  let rows = [];         // current sheet as string[][]
+  let result = null;     // { rows, mapping: [[name, code]], dropped: [...] }
+
+  const $ = (id) => document.getElementById(id);
+
+  // ---------------------------------------------------------------- zip (.xlsx)
+  async function inflateRaw(bytes) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+
+  async function unzip(buffer) {
+    const view = new DataView(buffer);
+    const bytes = new Uint8Array(buffer);
+    let eocd = -1;
+    for (let i = buffer.byteLength - 22; i >= Math.max(0, buffer.byteLength - 65557); i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error("不是有效的 .xlsx 文件");
+    const count = view.getUint16(eocd + 10, true);
+    let ptr = view.getUint32(eocd + 16, true);
+    const files = new Map();
+    const decoder = new TextDecoder("utf-8");
+    for (let n = 0; n < count; n++) {
+      if (view.getUint32(ptr, true) !== 0x02014b50) throw new Error("压缩目录损坏");
+      const method = view.getUint16(ptr + 10, true);
+      const compSize = view.getUint32(ptr + 20, true);
+      const nameLen = view.getUint16(ptr + 28, true);
+      const extraLen = view.getUint16(ptr + 30, true);
+      const commentLen = view.getUint16(ptr + 32, true);
+      const localOffset = view.getUint32(ptr + 42, true);
+      const name = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+      files.set(name, { method, compSize, localOffset });
+      ptr += 46 + nameLen + extraLen + commentLen;
+    }
+    return async (name) => {
+      const entry = files.get(name);
+      if (!entry) return null;
+      const off = entry.localOffset;
+      const start = off + 30 + view.getUint16(off + 26, true) + view.getUint16(off + 28, true);
+      const data = bytes.subarray(start, start + entry.compSize);
+      const raw = entry.method === 0 ? data : await inflateRaw(data);
+      return decoder.decode(raw);
+    };
+  }
+
+  function colIndex(ref) {
+    const letters = ref.match(/^[A-Z]+/)[0];
+    let n = 0;
+    for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+    return n - 1;
+  }
+
+  function excelDate(serial) {
+    const ms = Math.round((serial - 25569) * 86400000);
+    const d = new Date(ms);
+    const p = (x) => String(x).padStart(2, "0");
+    return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
+  }
+
+  async function readXlsx(buffer) {
+    const read = await unzip(buffer);
+    const parse = (xml) => new DOMParser().parseFromString(xml, "application/xml");
+    const shared = [];
+    const ssXml = await read("xl/sharedStrings.xml");
+    if (ssXml) {
+      for (const si of parse(ssXml).getElementsByTagName("si")) {
+        shared.push(Array.from(si.getElementsByTagName("t")).map((t) => t.textContent).join(""));
+      }
+    }
+    const wb = parse(await read("xl/workbook.xml"));
+    const rels = parse(await read("xl/_rels/workbook.xml.rels"));
+    const target = {};
+    for (const r of rels.getElementsByTagName("Relationship")) {
+      target[r.getAttribute("Id")] = r.getAttribute("Target");
+    }
+    const sheets = [];
+    for (const s of wb.getElementsByTagName("sheet")) {
+      const rid = s.getAttribute("r:id") ||
+        s.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+      let path = target[rid] || "";
+      path = path.startsWith("/") ? path.slice(1) : "xl/" + path.replace(/^\.\//, "");
+      const xml = await read(path);
+      if (!xml) continue;
+      const out = [];
+      for (const row of parse(xml).getElementsByTagName("row")) {
+        const r = Number(row.getAttribute("r")) - 1;
+        out[r] = out[r] || [];
+        for (const c of row.getElementsByTagName("c")) {
+          const ref = c.getAttribute("r");
+          const type = c.getAttribute("t");
+          const v = c.getElementsByTagName("v")[0];
+          let value = "";
+          if (type === "s" && v) value = shared[Number(v.textContent)] ?? "";
+          else if (type === "inlineStr") {
+            value = Array.from(c.getElementsByTagName("t")).map((t) => t.textContent).join("");
+          } else if (v) value = v.textContent;
+          if (type !== "s" && type !== "inlineStr" && type !== "str" && type !== "b" &&
+              $("dateConv").checked && /^\d{5}(\.\d+)?$/.test(value)) {
+            const num = Number(value);
+            if (num >= 36526 && num <= 73051) value = excelDate(num); // 2000-01-01 .. 2099-12-31
+          }
+          out[r][colIndex(ref)] = value;
+        }
+      }
+      sheets.push({ name: s.getAttribute("name"), rows: normalise(out) });
+    }
+    return { sheets };
+  }
+
+  // ---------------------------------------------------------------- csv / tsv
+  function decodeText(buffer) {
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(buffer); }
+    catch { return new TextDecoder("gbk").decode(buffer); }
+  }
+
+  function parseDelimited(text) {
+    text = text.replace(/^﻿/, "");
+    const firstLine = text.split(/\r?\n/, 1)[0];
+    const delim = (firstLine.match(/\t/g) || []).length > (firstLine.match(/,/g) || []).length ? "\t" : ",";
+    const out = [];
+    let row = [], cell = "", quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quoted) {
+        if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else cell += ch;
+      } else if (ch === '"' && cell === "") quoted = true;
+      else if (ch === delim) { row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && text[i + 1] === "\n") i++;
+        row.push(cell); out.push(row); row = []; cell = "";
+      } else cell += ch;
+    }
+    if (cell !== "" || row.length) { row.push(cell); out.push(row); }
+    return normalise(out);
+  }
+
+  function normalise(raw) {
+    const width = Math.max(0, ...raw.map((r) => (r ? r.length : 0)));
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const r = raw[i] || [];
+      out.push(Array.from({ length: width }, (_, j) => (r[j] == null ? "" : String(r[j]).trim())));
+    }
+    while (out.length && out[out.length - 1].every((c) => c === "")) out.pop();
+    return out;
+  }
+
+  // ---------------------------------------------------------------- loading
+  async function loadFile(file) {
+    try {
+      const buffer = await file.arrayBuffer();
+      if (/\.xlsx$/i.test(file.name)) workbook = await readXlsx(buffer);
+      else if (/\.xls$/i.test(file.name)) throw new Error("不支持旧版 .xls，请在 Excel 里另存为 .xlsx");
+      else workbook = { sheets: [{ name: file.name, rows: parseDelimited(decodeText(buffer)) }] };
+      showWorkbook(`已读取：${file.name}`);
+    } catch (err) {
+      $("loadInfo").textContent = `读取失败：${err.message}`;
+    }
+  }
+
+  function loadText(text) {
+    workbook = { sheets: [{ name: "粘贴的内容", rows: parseDelimited(text) }] };
+    showWorkbook("已读取粘贴的内容");
+  }
+
+  function showWorkbook(message) {
+    const select = $("sheet");
+    select.innerHTML = "";
+    workbook.sheets.forEach((s, i) => select.add(new Option(`${s.name}（${s.rows.length} 行）`, i)));
+    $("sheetBox").classList.toggle("hidden", workbook.sheets.length < 2);
+    $("loadInfo").textContent = message;
+    selectSheet(0);
+  }
+
+  function selectSheet(i) {
+    rows = workbook.sheets[i].rows;
+    if (!rows.length) { $("loadInfo").textContent = "这张表是空的"; return; }
+    const headerSel = $("headerRow");
+    headerSel.innerHTML = "";
+    for (let r = 0; r < Math.min(10, rows.length); r++) headerSel.add(new Option(String(r + 1), r));
+    headerSel.value = String(guessHeaderRow());
+    refreshColumns();
+    $("step2").classList.remove("hidden");
+    $("step3").classList.add("hidden");
+  }
+
+  const NAME_RE = /^[一-龥·]{2,4}$/;
+  const SENSITIVE = /工号|编号|电话|手机|身份证|证件|住址|地址|备注|原因|事由|病|诊断|邮箱|微信/;
+
+  function guessHeaderRow() {
+    for (let r = 0; r < Math.min(10, rows.length); r++) {
+      if (rows[r].filter((c) => c !== "").length >= Math.max(2, rows[0].length / 2)) return r;
+    }
+    return 0;
+  }
+
+  function header(c) {
+    const h = rows[Number($("headerRow").value)][c];
+    return h ? `${h}（第 ${c + 1} 列）` : `第 ${c + 1} 列`;
+  }
+
+  function refreshColumns() {
+    const width = rows[0].length;
+    const hr = Number($("headerRow").value);
+    const nameSel = $("nameCol");
+    nameSel.innerHTML = "";
+    let best = 0, bestScore = -1;
+    for (let c = 0; c < width; c++) {
+      nameSel.add(new Option(header(c), c));
+      const score = rows.slice(hr + 1).filter((r) => NAME_RE.test(r[c])).length;
+      if (score > bestScore) { best = c; bestScore = score; }
+    }
+    nameSel.value = String(best);
+    const box = $("dropCols");
+    box.innerHTML = "";
+    for (let c = 0; c < width; c++) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = String(c);
+      input.checked = SENSITIVE.test(rows[hr][c] || "");
+      label.append(input, " ", header(c));
+      box.append(label);
+    }
+  }
+
+  // ---------------------------------------------------------------- de-identification
+  const PATTERNS = [
+    [/1[3-9]\d{9}/g, "[已删除号码]"],
+    [/\d{17}[\dXx]/g, "[已删除证件号]"],
+    [/\d{15}/g, "[已删除证件号]"],
+  ];
+  const HEALTH = /孕|产假|产检|哺乳|流产|病|疾|手术|住院|治疗|化疗|抑郁|焦虑|心理|诊断|服药|体检异常|隔离|感染/;
+  const SURNAMES = "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤";
+
+  function deidentify() {
+    const hr = Number($("headerRow").value);
+    const nameCol = Number($("nameCol").value);
+    const drop = new Set(Array.from($("dropCols").querySelectorAll("input:checked")).map((i) => Number(i.value)));
+    drop.delete(nameCol);
+
+    const mapping = new Map();
+    const add = (name) => {
+      name = name.trim();
+      if (name && !mapping.has(name)) mapping.set(name, `S${String(mapping.size + 1).padStart(3, "0")}`);
+    };
+    for (const r of rows.slice(hr + 1)) add(r[nameCol]);
+    $("extraNames").value.split(/\r?\n/).forEach(add);
+
+    const names = Array.from(mapping.keys()).sort((a, b) => b.length - a.length);
+    const replaceNames = (text) => {
+      if (mapping.has(text)) return mapping.get(text);
+      for (const n of names) if (n.length >= 2 && text.includes(n)) text = text.split(n).join(mapping.get(n));
+      return text;
+    };
+    const scrub = (text) => {
+      if (!$("scrubIds").checked) return text;
+      for (const [re, rep] of PATTERNS) text = text.replace(re, rep);
+      return text;
+    };
+
+    const out = rows.map((r, i) => r
+      .map((cell, c) => (drop.has(c) ? null : (i < hr ? scrub(cell) : scrub(replaceNames(cell)))))
+      .filter((cell) => cell !== null));
+    // Header row: names never appear there, but numbers might.
+    const residual = new Set();
+    const nameLike = new RegExp(`[${SURNAMES}][\\u4e00-\\u9fa5]{1,2}`, "g");
+    for (const r of out.slice(hr + 1)) {
+      for (const cell of r) {
+        if (/^S\d{3}$/.test(cell)) continue;
+        for (const m of cell.match(nameLike) || []) residual.add(m);
+      }
+    }
+    const health = [];
+    out.slice(hr + 1).forEach((r, i) => r.forEach((cell) => {
+      if (HEALTH.test(cell)) health.push(`第 ${hr + i + 2} 行：${cell}`);
+    }));
+    result = {
+      health: health.slice(0, 20),
+      rows: out,
+      mapping: Array.from(mapping.entries()),
+      dropped: Array.from(drop).map((c) => header(c)),
+      residual: Array.from(residual).slice(0, 40),
+    };
+    render();
+  }
+
+  function esc(text) {
+    return text.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+  }
+
+  function render() {
+    $("summary").textContent =
+      `已把 ${result.mapping.length} 个姓名替换为代号` +
+      (result.dropped.length ? `，删除了 ${result.dropped.length} 列：${result.dropped.join("、")}` : "，没有删除列") + "。";
+    const residual = $("residual");
+    const notes = [];
+    if (result.health.length) {
+      notes.push(`<strong>发现可能涉及健康、孕产等敏感信息的内容</strong>（这类信息不应发出；请在第 2 步删除所在的列，或在 Excel 里改写后重新导入）：${result.health.map(esc).join("；")}`);
+    }
+    if (result.residual.length) {
+      notes.push(`以下文字看起来可能是姓名，但没有被替换（如果是班次名称或普通词语可以忽略；如果是人名，请把它加到第 2 步的"其他姓名"里，再生成一次）：${result.residual.map(esc).join("、")}`);
+    }
+    residual.innerHTML = notes.map((n) => `<p>${n}</p>`).join("");
+    residual.classList.toggle("hidden", notes.length === 0);
+    const table = $("preview");
+    table.innerHTML = "";
+    result.rows.slice(0, 40).forEach((r, i) => {
+      const tr = table.insertRow();
+      r.forEach((cell) => {
+        const td = document.createElement(i === Number($("headerRow").value) ? "th" : "td");
+        td.textContent = cell;
+        tr.append(td);
+      });
+    });
+    $("step3").classList.remove("hidden");
+  }
+
+  // ---------------------------------------------------------------- download
+  function toCsv(data) {
+    const esc = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    return "﻿" + data.map((r) => r.map(esc).join(",")).join("\r\n") + "\r\n";
+  }
+
+  function download(name, text) {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // ---------------------------------------------------------------- wiring
+  $("file").addEventListener("change", (e) => e.target.files[0] && loadFile(e.target.files[0]));
+  const drop = $("drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+  });
+  $("usePaste").addEventListener("click", () => $("paste").value.trim() && loadText($("paste").value));
+  $("sheet").addEventListener("change", (e) => selectSheet(Number(e.target.value)));
+  $("headerRow").addEventListener("change", refreshColumns);
+  $("run").addEventListener("click", deidentify);
+  $("dlData").addEventListener("click", () => download("脱敏班表.csv", toCsv(result.rows)));
+  $("dlMap").addEventListener("click", () =>
+    download("姓名对照表_请勿外发.csv", toCsv([["姓名", "代号"], ...result.mapping])));
+
+  // Test hook (no network involved): lets automated checks drive the pure functions.
+  window.__deid = { readXlsx, parseDelimited, loadText, deidentify, get result() { return result; } };
+})();
+</script>
+</body>
+</html>
