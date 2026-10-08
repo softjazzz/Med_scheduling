@@ -1,0 +1,189 @@
+"""Infeasibility diagnosis (S01 AC-16, AC-23, AC-24, AC-25)."""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import date
+from typing import Any
+
+from factories import base_problem, rule, validated
+
+from nsched_engine.diagnose import Diagnosis, diagnose
+from nsched_engine.solve import SolveOptions, solve
+
+OPTS = SolveOptions(workers=1, seed=0, time_limit_s=20, diagnose_time_limit_s=20)
+
+
+def infeasible_diagnosis(payload: dict[str, Any]) -> Diagnosis:
+    result = solve(validated(payload), OPTS)
+    assert result.status == "infeasible", result.status
+    assert result.roster is None and result.publishable is False
+    assert isinstance(result.diagnosis, Diagnosis)
+    return result.diagnosis
+
+
+def test_coverage_gap_lists_shortfall_and_who_was_excluded() -> None:
+    # Seniors are S03 (N3) and S04 (N4). S03 is on leave 11-04, S04 leaves after 11-03.
+    payload = base_problem(
+        rules=[
+            rule(
+                "cov-N-senior",
+                "T02",
+                {"staff": {"labels_any": ["N3", "N4"]}, "shifts": {"codes": ["N"]}, "min": 1},
+            ),
+            rule(
+                "leave-S03",
+                "T04",
+                {
+                    "staff": {"ids": ["S03"]},
+                    "ranges": [{"start": "2026-11-04", "end": "2026-11-04"}],
+                },
+            ),
+        ]
+    )
+    payload["staff"][3]["employment_end"] = "2026-11-03"
+
+    diagnosis = infeasible_diagnosis(payload)
+
+    gaps = [g for g in diagnosis.gaps if g.date == date(2026, 11, 4)]
+    assert len(gaps) == 1
+    gap = gaps[0]
+    assert gap.rule_id == "cov-N-senior"
+    assert (gap.required, gap.available, gap.shortfall) == (1, 0, 1)
+    assert gap.shift_codes == ("N",)
+    assert {(e.staff_id, e.reason) for e in gap.excluded} == {
+        ("S03", "leave-S03"),
+        ("S04", "staff.employment_window"),
+    }
+    assert diagnosis.publishable is False
+
+
+def test_rule_conflict_found_when_no_static_gap_exists() -> None:
+    # Only S03/S04 may work nights; every night needs N -> 夜下 -> rest, so two people
+    # cannot cover seven consecutive nights although each day has two candidates.
+    payload = base_problem(
+        rules=[
+            rule("cov-N", "T02", {"shifts": {"codes": ["N"]}, "min": 1}),
+            rule(
+                "night-seniors-only",
+                "T03",
+                {"staff": {"labels_any": ["N1", "N2"]}, "shifts": {"codes": ["N"]}},
+            ),
+            rule(
+                "n-seq",
+                "T05",
+                {
+                    "kind": "sequence",
+                    "steps": [{"codes": ["N"]}, {"codes": ["夜下"]}, {"codes": ["休"]}],
+                },
+            ),
+            rule("cov-A", "T02", {"shifts": {"codes": ["A"]}, "min": 1}),
+        ]
+    )
+
+    diagnosis = infeasible_diagnosis(payload)
+
+    assert diagnosis.gaps == ()
+    assert diagnosis.conflict is not None
+    assert diagnosis.conflict.verified is True
+    assert set(diagnosis.conflict.rule_ids) <= {"cov-N", "night-seniors-only", "n-seq"}
+    assert {"cov-N", "n-seq"} <= set(diagnosis.conflict.rule_ids)
+    assert diagnosis.complete is True
+
+
+def test_conflict_set_is_really_infeasible_on_its_own() -> None:
+    payload = base_problem(
+        rules=[
+            rule("cov-N", "T02", {"shifts": {"codes": ["N"]}, "min": 1}),
+            rule(
+                "night-seniors-only",
+                "T03",
+                {"staff": {"labels_any": ["N1", "N2"]}, "shifts": {"codes": ["N"]}},
+            ),
+            rule(
+                "n-seq",
+                "T05",
+                {
+                    "kind": "sequence",
+                    "steps": [{"codes": ["N"]}, {"codes": ["夜下"]}, {"codes": ["休"]}],
+                },
+            ),
+            rule("cov-A", "T02", {"shifts": {"codes": ["A"]}, "min": 1}),
+        ]
+    )
+    conflict = infeasible_diagnosis(payload).conflict
+    assert conflict is not None
+
+    reduced = dict(payload)
+    reduced["rules"] = [r for r in payload["rules"] if r["id"] in conflict.rule_ids]
+    result = solve(validated(reduced), dataclasses.replace(OPTS, diagnose=False))
+
+    assert result.status == "infeasible"
+
+
+def test_fixed_cell_on_must_rest_day_is_reported() -> None:
+    payload = base_problem()
+    payload["staff"][0]["employment_start"] = "2026-11-05"
+    payload["fixed"] = [
+        {"staff_id": "S01", "date": "2026-11-02", "shift_code": "A", "reason": "locked"}
+    ]
+
+    diagnosis = infeasible_diagnosis(payload)
+
+    assert [(c.staff_id, c.date, c.shift_code, c.reason) for c in diagnosis.fixed_conflicts] == [
+        ("S01", date(2026, 11, 2), "A", "staff.employment_window")
+    ]
+
+
+def test_diagnosis_exposes_no_solver_internals() -> None:
+    payload = base_problem(
+        rules=[
+            rule("cov-N", "T02", {"shifts": {"codes": ["N"]}, "min": 1}),
+            rule(
+                "night-seniors-only",
+                "T03",
+                {"staff": {"labels_any": ["N1", "N2"]}, "shifts": {"codes": ["N"]}},
+            ),
+            rule(
+                "n-seq",
+                "T05",
+                {
+                    "kind": "sequence",
+                    "steps": [{"codes": ["N"]}, {"codes": ["夜下"]}, {"codes": ["休"]}],
+                },
+            ),
+        ]
+    )
+
+    text = repr(dataclasses.asdict(infeasible_diagnosis(payload)))
+
+    for marker in ("x[", "assume[", "IntVar", "BoolVar"):
+        assert marker not in text
+
+
+def test_conflict_labels_follow_rule_ids() -> None:
+    payload = base_problem(
+        rules=[
+            rule("cov-A-all", "T02", {"shifts": {"codes": ["A"]}, "min": 6}),
+            rule("max-4-work", "T06", {"basis": "work_days", "window": "horizon", "max": 4}),
+        ]
+    )
+    payload["rules"][0]["business_label"] = "白班全员"
+    payload["rules"][1]["business_label"] = "每周最多上 4 天"
+
+    conflict = infeasible_diagnosis(payload).conflict
+
+    assert conflict is not None
+    assert dict(zip(conflict.rule_ids, conflict.business_labels, strict=True)) == {
+        "cov-A-all": "白班全员",
+        "max-4-work": "每周最多上 4 天",
+    }
+
+
+def test_diagnose_can_be_called_directly() -> None:
+    payload = base_problem(rules=[rule("too-many", "T02", {"shifts": {"codes": ["A"]}, "min": 7})])
+
+    diagnosis = diagnose(validated(payload), OPTS)
+
+    assert len(diagnosis.gaps) == 7
+    assert all(g.available == 6 and g.shortfall == 1 for g in diagnosis.gaps)

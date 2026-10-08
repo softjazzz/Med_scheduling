@@ -1,0 +1,225 @@
+"""Compilation + feasibility solving (S01 AC-05 .. AC-19)."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+import pytest
+from factories import base_problem, rule, staff, validated
+
+import nsched_engine.solve as solve_module
+from nsched_engine.check import Violation, check
+from nsched_engine.solve import SolveOptions, solve
+
+DET = SolveOptions(workers=1, seed=7, time_limit_s=20, diagnose=False)  # diagnosis: phase 5
+
+
+def solved(payload: dict[str, Any], options: SolveOptions = DET):
+    problem = validated(payload)
+    result = solve(problem, options)
+    return problem, result
+
+
+def assert_feasible(payload: dict[str, Any]) -> dict:
+    problem, result = solved(payload)
+    assert result.status == "feasible", (result.status, result.message)
+    assert result.publishable is True
+    assert result.roster is not None
+    assert check(problem, result.roster) == ()
+    return result.roster
+
+
+def test_feasible_roster_is_complete_and_valid() -> None:
+    problem, result = solved(base_problem())
+
+    assert result.status == "feasible"
+    assert result.roster is not None
+    assert set(result.roster) == {
+        (s.id, problem.horizon.start + timedelta(days=i)) for s in problem.staff for i in range(7)
+    }
+    assert check(problem, result.roster) == ()
+    assert result.violations == ()
+    assert result.stats["num_variables"] > 0
+
+
+def apn_rules() -> list[dict[str, Any]]:
+    return [
+        rule("cov-A", "T02", {"shifts": {"codes": ["A"]}, "min": 2}),
+        rule("cov-P", "T02", {"shifts": {"codes": ["P"]}, "min": 1, "max": 1}),
+        rule("cov-N", "T02", {"shifts": {"codes": ["N"]}, "min": 1, "max": 1}),
+        rule(
+            "cov-N-senior",
+            "T02",
+            {"staff": {"labels_any": ["N3", "N4"]}, "shifts": {"codes": ["N"]}, "min": 1},
+        ),
+        rule(
+            "no-night-N1",
+            "T03",
+            {"staff": {"labels_any": ["N1"]}, "shifts": {"tags_any": ["night"]}},
+        ),
+        rule(
+            "leave-S02",
+            "T04",
+            {"staff": {"ids": ["S02"]}, "ranges": [{"start": "2026-11-04", "end": "2026-11-05"}]},
+        ),
+        rule(
+            "n-seq",
+            "T05",
+            {
+                "kind": "sequence",
+                "steps": [
+                    {"tags_any": ["night"]},
+                    {"tags_any": ["post_night"]},
+                    {"states": ["rest"]},
+                ],
+            },
+        ),
+        rule(
+            "post-night-only-after-N",
+            "T05",
+            {
+                "kind": "forbid",
+                "from_shifts": {"codes": ["A", "P", "夜下", "休"]},
+                "to_shifts": {"codes": ["夜下"]},
+            },
+        ),
+        rule("rest-11h", "T05", {"kind": "min_rest", "min_rest_hours": 11}),
+        rule(
+            "max-5-work",
+            "T06",
+            {"basis": "work_days", "window": "rolling", "window_days": 6, "max": 5},
+        ),
+        rule("min-1-off", "T06", {"basis": "rest_days", "window": "week", "min": 1}),
+        rule("night-run", "T07", {"shifts": {"tags_any": ["night"]}, "max_run": 2}),
+    ]
+
+
+def test_all_templates_together_on_a_two_week_ward() -> None:
+    payload = base_problem(
+        staff=staff(10),
+        rules=apn_rules(),
+        horizon={"start": "2026-11-02", "end": "2026-11-15"},
+    )
+
+    roster = assert_feasible(payload)
+
+    # Spot-check semantics the checker also enforces.
+    for day in (date(2026, 11, 4), date(2026, 11, 5)):
+        assert roster[("S02", day)] in {"夜下", "休"}
+    assert all(code != "N" for (s, _), code in roster.items() if s in {"S01", "S05", "S09"})
+
+
+def test_min_run_is_respected() -> None:
+    payload = base_problem(
+        staff=staff(8),
+        rules=[
+            rule("cov-N", "T02", {"shifts": {"codes": ["N"]}, "min": 1, "max": 1}),
+            rule("night-run", "T07", {"shifts": {"codes": ["N"]}, "min_run": 2, "max_run": 3}),
+            rule("cov-A", "T02", {"shifts": {"codes": ["A"]}, "min": 2}),
+        ],
+    )
+
+    assert_feasible(payload)
+
+
+def test_employment_window_and_long_absence_are_always_enforced() -> None:
+    payload = base_problem(
+        staff=staff(4),
+        rules=[
+            rule("cov-A", "T02", {"shifts": {"codes": ["A"]}, "min": 2}),
+        ],
+    )
+    payload["staff"][0]["employment_start"] = "2026-11-05"
+    payload["staff"][1]["long_absences"] = [{"start": "2026-11-01", "end": "2026-11-03"}]
+
+    roster = assert_feasible(payload)
+
+    assert roster[("S01", date(2026, 11, 2))] in {"夜下", "休"}
+    assert roster[("S02", date(2026, 11, 3))] in {"夜下", "休"}
+
+
+def test_fixed_cells_are_kept() -> None:
+    payload = base_problem()
+    payload["fixed"] = [
+        {"staff_id": "S03", "date": "2026-11-02", "shift_code": "N", "reason": "published"},
+        {"staff_id": "S03", "date": "2026-11-03", "shift_code": "夜下", "reason": "locked"},
+    ]
+
+    roster = assert_feasible(payload)
+
+    assert roster[("S03", date(2026, 11, 2))] == "N"
+    assert roster[("S03", date(2026, 11, 3))] == "夜下"
+
+
+def test_proven_infeasible_returns_no_roster() -> None:
+    payload = base_problem(rules=[rule("too-many", "T02", {"shifts": {"codes": ["A"]}, "min": 7})])
+
+    _, result = solved(payload)
+
+    assert result.status == "infeasible"
+    assert result.roster is None
+    assert result.publishable is False
+
+
+def test_fixed_work_on_must_rest_day_is_infeasible() -> None:
+    payload = base_problem()
+    payload["staff"][0]["employment_start"] = "2026-11-05"
+    payload["fixed"] = [
+        {"staff_id": "S01", "date": "2026-11-02", "shift_code": "A", "reason": "locked"}
+    ]
+
+    _, result = solved(payload)
+
+    assert result.status == "infeasible"
+    assert result.roster is None
+
+
+def test_time_limit_without_solution_is_unknown() -> None:
+    payload = base_problem(
+        staff=staff(40),
+        horizon={"start": "2026-11-01", "end": "2026-11-30"},
+        rules=apn_rules(),
+    )
+
+    _, result = solved(payload, SolveOptions(workers=1, seed=0, time_limit_s=0.001, diagnose=False))
+
+    assert result.status == "unknown"
+    assert result.roster is None
+    assert result.publishable is False
+    assert "time limit" in result.message
+
+
+def test_same_seed_single_worker_is_reproducible() -> None:
+    payload = base_problem(staff=staff(10), rules=apn_rules())
+
+    _, first = solved(payload)
+    _, second = solved(payload)
+
+    assert first.roster == second.roster
+
+
+def test_post_solve_check_failure_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Violation("cov-A", "T02", None, (date(2026, 11, 2),), ("A",), "injected")
+    monkeypatch.setattr(solve_module, "check", lambda problem, roster: (fake,))
+
+    _, result = solved(base_problem())
+
+    assert result.status == "error"
+    assert result.roster is None
+    assert result.publishable is False
+    assert result.violations == (fake,)
+
+
+def test_stats_describe_the_run() -> None:
+    _, result = solved(base_problem())
+
+    for key in (
+        "num_variables",
+        "num_constraints",
+        "wall_time_s",
+        "ortools_version",
+        "workers",
+        "seed",
+    ):
+        assert key in result.stats
