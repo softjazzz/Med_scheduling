@@ -199,6 +199,7 @@ def _rest_conflicts(b: ModelBuilder, hours: int) -> list[tuple[str, str]]:
 
 
 def _transition(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
+    assert isinstance(p, TransitionForbid | TransitionMinRest | TransitionSequence)
     staff = sorted(resolve_staff(p.staff, b.problem))
     if isinstance(p, TransitionForbid):
         before = resolve_shifts(p.from_shifts, b.problem)

@@ -215,6 +215,7 @@ def _availability(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Itera
 
 
 def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
+    assert isinstance(p, TransitionForbid | TransitionMinRest | TransitionSequence)
     staff = sorted(resolve_staff(p.staff, ctx.problem))
     if isinstance(p, TransitionForbid):
         before = resolve_shifts(p.from_shifts, ctx.problem)
