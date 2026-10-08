@@ -1,0 +1,43 @@
+# R5：护士长、办公班固定行政班，不参与夜班轮转
+id: R5
+title: 固定行政班人员池
+problem:
+  schema_version: nsched-problem/v1
+  horizon: {start: "2026-11-02", end: "2026-11-15"}
+  shift_types:
+    - {code: A, display_name: 白班, state: work, paid_minutes: 480, tags: [day], segments: [{start: "08:00", end: "16:00"}]}
+    - {code: P, display_name: 小夜班, state: work, paid_minutes: 480, tags: [evening], segments: [{start: "16:00", end: "00:00"}]}
+    - {code: N, display_name: 大夜班, state: work, paid_minutes: 480, tags: [night], segments: [{start: "00:00", end: "08:00"}]}
+    - {code: 办, display_name: 办公班, state: work, paid_minutes: 480, tags: [admin], segments: [{start: "08:00", end: "17:00"}]}
+    - {code: 夜下, display_name: 夜下, state: rest, tags: [post_night], counts_as_rest_day: false}
+    - {code: 休, display_name: 休息, state: rest, tags: ["off"]}
+  staff:
+    - {id: S01, labels: [N4, head_nurse], pools: [fixed_admin]}
+    - {id: S02, labels: [N3], pools: [fixed_admin]}
+    - {id: S03, labels: [N1], pools: [rotating]}
+    - {id: S04, labels: [N1], pools: [rotating]}
+    - {id: S05, labels: [N2], pools: [rotating]}
+    - {id: S06, labels: [N2], pools: [rotating]}
+    - {id: S07, labels: [N2], pools: [rotating]}
+    - {id: S08, labels: [N3], pools: [rotating]}
+    - {id: S09, labels: [N3], pools: [rotating]}
+    - {id: S10, labels: [N3], pools: [rotating]}
+    - {id: S11, labels: [N4], pools: [rotating]}
+    - {id: S12, labels: [N4], pools: [rotating]}
+  rules:
+    - {id: admin-only, template: T03, business_label: 行政人员只上办公班, params: {staff: {pools_any: [fixed_admin]}, shifts: {codes: [办]}, mode: only}}
+    - {id: rotating-no-admin, template: T03, business_label: 轮转人员不上办公班, params: {staff: {pools_any: [rotating]}, shifts: {codes: [办]}}}
+    - {id: cov-admin-weekday, template: T02, business_label: 工作日办公班至少 1 人, params: {shifts: {codes: [办]}, min: 1, dates: {weekdays: [0, 1, 2, 3, 4]}}}
+    - {id: no-admin-weekend, template: T02, business_label: 周末不排办公班, params: {shifts: {codes: [办]}, max: 0, dates: {weekdays: [5, 6]}}}
+    - {id: cov-A, template: T02, business_label: 白班至少 3 人, params: {shifts: {codes: [A]}, min: 3}}
+    - {id: cov-P, template: T02, business_label: 小夜班 1 人, params: {shifts: {codes: [P]}, min: 1, max: 1}}
+    - {id: cov-N, template: T02, business_label: 大夜班 1 人, params: {shifts: {codes: [N]}, min: 1, max: 1}}
+    - {id: n-seq, template: T05, business_label: 大夜后夜下再休息, params: {kind: sequence, steps: [{codes: [N]}, {codes: [夜下]}, {codes: [休]}]}}
+    - {id: post-night-only-after-N, template: T05, business_label: 夜下只能排在大夜之后, params: {kind: forbid, from_shifts: {codes: [A, P, 办, 夜下, 休]}, to_shifts: {codes: [夜下]}}}
+infeasible:
+  description: 工作日要 3 个办公班，但行政人员只有 2 人
+  rules_update:
+    cov-admin-weekday: {min: 3}
+  expect:
+    gap_rule: cov-admin-weekday
+    gap_reasons: [rotating-no-admin]

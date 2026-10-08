@@ -12,6 +12,7 @@ Output only names rule ids, business labels, staff codes, dates and shift codes.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Literal
@@ -171,13 +172,26 @@ def _fixed_conflicts(problem: ValidatedProblem, blocker: _Blocker):
             yield FixedConflict(cell.staff_id, cell.date, cell.shift_code, reason)
 
 
+class _Budget:
+    """Shared wall-clock budget for all diagnosis sub-solves."""
+
+    def __init__(self, seconds: float) -> None:
+        self.deadline = time.monotonic() + seconds
+
+    def remaining(self) -> float:
+        return max(0.0, self.deadline - time.monotonic())
+
+
 def _is_infeasible(
-    problem: ValidatedProblem, rules: frozenset[str], options: SolveOptions
+    problem: ValidatedProblem, rules: frozenset[str], options: SolveOptions, budget: _Budget
 ) -> bool | None:
-    """True/False if decided within the time limit, None otherwise."""
+    """True/False if decided within the remaining budget, None otherwise."""
+    remaining = budget.remaining()
+    if remaining <= 0:
+        return None
     builder = ModelBuilder(problem, only_rules=rules).build()
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = options.diagnose_time_limit_s
+    solver.parameters.max_time_in_seconds = remaining
     solver.parameters.num_workers = options.workers
     solver.parameters.random_seed = options.seed
     status = solver.solve(builder.model)
@@ -188,37 +202,48 @@ def _is_infeasible(
     return None
 
 
+def _assumption_core(
+    problem: ValidatedProblem, options: SolveOptions, seconds: float
+) -> list[str] | None:
+    """Quick attempt at an assumption core; None if not obtained in ``seconds``."""
+    builder = ModelBuilder(problem, diagnostic=True).build()
+    builder.model.add_assumptions(list(builder.assumptions.values()))
+    by_index = {lit.index: rule_id for rule_id, lit in builder.assumptions.items()}
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = seconds
+    solver.parameters.num_workers = 1
+    solver.parameters.random_seed = options.seed
+    if solver.solve(builder.model) != cp_model.INFEASIBLE:
+        return None
+    return [by_index[i] for i in solver.sufficient_assumptions_for_infeasibility()]
+
+
 def _rule_conflict(
     problem: ValidatedProblem, options: SolveOptions
 ) -> tuple[RuleConflict | None, bool]:
-    builder = ModelBuilder(problem, diagnostic=True).build()
-    literals = list(builder.assumptions.values())
-    builder.model.add_assumptions(literals)
-    by_index = {lit.index: rule_id for rule_id, lit in builder.assumptions.items()}
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = options.diagnose_time_limit_s
-    solver.parameters.num_workers = 1  # assumption cores are reliable single-threaded
-    solver.parameters.random_seed = options.seed
-    status = solver.solve(builder.model)
-    if status != cp_model.INFEASIBLE:
-        return None, False
-    core = [by_index[i] for i in solver.sufficient_assumptions_for_infeasibility()]
-    if not core:
-        return None, True  # structural infeasibility (fixed cells / must-rest days)
+    """Find, shrink and verify a set of mutually conflicting rules (plan 3.2)."""
+    budget = _Budget(options.diagnose_time_limit_s)
+    quick = min(2.0, options.diagnose_time_limit_s / 5)
+    core = _assumption_core(problem, options, quick)
+    candidates = core if core is not None else [r.id for r in problem.rules]
 
-    # Deletion-based shrinking: drop each rule that is not needed for infeasibility.
-    kept = list(core)
+    # Deletion: drop every rule whose removal keeps the problem infeasible.
+    kept = list(candidates)
     minimal = True
-    for rule_id in list(core):
+    for rule_id in list(candidates):
         trial = frozenset(r for r in kept if r != rule_id)
-        verdict = _is_infeasible(problem, trial, options)
+        verdict = _is_infeasible(problem, trial, options, budget)
         if verdict is True:
             kept = [r for r in kept if r != rule_id]
         elif verdict is None:
             minimal = False
 
-    verified = _is_infeasible(problem, frozenset(kept), options) is True
+    if not kept:
+        return None, True  # structural infeasibility (fixed cells / must-rest days)
+    verdict = _is_infeasible(problem, frozenset(kept), options, budget)
+    if verdict is None and core is None and not minimal:
+        return None, False  # budget exhausted before anything useful was established
     labels = {r.id: r.business_label for r in problem.rules}
     ordered = tuple(r.id for r in problem.rules if r.id in kept)
-    conflict = RuleConflict(ordered, tuple(labels[r] for r in ordered), verified, minimal)
-    return conflict, True
+    conflict = RuleConflict(ordered, tuple(labels[r] for r in ordered), verdict is True, minimal)
+    return conflict, verdict is True and minimal
