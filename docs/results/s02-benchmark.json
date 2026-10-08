@@ -1,0 +1,169 @@
+{
+  "generated_at": "2026-10-08T17:21:08+00:00",
+  "machine": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "cpu_count": 18,
+    "python": "3.12.15"
+  },
+  "ortools_version": "9.15.6755",
+  "solver": {
+    "workers": 8,
+    "time_limit_s": 120.0
+  },
+  "rule_mix": "R1 + R5 + R6 + S02 soft mix (tools/synth/ward.py)",
+  "summary": [
+    {
+      "staff": 50,
+      "runs": 2,
+      "all_feasible_and_valid": true,
+      "median_s": 20.573,
+      "max_s": 20.971,
+      "threshold_s": 30.0,
+      "meets_threshold": true
+    },
+    {
+      "staff": 100,
+      "runs": 2,
+      "all_feasible_and_valid": true,
+      "median_s": 44.493,
+      "max_s": 47.041,
+      "threshold_s": 60.0,
+      "meets_threshold": true
+    }
+  ],
+  "cases": [
+    {
+      "staff": 50,
+      "days": 31,
+      "seed": 0,
+      "fingerprint": "sha256:54fbe19a7ef3efa9f9afe9dfc5cd1b37892c324362aa5ff7d27c68ff0754af7b",
+      "status": "time_limit",
+      "seconds": 20.971,
+      "solver_wall_time_s": 20.968,
+      "num_variables": 7308,
+      "num_constraints": 11847,
+      "hard_violations": 0,
+      "stages": [
+        {
+          "tier": "high",
+          "objective": 60,
+          "bound": 0,
+          "optimal": false,
+          "seconds": 14.55
+        },
+        {
+          "tier": "normal",
+          "objective": 0,
+          "bound": 0,
+          "optimal": true,
+          "seconds": 5.11
+        }
+      ],
+      "soft_measures": {
+        "fair-nights": 1,
+        "fair-weekends": 0,
+        "hours": 0
+      }
+    },
+    {
+      "staff": 50,
+      "days": 31,
+      "seed": 1,
+      "fingerprint": "sha256:8862a2ecdbe50935cf4bb44277b8748f2b2d302d40691da072bec303561a08e6",
+      "status": "time_limit",
+      "seconds": 20.176,
+      "solver_wall_time_s": 20.172,
+      "num_variables": 7335,
+      "num_constraints": 11908,
+      "hard_violations": 0,
+      "stages": [
+        {
+          "tier": "high",
+          "objective": 60,
+          "bound": 0,
+          "optimal": false,
+          "seconds": 14.19
+        },
+        {
+          "tier": "normal",
+          "objective": 0,
+          "bound": 0,
+          "optimal": true,
+          "seconds": 3.91
+        }
+      ],
+      "soft_measures": {
+        "fair-nights": 1,
+        "fair-weekends": 0,
+        "hours": 0
+      }
+    },
+    {
+      "staff": 100,
+      "days": 31,
+      "seed": 0,
+      "fingerprint": "sha256:cf8cb9ee25135ab1567d56dc334fb4f3e823d8bfb9a34de24d0bf84795db324e",
+      "status": "time_limit",
+      "seconds": 47.041,
+      "solver_wall_time_s": 47.031,
+      "num_variables": 14746,
+      "num_constraints": 23810,
+      "hard_violations": 0,
+      "stages": [
+        {
+          "tier": "high",
+          "objective": 240,
+          "bound": 0,
+          "optimal": false,
+          "seconds": 27.76
+        },
+        {
+          "tier": "normal",
+          "objective": 0,
+          "bound": 0,
+          "optimal": true,
+          "seconds": 14.02
+        }
+      ],
+      "soft_measures": {
+        "fair-nights": 3,
+        "fair-weekends": 1,
+        "hours": 0
+      }
+    },
+    {
+      "staff": 100,
+      "days": 31,
+      "seed": 1,
+      "fingerprint": "sha256:67577bff0bb0e262a26dfd3bf149a0e6dd100fc7ff9c4dccbae724be306d2050",
+      "status": "time_limit",
+      "seconds": 41.946,
+      "solver_wall_time_s": 41.938,
+      "num_variables": 14776,
+      "num_constraints": 23859,
+      "hard_violations": 0,
+      "stages": [
+        {
+          "tier": "high",
+          "objective": 60,
+          "bound": 0,
+          "optimal": false,
+          "seconds": 28.16
+        },
+        {
+          "tier": "normal",
+          "objective": 0,
+          "bound": 0,
+          "optimal": true,
+          "seconds": 9.22
+        }
+      ],
+      "soft_measures": {
+        "fair-nights": 1,
+        "fair-weekends": 0,
+        "hours": 0
+      }
+    }
+  ]
+}

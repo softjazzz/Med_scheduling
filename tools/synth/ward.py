@@ -57,7 +57,7 @@ def _levels(n: int, rng: random.Random) -> list[str]:
     return levels
 
 
-def ward(n_staff: int, days: int, start: date, seed: int = 0) -> dict[str, Any]:
+def ward(n_staff: int, days: int, start: date, seed: int = 0, soft: bool = False) -> dict[str, Any]:
     rng = random.Random(seed)
     end = start + timedelta(days=days - 1)
     levels = _levels(n_staff, rng)
@@ -185,6 +185,8 @@ def ward(n_staff: int, days: int, start: date, seed: int = 0) -> dict[str, Any]:
             "params": {"shifts": {"codes": ["办"]}, "max": 0, "dates": {"weekdays": [5, 6]}},
         },
     ]
+    if soft:
+        rules += soft_rules(staff, days, rng, per_day=a + p + n)
     return {
         "schema_version": "nsched-problem/v1",
         "horizon": {"start": start.isoformat(), "end": end.isoformat()},
@@ -195,14 +197,83 @@ def ward(n_staff: int, days: int, start: date, seed: int = 0) -> dict[str, Any]:
     }
 
 
+def soft_rules(
+    staff: list[dict[str, Any]], days: int, rng: random.Random, per_day: int
+) -> list[dict[str, Any]]:
+    """S02 soft mix: night and weekend fairness, workload, two wishes per person.
+
+    Fairness counts shifts while workload counts minutes; both sit in the high
+    tier, so fairness gets weight 60 (one shift of spread ~ one hour of workload
+    deviation), see constraint model 4.2.
+    """
+    rotating = {"pools_any": ["rotating"]}
+    n_rotating = sum(1 for m in staff if m["pools"] == ["rotating"])
+    expected_shifts = round(per_day * days / n_rotating)
+    rules: list[dict[str, Any]] = [
+        {
+            "id": "fair-nights",
+            "template": "T10",
+            "priority": "high",
+            "weight": 60,
+            "business_label": "夜班次数尽量均衡",
+            "params": {"staff": rotating, "shifts": {"codes": ["N"]}},
+        },
+        {
+            "id": "fair-weekends",
+            "template": "T10",
+            "priority": "high",
+            "weight": 60,
+            "business_label": "周末上班尽量均衡",
+            "params": {
+                "staff": rotating,
+                "shifts": {"states": ["work"]},
+                "dates": {"weekdays": [5, 6]},
+                "max_spread": 1,
+            },
+        },
+        {
+            "id": "hours",
+            "template": "T09",
+            "priority": "high",
+            "business_label": "工时接近目标",
+            "params": {
+                "staff": rotating,
+                "target_minutes": 480 * expected_shifts,
+                "tolerance_minutes": 480,
+            },
+        },
+    ]
+    for member in staff:
+        if member["pools"] != ["rotating"]:
+            continue
+        for k in range(2):
+            day = rng.randint(0, days - 1)
+            rules.append(
+                {
+                    "id": f"wish-{member['id']}-{k}",
+                    "template": "T11",
+                    "priority": "normal",
+                    "business_label": "个人意愿",
+                    "params": {
+                        "staff": {"ids": [member["id"]]},
+                        "dates": {"weekdays": [day % 7]},
+                        "shifts": {"codes": [rng.choice(["N", "P", "A"])]},
+                        "kind": "avoid",
+                    },
+                }
+            )
+    return rules
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staff", type=int, default=50)
     parser.add_argument("--days", type=int, default=31)
     parser.add_argument("--start", default="2026-12-01")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--soft", action="store_true", help="add the S02 soft rule mix")
     args = parser.parse_args()
-    payload = ward(args.staff, args.days, date.fromisoformat(args.start), args.seed)
+    payload = ward(args.staff, args.days, date.fromisoformat(args.start), args.seed, args.soft)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 

@@ -1,0 +1,61 @@
+{
+  "generated_at": "2026-10-08T17:23:02+00:00",
+  "machine": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "cpu_count": 18,
+    "python": "3.12.15"
+  },
+  "ortools_version": "9.15.6755",
+  "solver": {
+    "workers": 8,
+    "time_limit_s": 120.0
+  },
+  "rule_mix": "R1 + R5 + R6 + S02 soft mix (tools/synth/ward.py)",
+  "summary": [
+    {
+      "staff": 200,
+      "runs": 1,
+      "all_feasible_and_valid": true,
+      "median_s": 110.838,
+      "max_s": 110.838,
+      "threshold_s": 120.0,
+      "meets_threshold": true
+    }
+  ],
+  "cases": [
+    {
+      "staff": 200,
+      "days": 31,
+      "seed": 0,
+      "fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "status": "time_limit",
+      "seconds": 110.838,
+      "solver_wall_time_s": 110.813,
+      "num_variables": 29652,
+      "num_constraints": 47797,
+      "hard_violations": 0,
+      "stages": [
+        {
+          "tier": "high",
+          "objective": 26089,
+          "bound": 0,
+          "optimal": false,
+          "seconds": 52.92
+        },
+        {
+          "tier": "normal",
+          "objective": 0,
+          "bound": 0,
+          "optimal": true,
+          "seconds": 41.95
+        }
+      ],
+      "soft_measures": {
+        "fair-nights": 5,
+        "fair-weekends": 4,
+        "hours": 25316
+      }
+    }
+  ]
+}

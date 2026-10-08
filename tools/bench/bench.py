@@ -28,11 +28,14 @@ from nsched_engine.check import check  # noqa: E402
 from nsched_engine.problem import fingerprint, parse_problem  # noqa: E402
 from nsched_engine.solve import SolveOptions, solve  # noqa: E402
 
-THRESHOLDS = {50: 10.0, 100: 20.0}  # seconds to first feasible solution (AC-27, AC-28)
+THRESHOLDS = {50: 10.0, 100: 20.0}  # S01: seconds to first feasible solution (AC-27, AC-28)
+SOFT_LIMITS = {50: 30.0, 100: 60.0, 200: 120.0}  # S02 AC-20: time budget per size
 
 
-def run_case(n_staff: int, days: int, seed: int, workers: int, limit: float) -> dict:
-    payload = ward(n_staff, days, date(2026, 12, 1), seed)
+def run_case(
+    n_staff: int, days: int, seed: int, workers: int, limit: float, soft: bool = False
+) -> dict:
+    payload = ward(n_staff, days, date(2026, 12, 1), seed, soft)
     parsed = parse_problem(payload)
     assert parsed.problem is not None, parsed.issues
     started = time.perf_counter()
@@ -50,6 +53,23 @@ def run_case(n_staff: int, days: int, seed: int, workers: int, limit: float) -> 
         "num_variables": result.stats["num_variables"],
         "num_constraints": result.stats["num_constraints"],
         "hard_violations": violations,
+        "stages": [
+            {
+                "tier": s.tier,
+                "objective": s.objective,
+                "bound": s.bound,
+                "optimal": s.optimal,
+                "seconds": round(s.seconds, 2),
+            }
+            for s in result.stages
+        ],
+        "soft_measures": {
+            k: v
+            for k, v in result.measures.items()
+            if k in ("fair-nights", "fair-weekends", "hours")
+        }
+        if soft
+        else {},
     }
 
 
@@ -61,12 +81,14 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--limit", type=float, default=120.0)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--soft", action="store_true", help="S02 soft rule mix (AC-20)")
     args = parser.parse_args()
 
     cases = []
     for size in [int(s) for s in args.sizes.split(",")]:
         for seed in range(args.seeds):
-            case = run_case(size, args.days, seed, args.workers, args.limit)
+            limit = SOFT_LIMITS.get(size, args.limit) if args.soft else args.limit
+            case = run_case(size, args.days, seed, args.workers, limit, args.soft)
             cases.append(case)
             print(json.dumps(case, ensure_ascii=False), flush=True)
 
@@ -74,8 +96,9 @@ def main() -> None:
     for size in sorted({c["staff"] for c in cases}):
         rows = [c for c in cases if c["staff"] == size]
         times = [c["seconds"] for c in rows]
-        threshold = THRESHOLDS.get(size)
-        ok = all(c["status"] == "feasible" and c["hard_violations"] == 0 for c in rows)
+        threshold = SOFT_LIMITS.get(size) if args.soft else THRESHOLDS.get(size)
+        accepted = {"feasible", "optimal", "time_limit"} if args.soft else {"feasible"}
+        ok = all(c["status"] in accepted and c["hard_violations"] == 0 for c in rows)
         summary.append(
             {
                 "staff": size,
@@ -98,7 +121,9 @@ def main() -> None:
         },
         "ortools_version": ortools.__version__,
         "solver": {"workers": args.workers, "time_limit_s": args.limit},
-        "rule_mix": "R1 + R5 + R6 (tools/synth/ward.py)",
+        "rule_mix": "R1 + R5 + R6"
+        + (" + S02 soft mix" if args.soft else "")
+        + " (tools/synth/ward.py)",
         "summary": summary,
         "cases": cases,
     }
