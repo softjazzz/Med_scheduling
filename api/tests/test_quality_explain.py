@@ -92,36 +92,47 @@ def test_explanations(app: FastAPI, head: Api, world: World) -> None:
         assert resp.status_code == 200, resp.text
         return resp.json()
 
-    # a night shift on a day with exactly one night nurse is required by coverage
-    for i, day in enumerate(dates):
-        night = [c for c, row in cells.items() if row[i] == "N"]
-        if len(night) == 1:
-            body = why(night[0], day)
-            assert body["source"] == "auto" and body["shift_code"] == "N"
-            assert any(r["rule_id"] == "cov-N" for r in body["reasons"])
-            assert any("当天 1 人，要求至少 1 人" in r["text"] for r in body["reasons"])
-            break
-    else:
-        raise AssertionError("no day with exactly one night nurse")
-
-    # the leave day: any work shift would break the leave rule
+    # the leave day on the generated version: any work shift would break the leave rule
     leave = why(ward.code_of(1), "2026-12-10")
-    assert leave["shift_code"] == "休"
+    assert leave["shift_code"] == "休" and leave["source"] == "auto"
     assert any("请假" in r["text"] for r in leave["reasons"] if r["kind"] == "rule")
 
-    # an extra day-shift nurse is not required by any rule
-    for i, day in enumerate(dates):
-        day_staff = [c for c, row in cells.items() if row[i] == "A"]
-        if len(day_staff) > 2:
-            extra = None
-            for code in day_staff:
-                body = why(code, day)
-                if body["reasons"][0]["kind"] == "none":
-                    extra = body
-                    break
-            if extra:
-                assert "没有必须遵守的规则" in extra["reasons"][0]["text"]
+    # Build a version with two known situations (the solver's choice is not deterministic):
+    # day i has exactly one (senior) night nurse, and one extra day-shift nurse.
+    seniors = {s["code"] for s in ward.staff if "N3" in s["labels"]}
+    edited = {c: list(row) for c, row in cells.items()}
+    i = next(k for k in range(len(dates)) if any(edited[c][k] == "N" for c in seniors))
+    keep = next(c for c in sorted(seniors) if edited[c][i] == "N")
+    for code, row in edited.items():
+        if row[i] == "N" and code != keep:
+            row[i] = "休"
+    extra = None
+    for code, row in sorted(edited.items()):
+        for k, value in enumerate(row):
+            if value != "休" or k == i:
+                continue
+            row[k] = "A"
+            check = head.post(
+                f"{base.rsplit('/', 1)[0]}/validate", {"base_version": 1, "cells": edited}
+            ).json()
+            if check["hard_violations"] == 0:
+                extra = (code, dates[k])
                 break
+            row[k] = "休"
+        if extra:
+            break
+    assert extra is not None
+    saved = head.post(base.rsplit("/", 1)[0], {"expected_version": 1, "cells": edited})
+    assert saved.status_code == 201 and saved.json()["publishable"] is True
+    base = base.rsplit("/", 1)[0] + "/2"
+
+    night = why(keep, dates[i])
+    assert night["shift_code"] == "N"
+    assert any(r["rule_id"] == "cov-N" for r in night["reasons"])
+    assert any("当天 1 人，要求至少 1 人" in r["text"] for r in night["reasons"])
+    added = why(*extra)
+    assert added["source"] == "manual" and added["reasons"][0]["kind"] == "none"
+    assert "没有必须遵守的规则" in added["reasons"][0]["text"]
     assert all(len(why(c, dates[0])["reasons"]) <= 3 for c in cells)
     fairness = [r for r in why(ward.code_of(0), dates[0])["reasons"] if r["kind"] == "fairness"]
     assert fairness and "同组平均" in fairness[0]["text"]

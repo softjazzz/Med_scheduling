@@ -5,9 +5,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from nsched_api import errors
@@ -82,4 +85,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rosters,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
+    if settings.web_dist:
+        mount_web(app, Path(settings.web_dist))
     return app
+
+
+def mount_web(app: FastAPI, dist: Path) -> None:
+    """Serve the built web app; unknown non-API paths fall back to index.html (SPA)."""
+    root = dist.resolve()
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def web(path: str) -> FileResponse:
+        if path.startswith("api/"):
+            raise StarletteHTTPException(404)
+        target = (root / path).resolve()
+        if path and target.is_file() and target.is_relative_to(root):
+            return FileResponse(target)
+        if path.startswith("assets/"):
+            raise StarletteHTTPException(404)
+        return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})

@@ -5,11 +5,13 @@ from __future__ import annotations
 import uuid
 from datetime import date
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from nsched_engine.problem.validate import ValidatedProblem, parse_problem
-from pydantic import BaseModel, ConfigDict
+from nsched_engine.solve import diff
+from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
 from nsched_api.auth import ReadScope, WriteScope, database
@@ -18,16 +20,43 @@ from nsched_api.domain.explain import explain
 from nsched_api.domain.quality import quality_report
 from nsched_api.domain.rosters import (
     cells_to_roster,
+    insert_version,
     is_stale,
     load_version,
     move_head,
     period_dates,
 )
+from nsched_api.domain.snapshot import build
+from nsched_api.domain.workbench import cell_sources, export_workbook, validation
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
+from nsched_api.jobs import store_input, validated
 from nsched_api.routes.periods import load_period
 
 router = APIRouter(tags=["rosters"])
+
+
+class Lock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    staff: str = Field(max_length=64)
+    date: date
+
+
+class Validate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_version: int = Field(ge=0)
+    cells: dict[str, list[str]]
+
+
+class ManualVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=0)  # the period's current roster version
+    cells: dict[str, list[str]]
+    locks: list[Lock] = Field(default=[], max_length=5000)
+    note: str | None = Field(default=None, max_length=200)
 
 
 class Adopt(BaseModel):
@@ -180,3 +209,194 @@ def get_explanation(
     return explain(problem, roster, staff, day) | {
         "source": "locked" if locked else source,
     }
+
+
+def _check_cells(cells: dict[str, list[str]], days: int) -> None:
+    bad = sorted(code for code, row in cells.items() if len(row) != days)
+    if bad:
+        raise ApiError(
+            422,
+            "CELLS_INVALID",
+            "班表格子数量与周期天数不一致",
+            errors=[{"path": f"cells.{code}", "message": f"应有 {days} 天"} for code in bad[:20]],
+        )
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/rosters/validate")
+def validate_cells(
+    scope: ReadScope,
+    period_id: uuid.UUID,
+    body: Validate,
+    db: Annotated[Database, Depends(database)],
+) -> dict[str, Any]:
+    """Server-side check of an unsaved draft against the current rules (S08 AC-01)."""
+    with db.tx(scope.tenant_id) as conn:
+        period = load_period(conn, scope.ward_id, period_id)
+        if body.base_version:
+            load_version(conn, period_id, body.base_version)
+        problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
+    dates = period_dates(period["start_date"], period["end_date"])
+    _check_cells(body.cells, len(dates))
+    return validation(problem, cells_to_roster(body.cells, period["start_date"]))
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/rosters", status_code=201)
+def save_manual_version(
+    request: Request,
+    scope: WriteScope,
+    key: IdempotencyKey,
+    period_id: uuid.UUID,
+    body: ManualVersion,
+) -> JSONResponse:
+    """A head-nurse edit becomes a new immutable version (S08 AC-02)."""
+
+    def operation(conn: Conn) -> tuple[int, Any]:
+        period = load_period(conn, scope.ward_id, period_id, lock=True)
+        if period["roster_version"] != body.expected_version:
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "当前班表已被修改，请刷新后重试",
+                current_version=period["roster_version"],
+            )
+        dates = period_dates(period["start_date"], period["end_date"])
+        _check_cells(body.cells, len(dates))
+        bad = [
+            lock
+            for lock in body.locks
+            if lock.staff not in body.cells or not dates[0] <= lock.date <= dates[-1]
+        ]
+        if bad:
+            raise ApiError(
+                422,
+                "LOCK_INVALID",
+                "锁定的格子不在班表中",
+                errors=[{"path": "locks", "message": f"{b.staff} {b.date}"} for b in bad[:20]],
+            )
+        snap = build(conn, scope.ward_id, period)
+        input_row = store_input(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            snap=snap,
+            detail="请先修正配置",
+        )
+        problem = validated(snap, "请先修正配置")
+        checked = validation(problem, cells_to_roster(body.cells, period["start_date"]))
+        parent = (
+            load_version(conn, period_id, body.expected_version) if body.expected_version else None
+        )
+        sources = cell_sources(
+            body.cells,
+            parent["cells"] if parent else None,
+            parent["cell_sources"] if parent else {},
+            dates,
+        )
+        locks = [{"staff": lock.staff, "date": lock.date.isoformat()} for lock in body.locks]
+        version = insert_version(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            source="manual",
+            cells=body.cells,
+            input_row=input_row,
+            hard_violations=checked["hard_violations"],
+            parent_version=body.expected_version or None,
+            cell_sources=sources,
+            locks=locks,
+            created_by=scope.principal.user_id,
+            note=body.note,
+        )
+        moved = move_head(conn, period_id, body.expected_version, version)
+        assert moved
+        audit.record(
+            conn,
+            request,
+            scope,
+            "roster.save",
+            "roster_version",
+            f"{period_id}:{version}",
+            {"hard_violations": checked["hard_violations"], "locks": len(locks)},
+        )
+        return 201, {
+            "version": version,
+            "hard_violations": checked["hard_violations"],
+            "publishable": checked["hard_violations"] == 0,
+        }
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+
+
+@router.get("/wards/{ward_id}/periods/{period_id}/rosters/{a}/diff/{b}")
+def diff_versions(
+    scope: ReadScope,
+    period_id: uuid.UUID,
+    a: int,
+    b: int,
+    db: Annotated[Database, Depends(database)],
+) -> dict[str, Any]:
+    """Changed cells between two versions (S08 AC-04)."""
+    with db.tx(scope.tenant_id) as conn:
+        period = load_period(conn, scope.ward_id, period_id)
+        before = load_version(conn, period_id, a)
+        after = load_version(conn, period_id, b)
+    result = diff(
+        cells_to_roster(before["cells"], period["start_date"]),
+        cells_to_roster(after["cells"], period["start_date"]),
+    )
+    return {
+        "from": a,
+        "to": b,
+        "changed_cells": result.changed_cells,
+        "changed_people": result.changed_people,
+        "changes": [
+            {"staff": c.staff_id, "date": c.date.isoformat(), "before": c.before, "after": c.after}
+            for c in result.changes
+        ],
+    }
+
+
+@router.get("/wards/{ward_id}/periods/{period_id}/rosters/{version}/export.xlsx")
+def export_version(
+    scope: ReadScope,
+    period_id: uuid.UUID,
+    version: int,
+    db: Annotated[Database, Depends(database)],
+) -> Response:
+    """Excel export; nothing is published before S10, so every export is a draft (AC-05)."""
+    with db.tx(scope.tenant_id) as conn:
+        period = load_period(conn, scope.ward_id, period_id)
+        row = load_version(conn, period_id, version)
+        ward = conn.execute("SELECT name FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
+        names = {
+            r["code"]: r["name"]
+            for r in conn.execute(
+                "SELECT code, name FROM staff WHERE ward_id = %s", (scope.ward_id,)
+            ).fetchall()
+        }
+        colors = {
+            r["code"]: r["color"]
+            for r in conn.execute(
+                "SELECT code, color FROM shift_type WHERE ward_id = %s AND archived_at IS NULL",
+                (scope.ward_id,),
+            ).fetchall()
+        }
+    assert ward is not None
+    content = export_workbook(
+        ward_name=ward["name"],
+        dates=period_dates(period["start_date"], period["end_date"]),
+        cells=row["cells"],
+        names=names,
+        shift_colors=colors,
+        holidays=set(period["holidays"]),
+        draft=True,
+        hard_violations=row["hard_violations"],
+    )
+    filename = quote(f"{ward['name']}-{period['start_date']}-v{version}-草案.xlsx")
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + filename},
+    )

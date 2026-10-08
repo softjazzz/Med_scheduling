@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from nsched_engine.problem.fingerprint import fingerprint
-from nsched_engine.problem.validate import parse_problem
+from nsched_engine.problem.validate import ValidatedProblem, parse_problem
 from nsched_engine.solve import SolveResult
 from psycopg.types.json import Jsonb
 
 from nsched_api.db import Conn
 from nsched_api.domain.diagnosis import diagnosis_out
 from nsched_api.domain.rosters import insert_version, move_head, period_dates, roster_to_cells
-from nsched_api.domain.snapshot import build
+from nsched_api.domain.snapshot import Snapshot, build
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 
@@ -77,6 +77,80 @@ def load_result(conn: Conn, job_id: uuid.UUID) -> dict[str, Any] | None:
     ).fetchone()
 
 
+def validated(snap: Snapshot, detail: str) -> ValidatedProblem:
+    parsed = parse_problem(snap.problem)
+    if parsed.problem is None:
+        raise ApiError(
+            422,
+            "PROBLEM_INVALID",
+            "当前配置无法生成或校验班表",
+            detail,
+            [{"path": i.path, "code": str(i.code), "message": i.message} for i in parsed.issues],
+        )
+    return parsed.problem
+
+
+def store_input(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    period_id: uuid.UUID,
+    snap: Snapshot,
+    detail: str,
+) -> dict[str, Any]:
+    """Validate and store an immutable input snapshot; returns its row."""
+    problem = validated(snap, detail)
+    row = conn.execute(
+        """
+        INSERT INTO solve_input (id, tenant_id, ward_id, period_id, fingerprint, problem,
+                                 rule_set_version, config_version, requests_version)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id, rule_set_version, config_version, requests_version
+        """,
+        (
+            uuid7(),
+            tenant_id,
+            ward_id,
+            period_id,
+            fingerprint(problem),
+            Jsonb(snap.problem),
+            snap.rule_set_version,
+            snap.config_version,
+            snap.requests_version,
+        ),
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+def locked_cells(conn: Conn, period: dict[str, Any]) -> list[dict[str, Any]]:
+    """Locks of the current roster version become fixed cells (S08-Q4)."""
+    if period["roster_version"] == 0:
+        return []
+    head = conn.execute(
+        "SELECT cells, locks FROM roster_version WHERE period_id = %s AND version = %s",
+        (period["id"], period["roster_version"]),
+    ).fetchone()
+    if head is None:
+        return []
+    start = period["start_date"]
+    fixed = []
+    for lock in head["locks"]:
+        row = head["cells"].get(lock["staff"])
+        index = (date.fromisoformat(lock["date"]) - start).days
+        if row is not None and 0 <= index < len(row) and row[index]:
+            fixed.append(
+                {
+                    "staff_id": lock["staff"],
+                    "date": lock["date"],
+                    "shift_code": row[index],
+                    "reason": "locked",
+                }
+            )
+    return fixed
+
+
 def create_job(
     conn: Conn,
     *,
@@ -93,35 +167,17 @@ def create_job(
     ).fetchone()
     if active:
         raise ApiError(409, "JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务")
-    snap = build(conn, ward_id, period)
-    parsed = parse_problem(snap.problem)
-    if parsed.problem is None:
-        raise ApiError(
-            422,
-            "PROBLEM_INVALID",
-            "当前配置无法生成班表",
-            "请按提示修改规则、人员或请假后再生成",
-            [{"path": i.path, "code": str(i.code), "message": i.message} for i in parsed.issues],
-        )
-    input_id = uuid7()
-    conn.execute(
-        """
-        INSERT INTO solve_input (id, tenant_id, ward_id, period_id, fingerprint, problem,
-                                 rule_set_version, config_version, requests_version)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """,
-        (
-            input_id,
-            tenant_id,
-            ward_id,
-            period["id"],
-            fingerprint(parsed.problem),
-            Jsonb(snap.problem),
-            snap.rule_set_version,
-            snap.config_version,
-            snap.requests_version,
-        ),
+    fixed = locked_cells(conn, period)
+    snap = build(conn, ward_id, period, fixed)
+    input_row = store_input(
+        conn,
+        tenant_id=tenant_id,
+        ward_id=ward_id,
+        period_id=period["id"],
+        snap=snap,
+        detail="请按提示修改规则、人员或请假后再生成",
     )
+    input_id = input_row["id"]
     options = time_budget(len(snap.problem["staff"]), requested_time_limit)
     row = conn.execute(
         f"""
@@ -176,6 +232,11 @@ def write_result(
             input_row=input_row,
             hard_violations=len(result.violations),
             job_id=job["id"],
+            locks=[
+                {"staff": f.staff_id, "date": f.date.isoformat()}
+                for f in problem.fixed
+                if f.reason == "locked"
+            ],
         )
         adopted = move_head(conn, job["period_id"], job["base_roster_version"], version)
     diagnosis = diagnosis_out(problem, result.diagnosis) if result.diagnosis is not None else None

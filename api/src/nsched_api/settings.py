@@ -11,10 +11,11 @@ class Settings:
     database_dsn: str  # application role; never the owner role
     pool_min: int = 1
     pool_max: int = 10
+    web_dist: str | None = None  # built web app to serve at / (optional)
 
     @classmethod
     def from_env(cls) -> Settings:
         dsn = os.environ.get("NSCHED_DATABASE_DSN")
         if not dsn:
             raise RuntimeError("NSCHED_DATABASE_DSN is not set")
-        return cls(database_dsn=dsn)
+        return cls(database_dsn=dsn, web_dist=os.environ.get("NSCHED_WEB_DIST") or None)
