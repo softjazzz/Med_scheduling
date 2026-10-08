@@ -1,8 +1,13 @@
-"""Check a roster against a validated problem.
+"""Evaluate a roster against a validated problem.
 
-Every rule is evaluated directly on the roster in plain Python. Template checks
-skip cells that are missing or carry an unknown code; those are reported once
-as T01 violations instead of cascading.
+Every rule is evaluated directly on the roster in plain Python, independently of
+the CP-SAT compilation. Each breach carries an ``amount`` defined in S02 spec
+section 3; a rule's measure is the sum of its amounts. Hard rules (and the
+structural rules) produce ``violations``; soft rules produce ``breaches``.
+
+Template checks skip cells that are missing or carry an unknown code; those are
+reported once as T01 violations instead of cascading. History cells (S02) take
+part in T05, T06 and T07 on the extended date axis (constraint model 3.4).
 """
 
 from __future__ import annotations
@@ -10,7 +15,7 @@ from __future__ import annotations
 import calendar
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from nsched_engine.index import ProblemIndex
@@ -22,11 +27,16 @@ from nsched_engine.templates.params import (
     CounterParams,
     CoverageParams,
     EligibilityParams,
+    FairnessParams,
+    PairingParams,
+    PreferenceParams,
     RunLengthParams,
+    StabilityParams,
     TemplateParams,
     TransitionForbid,
     TransitionMinRest,
     TransitionSequence,
+    WorkloadParams,
 )
 
 Roster = Mapping[tuple[str, date], str]
@@ -37,6 +47,7 @@ class Violation:
     """One broken rule occurrence.
 
     ``dates`` is a single day or the (first, last) days of the span involved.
+    ``amount`` is this occurrence's contribution to the rule's measure.
     """
 
     rule_id: str
@@ -45,22 +56,42 @@ class Violation:
     dates: tuple[date, ...]
     shift_codes: tuple[str, ...]
     message: str
+    amount: int = 1
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    violations: tuple[Violation, ...]
+    measures: dict[str, int]
+    breaches: dict[str, tuple[Violation, ...]] = field(default_factory=dict)
 
 
 def _sort_key(v: Violation) -> tuple:
     return (v.dates, v.rule_id, v.staff_id or "", v.shift_codes, v.message)
 
 
-def check(problem: ValidatedProblem, roster: Roster) -> tuple[Violation, ...]:
+def evaluate(problem: ValidatedProblem, roster: Roster) -> Evaluation:
     ctx = _Context.build(problem, roster)
-    found: list[Violation] = []
-    found.extend(_daily_state(ctx))
-    found.extend(_structural(ctx))
-    found.extend(_fixed(ctx))
+    violations: list[Violation] = []
+    violations.extend(_daily_state(ctx))
+    violations.extend(_structural(ctx))
+    violations.extend(_fixed(ctx))
+    measures: dict[str, int] = {}
+    breaches: dict[str, tuple[Violation, ...]] = {}
     for rule in problem.rules:
         checker = _TEMPLATE_CHECKS[rule.template]
-        found.extend(checker(ctx, rule, problem.params[rule.id]))
-    return tuple(sorted(found, key=_sort_key))
+        found = tuple(sorted(checker(ctx, rule, problem.params[rule.id]), key=_sort_key))
+        measures[rule.id] = sum(v.amount for v in found)
+        if rule.priority == "hard":
+            violations.extend(found)
+        else:
+            breaches[rule.id] = found
+    return Evaluation(tuple(sorted(violations, key=_sort_key)), measures, breaches)
+
+
+def check(problem: ValidatedProblem, roster: Roster) -> tuple[Violation, ...]:
+    """Hard-rule and structural violations only."""
+    return evaluate(problem, roster).violations
 
 
 @dataclass(frozen=True)
@@ -77,8 +108,14 @@ class _Context:
     def dates(self) -> tuple[date, ...]:
         return self.index.dates
 
+    @property
+    def start(self) -> date:
+        return self.problem.horizon.start
+
     def code(self, staff_id: str, day: date) -> str | None:
-        """Assigned code if present and known, else None."""
+        """Assigned code (history included) if present and known, else None."""
+        if day < self.start:
+            return self.index.tail_code(staff_id, day)
         value = self.roster.get((staff_id, day))
         return value if value in self.index.shifts else None
 
@@ -89,6 +126,17 @@ class _Context:
     def is_work(self, staff_id: str, day: date) -> bool:
         shift = self.shift(staff_id, day)
         return shift is not None and shift.state == "work"
+
+
+def _v(
+    rule: RuleInstance,
+    staff_id: str | None,
+    dates: tuple[date, ...],
+    codes: tuple[str, ...],
+    message: str,
+    amount: int = 1,
+) -> Violation:
+    return Violation(rule.id, rule.template, staff_id, dates, codes, message, amount)
 
 
 # -- structural rules ------------------------------------------------------------------
@@ -114,8 +162,7 @@ def _structural(ctx: _Context) -> Iterator[Violation]:
         for day in ctx.dates:
             if not ctx.is_work(staff_id, day):
                 continue
-            code = ctx.code(staff_id, day)
-            assert code is not None
+            code = ctx.code(staff_id, day) or ""
             if not ctx.index.is_employed(staff_id, day):
                 yield Violation(
                     "staff.employment_window",
@@ -150,7 +197,7 @@ def _fixed(ctx: _Context) -> Iterator[Violation]:
             )
 
 
-# -- templates -----------------------------------------------------------------------------
+# -- T02 - T07 -------------------------------------------------------------------------------
 
 
 def _coverage(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
@@ -161,22 +208,22 @@ def _coverage(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[
     for day in resolve_dates(p.dates, ctx.problem):
         count = sum(1 for s in staff if ctx.code(s, day) in shifts)
         if p.min is not None and count < p.min:
-            yield Violation(
-                rule.id,
-                rule.template,
+            yield _v(
+                rule,
                 None,
                 (day,),
                 codes,
                 f"{count} assigned, at least {p.min} required",
+                p.min - count,
             )
         if p.max is not None and count > p.max:
-            yield Violation(
-                rule.id,
-                rule.template,
+            yield _v(
+                rule,
                 None,
                 (day,),
                 codes,
                 f"{count} assigned, at most {p.max} allowed",
+                count - p.max,
             )
 
 
@@ -193,13 +240,8 @@ def _eligibility(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterat
             else:
                 bad = shift.state == "work" and shift.code not in shifts
             if bad:
-                yield Violation(
-                    rule.id,
-                    rule.template,
-                    staff_id,
-                    (day,),
-                    (shift.code,),
-                    f"{shift.code} is not allowed ({p.mode})",
+                yield _v(
+                    rule, staff_id, (day,), (shift.code,), f"{shift.code} is not allowed ({p.mode})"
                 )
 
 
@@ -208,34 +250,38 @@ def _availability(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Itera
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
         for day in ctx.dates:
             if ctx.is_work(staff_id, day) and any(r.contains(day) for r in p.ranges):
-                code = ctx.code(staff_id, day) or ""
-                yield Violation(
-                    rule.id, rule.template, staff_id, (day,), (code,), f"works during {p.kind}"
+                yield _v(
+                    rule,
+                    staff_id,
+                    (day,),
+                    (ctx.code(staff_id, day) or "",),
+                    f"works during {p.kind}",
                 )
 
 
 def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
     assert isinstance(p, TransitionForbid | TransitionMinRest | TransitionSequence)
     staff = sorted(resolve_staff(p.staff, ctx.problem))
+    ext = ctx.index.ext_dates
+    pairs = [(a, b) for a, b in zip(ext, ext[1:], strict=False) if b >= ctx.start]
     if isinstance(p, TransitionForbid):
         before = resolve_shifts(p.from_shifts, ctx.problem)
         after = resolve_shifts(p.to_shifts, ctx.problem)
         for staff_id in staff:
-            for day, nxt in zip(ctx.dates, ctx.dates[1:], strict=False):
+            for day, nxt in pairs:
                 a, b = ctx.code(staff_id, day), ctx.code(staff_id, nxt)
                 if a in before and b in after:
-                    yield Violation(
-                        rule.id,
-                        rule.template,
+                    yield _v(
+                        rule,
                         staff_id,
                         (day, nxt),
-                        (a, b),
+                        (a or "", b or ""),
                         f"{a} followed by {b} is forbidden",
                     )
     elif isinstance(p, TransitionMinRest):
         limit = timedelta(hours=p.min_rest_hours)
         for staff_id in staff:
-            for day, nxt in zip(ctx.dates, ctx.dates[1:], strict=False):
+            for day, nxt in pairs:
                 first, second = ctx.shift(staff_id, day), ctx.shift(staff_id, nxt)
                 if first is None or second is None:
                     continue
@@ -244,36 +290,32 @@ def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
                 gap = _earliest_start(second, nxt) - _latest_end(first, day)
                 if gap < limit:
                     hours = gap.total_seconds() / 3600
-                    yield Violation(
-                        rule.id,
-                        rule.template,
+                    yield _v(
+                        rule,
                         staff_id,
                         (day, nxt),
                         (first.code, second.code),
                         f"only {hours:g}h between shifts, {p.min_rest_hours}h required",
                     )
-    elif isinstance(p, TransitionSequence):
+    else:
         steps = [resolve_shifts(step, ctx.problem) for step in p.steps]
-        n = len(ctx.dates)
         for staff_id in staff:
-            for i, day in enumerate(ctx.dates):
+            for i, day in enumerate(ext):
                 if ctx.code(staff_id, day) not in steps[0]:
                     continue
                 for k in range(1, len(steps)):
-                    if i + k >= n:
+                    if i + k >= len(ext):
                         break
-                    later = ctx.dates[i + k]
+                    later = ext[i + k]
                     code = ctx.code(staff_id, later)
-                    if code not in steps[k]:
-                        yield Violation(
-                            rule.id,
-                            rule.template,
+                    if later >= ctx.start and code not in steps[k]:
+                        yield _v(
+                            rule,
                             staff_id,
                             (day, later),
                             (code or "",),
                             f"step {k + 1} of the sequence is not satisfied",
                         )
-                        break
 
 
 def _segment_bounds(shift: ShiftType, day: date) -> Iterator[tuple[datetime, datetime]]:
@@ -297,7 +339,7 @@ def _earliest_start(shift: ShiftType, day: date) -> datetime:
 def _windows(
     kind: str, dates: tuple[date, ...], size: int | None
 ) -> Iterator[tuple[tuple[date, ...], bool]]:
-    """Yield (days, is_full) for each window of the given kind."""
+    """Yield (days, is_full) for each window of the given kind over ``dates``."""
     if kind == "horizon":
         yield dates, True
     elif kind == "rolling":
@@ -330,56 +372,65 @@ def _counter(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
             return ctx.index.counts_as_work_day(code)
         return ctx.index.counts_as_rest_day(code)
 
+    axis = ctx.dates if p.window == "horizon" else ctx.index.ext_dates
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
-        for days, full in _windows(p.window, ctx.dates, p.window_days):
+        for days, full in _windows(p.window, axis, p.window_days):
+            if days[-1] < ctx.start:
+                continue  # entirely in history
             employed = [d for d in days if ctx.index.is_employed(staff_id, d)]
             count = sum(1 for d in employed if counted(ctx.code(staff_id, d)))
             span = (days[0], days[-1])
             if p.max is not None and count > p.max:
-                yield Violation(
-                    rule.id, rule.template, staff_id, span, (), f"count {count} exceeds {p.max}"
-                )
-            if p.min is not None and full and len(employed) == len(days) and count < p.min:
-                yield Violation(
-                    rule.id, rule.template, staff_id, span, (), f"count {count} below {p.min}"
-                )
+                yield _v(rule, staff_id, span, (), f"count {count} exceeds {p.max}", count - p.max)
+            known = all(d >= ctx.start or ctx.index.tail_code(staff_id, d) for d in days)
+            if (
+                p.min is not None
+                and full
+                and known
+                and len(employed) == len(days)
+                and count < p.min
+            ):
+                yield _v(rule, staff_id, span, (), f"count {count} below {p.min}", p.min - count)
 
 
 def _run_length(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
     assert isinstance(p, RunLengthParams)
     shifts = resolve_shifts(p.shifts, ctx.problem)
-    n = len(ctx.dates)
+    ext = ctx.index.ext_dates
+    n = len(ext)
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
-        must_rest = [ctx.index.must_rest(staff_id, d) for d in ctx.dates]
-        on = [ctx.code(staff_id, d) in shifts for d in ctx.dates]
+        blocked = [ctx.index.blocked(staff_id, d) for d in ext]
+        on = [ctx.code(staff_id, d) in shifts for d in ext]
         for start, end in _runs(on):
+            if ext[end] < ctx.start:
+                continue  # entirely in history
             length = end - start + 1
-            span = (ctx.dates[start], ctx.dates[end])
+            span = (ext[start], ext[end])
             if p.max_run is not None and length > p.max_run:
-                yield Violation(
-                    rule.id,
-                    rule.template,
+                yield _v(
+                    rule,
                     staff_id,
                     span,
                     (),
                     f"run of {length} exceeds {p.max_run}",
+                    length - p.max_run,
                 )
             if p.min_run is not None and length < p.min_run:
                 needed_end = start + p.min_run - 1
                 exempt = (
                     start == 0
-                    or must_rest[start - 1]
+                    or blocked[start - 1]
                     or needed_end > n - 1
-                    or any(must_rest[start : needed_end + 1])
+                    or any(blocked[start : needed_end + 1])
                 )
                 if not exempt:
-                    yield Violation(
-                        rule.id,
-                        rule.template,
+                    yield _v(
+                        rule,
                         staff_id,
                         span,
                         (),
                         f"run of {length} shorter than {p.min_run}",
+                        p.min_run - length,
                     )
 
 
@@ -397,6 +448,125 @@ def _runs(flags: Iterable[bool]) -> Iterator[tuple[int, int]]:
         yield start, last
 
 
+# -- T08 - T12 ----------------------------------------------------------------------------------
+
+
+def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
+    assert isinstance(p, PairingParams)
+    group_a = sorted(resolve_staff(p.staff_a, ctx.problem))
+    group_b = sorted(resolve_staff(p.staff_b, ctx.problem))
+    shifts = resolve_shifts(p.shifts, ctx.problem)
+    days = resolve_dates(p.dates, ctx.problem)
+    if p.mode == "mentor":
+        for mentee in group_a:
+            for day in days:
+                code = ctx.code(mentee, day)
+                if code in shifts and not any(
+                    ctx.code(m, day) == code for m in group_b if m != mentee
+                ):
+                    yield _v(rule, mentee, (day,), (code or "",), "no mentor on the same shift")
+        return
+    pairs = sorted({(min(a, b), max(a, b)) for a in group_a for b in group_b if a != b})
+    for a, b in pairs:
+        for day in days:
+            code_a, code_b = ctx.code(a, day), ctx.code(b, day)
+            if p.mode == "apart":
+                if code_a is not None and code_a == code_b and code_a in shifts:
+                    yield _v(rule, a, (day,), (code_a,), f"{a} and {b} share {code_a}")
+            else:
+                for code in sorted(shifts):
+                    if (code_a == code) != (code_b == code):
+                        yield _v(rule, a, (day,), (code,), f"{a} and {b} differ on {code}")
+
+
+def workload_target(index: ProblemIndex, staff_id: str, p: WorkloadParams) -> int:
+    """Pro-rated target minutes (constraint model 3.4)."""
+    raw = p.target_minutes
+    if raw is None:
+        value = index.staff[staff_id].params["target_minutes"]
+        assert isinstance(value, int)
+        raw = value
+    n = len(index.dates)
+    available = sum(1 for d in index.dates if not index.must_rest(staff_id, d))
+    return (2 * raw * available + n) // (2 * n)
+
+
+def _workload(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
+    assert isinstance(p, WorkloadParams)
+    for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
+        target = workload_target(ctx.index, staff_id, p)
+        total = sum(s.paid_minutes for d in ctx.dates if (s := ctx.shift(staff_id, d)))
+        excess = abs(total - target) - p.tolerance_minutes
+        if excess > 0:
+            yield _v(
+                rule,
+                staff_id,
+                (ctx.dates[0], ctx.dates[-1]),
+                (),
+                f"{total} paid minutes vs target {target}",
+                excess,
+            )
+
+
+def _fairness(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
+    assert isinstance(p, FairnessParams)
+    shifts = resolve_shifts(p.shifts, ctx.problem)
+    days = resolve_dates(p.dates, ctx.problem)
+    ledger = ctx.problem.model.history.ledgers.get(p.ledger_key or "", {})
+    counts = {
+        s: sum(1 for d in days if ctx.code(s, d) in shifts) + ledger.get(s, 0)
+        for s in sorted(resolve_staff(p.staff, ctx.problem))
+        if ctx.index.can_work_all_horizon(s)
+    }
+    if len(counts) < 2:
+        return
+    spread = max(counts.values()) - min(counts.values())
+    if spread > p.max_spread:
+        yield _v(
+            rule,
+            None,
+            (ctx.dates[0], ctx.dates[-1]),
+            tuple(sorted(shifts)),
+            f"spread {spread} exceeds {p.max_spread}",
+            spread - p.max_spread,
+        )
+
+
+def _preference(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
+    assert isinstance(p, PreferenceParams)
+    shifts = resolve_shifts(p.shifts, ctx.problem)
+    for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
+        for day in resolve_dates(p.dates, ctx.problem):
+            code = ctx.code(staff_id, day)
+            if p.kind == "avoid":
+                if code in shifts:
+                    yield _v(rule, staff_id, (day,), (code or "",), "unwanted shift")
+            elif code not in shifts and not ctx.index.must_rest(staff_id, day):
+                yield _v(rule, staff_id, (day,), (code or "",), "wish not met")
+
+
+def _stability(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
+    assert isinstance(p, StabilityParams)
+    baseline = {(c.staff_id, c.date): c.shift_code for c in ctx.problem.model.baseline}
+    staff = resolve_staff(p.staff, ctx.problem)
+    days = set(resolve_dates(p.dates, ctx.problem))
+    changed: dict[str, list[date]] = defaultdict(list)
+    for (staff_id, day), code in sorted(baseline.items()):
+        if staff_id in staff and day in days and ctx.roster.get((staff_id, day)) != code:
+            changed[staff_id].append(day)
+            yield _v(rule, staff_id, (day,), (code,), f"changed from {code}", p.cell_weight)
+    if p.person_weight:
+        for staff_id, changed_days in sorted(changed.items()):
+            yield _v(
+                rule,
+                staff_id,
+                (changed_days[0], changed_days[-1]),
+                (),
+                "person affected by changes",
+                p.person_weight,
+            )
+
+
 _TEMPLATE_CHECKS: dict[
     str, Callable[[_Context, RuleInstance, TemplateParams], Iterator[Violation]]
 ] = {
@@ -406,4 +576,9 @@ _TEMPLATE_CHECKS: dict[
     "T05": _transition,
     "T06": _counter,
     "T07": _run_length,
+    "T08": _pairing,
+    "T09": _workload,
+    "T10": _fairness,
+    "T11": _preference,
+    "T12": _stability,
 }
