@@ -3,7 +3,7 @@
 # Usage: ./tools/check.sh
 set -euo pipefail
 cd "$(dirname "$0")/../engine"
-for step in "ruff check ." "ruff format --check ." "pyright" "pytest"; do
+for step in "ruff check . ../tools" "ruff format --check . ../tools" "pyright" "pytest"; do
   echo "==> uv run $step"
   # shellcheck disable=SC2086
   uv run $step

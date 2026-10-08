@@ -5,8 +5,8 @@ $repo = Split-Path -Parent $PSScriptRoot
 Push-Location (Join-Path $repo 'engine')
 try {
     $steps = @(
-        @('ruff', 'check', '.'),
-        @('ruff', 'format', '--check', '.'),
+        @('ruff', 'check', '.', '../tools'),
+        @('ruff', 'format', '--check', '.', '../tools'),
         @('pyright'),
         @('pytest')
     )

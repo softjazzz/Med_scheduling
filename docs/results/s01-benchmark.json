@@ -1,0 +1,154 @@
+{
+  "generated_at": "2026-10-08T15:57:56+00:00",
+  "machine": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "cpu_count": 18,
+    "python": "3.12.15"
+  },
+  "ortools_version": "9.15.6755",
+  "solver": {
+    "workers": 8,
+    "time_limit_s": 120.0
+  },
+  "rule_mix": "R1 + R5 + R6 (tools/synth/ward.py)",
+  "summary": [
+    {
+      "staff": 50,
+      "runs": 3,
+      "all_feasible_and_valid": true,
+      "median_s": 1.582,
+      "max_s": 1.587,
+      "threshold_s": 10.0,
+      "meets_threshold": true
+    },
+    {
+      "staff": 100,
+      "runs": 3,
+      "all_feasible_and_valid": true,
+      "median_s": 3.8,
+      "max_s": 3.885,
+      "threshold_s": 20.0,
+      "meets_threshold": true
+    },
+    {
+      "staff": 200,
+      "runs": 3,
+      "all_feasible_and_valid": true,
+      "median_s": 10.857,
+      "max_s": 11.282,
+      "threshold_s": null,
+      "meets_threshold": null
+    }
+  ],
+  "cases": [
+    {
+      "staff": 50,
+      "days": 31,
+      "seed": 0,
+      "fingerprint": "sha256:3af4bbed895cfea5736a385f1052a4fe93adc27e6023c75b7aaf06aa9ff65df9",
+      "status": "feasible",
+      "seconds": 0.82,
+      "solver_wall_time_s": 0.644,
+      "num_variables": 7308,
+      "num_constraints": 11258,
+      "hard_violations": 0
+    },
+    {
+      "staff": 50,
+      "days": 31,
+      "seed": 1,
+      "fingerprint": "sha256:3922c6eaa6e90c544e9eff9bd98aee51857ee9ec3487c1341be912579c1d3d5c",
+      "status": "feasible",
+      "seconds": 1.587,
+      "solver_wall_time_s": 1.151,
+      "num_variables": 7335,
+      "num_constraints": 11313,
+      "hard_violations": 0
+    },
+    {
+      "staff": 50,
+      "days": 31,
+      "seed": 2,
+      "fingerprint": "sha256:e46b5e308f0ef8a09dfb141689e219c848e9de83c6ee791ce9dfb9db8a20d7a6",
+      "status": "feasible",
+      "seconds": 1.582,
+      "solver_wall_time_s": 1.142,
+      "num_variables": 7344,
+      "num_constraints": 11331,
+      "hard_violations": 0
+    },
+    {
+      "staff": 100,
+      "days": 31,
+      "seed": 0,
+      "fingerprint": "sha256:317ae07d9e7b67b2ad6f27d7f5931147f66fe47100ef7a2616b870750b871f8c",
+      "status": "feasible",
+      "seconds": 3.8,
+      "solver_wall_time_s": 2.911,
+      "num_variables": 14746,
+      "num_constraints": 22608,
+      "hard_violations": 0
+    },
+    {
+      "staff": 100,
+      "days": 31,
+      "seed": 1,
+      "fingerprint": "sha256:b7b207a260adcfd1ce788233f1044c35d907e4b20f6cd4ed81d3abee9780cff0",
+      "status": "feasible",
+      "seconds": 3.885,
+      "solver_wall_time_s": 2.387,
+      "num_variables": 14776,
+      "num_constraints": 22669,
+      "hard_violations": 0
+    },
+    {
+      "staff": 100,
+      "days": 31,
+      "seed": 2,
+      "fingerprint": "sha256:f198f8cd6d83b808c88ab5cbdede41226918065252b9fe8797ea12929d67bba6",
+      "status": "feasible",
+      "seconds": 3.053,
+      "solver_wall_time_s": 2.166,
+      "num_variables": 14818,
+      "num_constraints": 22756,
+      "hard_violations": 0
+    },
+    {
+      "staff": 200,
+      "days": 31,
+      "seed": 0,
+      "fingerprint": "sha256:a858280e246857f00393411167051c2c8997a382c8010c3279da7f80c9e8726b",
+      "status": "feasible",
+      "seconds": 11.282,
+      "solver_wall_time_s": 9.584,
+      "num_variables": 29652,
+      "num_constraints": 45371,
+      "hard_violations": 0
+    },
+    {
+      "staff": 200,
+      "days": 31,
+      "seed": 1,
+      "fingerprint": "sha256:cebad82fad0f5d2c60be8cab33649a84f1e55641841daecbee64d5d7f619f00d",
+      "status": "feasible",
+      "seconds": 10.41,
+      "solver_wall_time_s": 8.834,
+      "num_variables": 29688,
+      "num_constraints": 45446,
+      "hard_violations": 0
+    },
+    {
+      "staff": 200,
+      "days": 31,
+      "seed": 2,
+      "fingerprint": "sha256:0adc06667ee1d8f98b936872a048f0d9e5c20bee26a9f911997d977481415196",
+      "status": "feasible",
+      "seconds": 10.857,
+      "solver_wall_time_s": 8.981,
+      "num_variables": 29664,
+      "num_constraints": 45397,
+      "hard_violations": 0
+    }
+  ]
+}
