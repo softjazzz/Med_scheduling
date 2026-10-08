@@ -35,9 +35,9 @@
 
 ## 阶段 4：交叉验证
 
-- [ ] T4.1 在 `tools/synth/` 实现 hypothesis 问题生成器（小规模）
-- [ ] T4.2 两条性质测试：求解结果必过 `check`；`check` 合法的班表作为 `Fixed` 必然可行（AC-22）
-- [ ] T4.3 把发现的反例固化为回归用例
+- [x] T4.1 实现 hypothesis 问题生成器（小规模；放在 `engine/tests/strategies.py`，属于测试代码）
+- [x] T4.2 两条性质测试：求解结果必过 `check`；`check` 合法的班表作为 `Fixed` 必然可行（AC-22）
+- [x] T4.3 把发现的反例固化为回归用例（随机测试未发现真实缺陷；变异检查暴露的盲区已补确定性测试 `test_min_run_exemptions_match_the_checker`）
 
 ## 阶段 5：诊断
 

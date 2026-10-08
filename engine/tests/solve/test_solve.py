@@ -223,3 +223,33 @@ def test_stats_describe_the_run() -> None:
         "seed",
     ):
         assert key in result.stats
+
+
+def test_min_run_exemptions_match_the_checker() -> None:
+    # Constraint model 3.4: runs starting on the first day, right after a must-rest day,
+    # or whose min_run span would hit the horizon end or a must-rest day are exempt.
+    payload = base_problem(
+        staff=staff(3),
+        rules=[
+            rule("night-run", "T07", {"shifts": {"codes": ["N"]}, "min_run": 2}),
+        ],
+    )
+    payload["staff"][0]["employment_start"] = "2026-11-04"
+    payload["staff"][1]["long_absences"] = [{"start": "2026-11-06", "end": "2026-11-30"}]
+    rows = {
+        "S01": "休 休 N 休 A A A",  # run right after must-rest days (before joining)
+        "S02": "A A A N 休 休 休",  # run right before a long absence
+        "S03": "N 休 A A A A N",  # runs on the first and the last day
+    }
+    payload["fixed"] = [
+        {
+            "staff_id": s,
+            "date": (date(2026, 11, 2) + timedelta(days=i)).isoformat(),
+            "shift_code": code,
+            "reason": "locked",
+        }
+        for s, row in rows.items()
+        for i, code in enumerate(row.split())
+    ]
+
+    assert_feasible(payload)
