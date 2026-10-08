@@ -15,7 +15,21 @@
 ```text
 docs/      规格与设计
 engine/    规则引擎（Python）
-tools/     合成数据、基准测试、检查脚本
+api/       业务服务 nsched-api（Python，FastAPI + PostgreSQL）
+tools/     合成数据、基准测试、检查脚本、开发数据库脚本
 ```
 
-其余目录（`api/`、`web/`、`dsh/`、`miniapp/`、`deploy/`）在对应切片开始时创建。
+其余目录（`web/`、`dsh/`、`miniapp/`、`deploy/`）在对应切片开始时创建。
+
+## 本地开发
+
+不需要 Docker。数据库用本机已安装的 PostgreSQL 程序创建独立实例，不碰已有的数据库服务：
+
+```powershell
+uv run --project api python tools/dev/pg.py start   # 首次自动初始化并迁移
+uv run --project api python tools/dev/pg.py seed    # 合成的演示医院，令牌写到本机文件
+uv run --project api python tools/dev/pg.py env     # 给 API 用的连接串
+```
+
+D 盘空间不足，api 的虚拟环境放在 C 盘：运行 api 相关命令前设置 `$env:UV_PROJECT_ENVIRONMENT = "$env:LOCALAPPDATA
+schedenv-api"`（检查脚本会自动设置）。

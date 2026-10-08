@@ -29,7 +29,7 @@
        │ 作业队列（PostgreSQL） │
        ▼                      ▼
 ┌──────────────────┐   ┌──────────────────────────────┐
-│ 求解 worker       │   │ PostgreSQL 16                 │
+│ 求解 worker       │   │ PostgreSQL 16+                │
 │ engine + OR-Tools │   │ 业务数据、作业队列、发件箱、审计 │
 └──────────────────┘   └──────────────────────────────┘
 ```
@@ -47,16 +47,16 @@
 | 层 | 选型 | 理由 |
 |---|---|---|
 | 规则引擎 | Python 3.12 + OR-Tools CP-SAT（锁定版本） | CP-SAT 在旧原型中已验证；Python 生态最成熟 |
-| 业务服务 | FastAPI + Pydantic v2 + SQLAlchemy 2（Core 为主）+ Alembic | 类型校验与引擎模型共用 Pydantic；迁移可控 |
+| 业务服务 | FastAPI + Pydantic v2 + psycopg 3（直接写 SQL）+ Alembic（迁移，依赖 SQLAlchemy） | 类型校验与引擎模型共用 Pydantic；事务、行级安全会话变量、`SKIP LOCKED` 写起来直接；迁移可控 |
 | 环境管理 | uv + `uv.lock` | 依赖锁定、可复现 |
-| 数据库 | PostgreSQL 16（JSONB；行级安全 RLS 作为租户隔离的兜底） | 一个组件同时承担数据、队列、发件箱，私有化部署更简单 |
+| 数据库 | PostgreSQL 16 及以上，开发时用 18（JSONB；行级安全 RLS 作为租户隔离的兜底） | 一个组件同时承担数据、队列、发件箱，私有化部署更简单 |
 | 作业队列 | PostgreSQL `SKIP LOCKED` 队列（自研薄封装，或 procrastinate） | 不引入 Redis，减少部署组件 |
 | AI 层 | DSH，锁定 npm `latest` 标签对应的版本（当前 `0.2.0-rc.2`）；Node 24 | 团队已有 ICD 项目和 jingyun-dsh 的经验 |
 | 护士长网页 | React 19 + TypeScript + Vite；Ant Design（中文 B 端组件）；排班网格用 TanStack Table + TanStack Virtual | 国内医院后台常见风格；大表需要虚拟滚动 |
 | 小程序 | M3 前决定：Taro（React，可与网页共享 TS 类型）或原生 | 暂不阻塞 |
 | 测试 | pytest + hypothesis（基于性质的测试）；Vitest；Playwright（浏览器） | 求解器和校验器交叉验证需要随机生成用例 |
 | 观测 | 结构化日志 + `trace_id` 贯穿；OpenTelemetry；DSH 会话日志 | 定位问题且不泄露个人信息 |
-| 部署 | Docker Compose（试点）；每家医院一个 DSH 容器 | 试点规模下足够；与私有化部署同构 |
+| 部署 | Docker Compose（试点和私有化部署，S12）；每家医院一个 DSH 容器。本地开发不需要 Docker | 试点规模下足够；与私有化部署同构 |
 
 **所有依赖必须锁定版本**（项目原则 3.7）。
 
@@ -145,7 +145,7 @@ worker 领取 → engine 分阶段求解 → check 独立校验（违规必须�
 
 | 环境 | 位置 | 组成 | 数据 |
 |---|---|---|---|
-| 本地开发 | 美国（你的电脑） | Docker Compose：PostgreSQL、nsched-api、worker、DSH（可选）、前端开发服务器 | 只用合成数据 |
+| 本地开发 | 美国（你的电脑） | 本机 PostgreSQL 程序创建的独立实例（测试时自动创建临时实例，不连接本机已有的数据库服务）+ nsched-api、worker、前端开发服务器直接运行；DSH 在 WSL 中运行（可选）。不需要 Docker | 只用合成数据 |
 | 演示 / 测试 | 境内云（试点前搭建） | 同生产 | 合成数据 |
 | 试点生产 | 境内云（阿里云或腾讯云等） | Compose；每家医院一个 DSH 容器；PostgreSQL 每日备份 | 真实数据，不出境 |
 | 私有化部署 | 医院内网 | 与生产相同的部署包；模型可换成院内部署的开源模型 | 数据不出院 |

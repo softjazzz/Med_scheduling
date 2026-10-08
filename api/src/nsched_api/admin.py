@@ -1,0 +1,102 @@
+"""Administrative operations run with the owner role (CLI, tests, dev seeding).
+
+These bypass row-level security on purpose: they set up tenants, sites, wards,
+users and tokens, which the head nurse cannot do through the API (S03 scope).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+import uuid
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any
+
+import psycopg
+from psycopg.rows import tuple_row
+
+from nsched_api.ids import uuid7
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_tenant(conn: psycopg.Connection[Any], name: str) -> uuid.UUID:
+    tenant_id = uuid7()
+    conn.execute("INSERT INTO tenant (id, name) VALUES (%s, %s)", (tenant_id, name))
+    return tenant_id
+
+
+def create_site(
+    conn: psycopg.Connection[Any], tenant_id: uuid.UUID, code: str, name: str
+) -> uuid.UUID:
+    site_id = uuid7()
+    conn.execute(
+        "INSERT INTO site (id, tenant_id, code, name) VALUES (%s, %s, %s, %s)",
+        (site_id, tenant_id, code, name),
+    )
+    return site_id
+
+
+def create_ward(
+    conn: psycopg.Connection[Any],
+    tenant_id: uuid.UUID,
+    code: str,
+    name: str,
+    site_ids: Iterable[uuid.UUID] = (),
+) -> uuid.UUID:
+    ward_id = uuid7()
+    conn.execute(
+        "INSERT INTO ward (id, tenant_id, code, name) VALUES (%s, %s, %s, %s)",
+        (ward_id, tenant_id, code, name),
+    )
+    for site_id in site_ids:
+        conn.execute(
+            "INSERT INTO ward_site (tenant_id, ward_id, site_id) VALUES (%s, %s, %s)",
+            (tenant_id, ward_id, site_id),
+        )
+    return ward_id
+
+
+def create_user(
+    conn: psycopg.Connection[Any],
+    tenant_id: uuid.UUID,
+    display_name: str,
+    role: str,
+    ward_ids: Iterable[uuid.UUID] = (),
+) -> uuid.UUID:
+    user_id = uuid7()
+    conn.execute(
+        "INSERT INTO app_user (id, tenant_id, display_name, role) VALUES (%s, %s, %s, %s)",
+        (user_id, tenant_id, display_name, role),
+    )
+    for ward_id in ward_ids:
+        conn.execute(
+            "INSERT INTO user_ward (tenant_id, user_id, ward_id) VALUES (%s, %s, %s)",
+            (tenant_id, user_id, ward_id),
+        )
+    return user_id
+
+
+def issue_token(
+    conn: psycopg.Connection[Any], user_id: uuid.UUID, expires_at: datetime | None = None
+) -> str:
+    """Create a token and return it; only its hash is stored."""
+    token = "nst_" + secrets.token_urlsafe(32)
+    cur = conn.cursor(row_factory=tuple_row)  # works whatever the connection's row factory
+    row = cur.execute("SELECT tenant_id FROM app_user WHERE id = %s", (user_id,)).fetchone()
+    assert row is not None, "unknown user"
+    conn.execute(
+        "INSERT INTO api_token (token_hash, tenant_id, user_id, expires_at) "
+        "VALUES (%s, %s, %s, %s)",
+        (hash_token(token), row[0], user_id, expires_at),
+    )
+    return token
+
+
+def revoke_token(conn: psycopg.Connection[Any], token: str) -> None:
+    conn.execute(
+        "UPDATE api_token SET revoked_at = now() WHERE token_hash = %s", (hash_token(token),)
+    )

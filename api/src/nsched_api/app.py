@@ -1,0 +1,63 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from nsched_api import errors
+from nsched_api.db import Database
+from nsched_api.routes import me, rule_sets, shift_types, staff, staff_import, templates, wards
+from nsched_api.settings import Settings
+
+API_PREFIX = "/api/v1"
+
+
+class TraceMiddleware:
+    """Assigns a trace id to every request and returns it as ``X-Trace-Id``."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        trace = uuid.uuid4().hex
+        scope.setdefault("state", {})["trace_id"] = trace
+
+        async def send_with_trace(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if "x-trace-id" not in headers:
+                    headers.append("X-Trace-Id", trace)
+            await send(message)
+
+        await self.app(scope, receive, send_with_trace)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    db = Database(settings.database_dsn, settings.pool_min, settings.pool_max)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        db.open()
+        try:
+            yield
+        finally:
+            db.close()
+
+    app = FastAPI(title="nsched-api", version="0.1.0", lifespan=lifespan)
+    app.state.db = db
+    app.state.settings = settings
+    app.add_middleware(TraceMiddleware)
+    errors.install(app)
+    for module in (me, wards, staff, shift_types, rule_sets, staff_import, templates):
+        app.include_router(module.router, prefix=API_PREFIX)
+    return app

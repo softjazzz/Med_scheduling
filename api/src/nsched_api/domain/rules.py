@@ -1,0 +1,163 @@
+"""Rule set validation with the engine (S03 AC-17 .. AC-20, AC-15).
+
+Rule sets are ward-level and period independent. They are validated against the
+ward's current staff and shift types over a placeholder horizon. Issues that can
+only be settled for a concrete period, or that depend on who is on staff at the
+time, are warnings; all other issues block saving (S03-Q4).
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import date, timedelta
+from typing import Any, Literal
+
+from nsched_engine.problem.issues import IssueCode
+from nsched_engine.problem.models import StaffSelector
+from nsched_engine.problem.validate import parse_problem
+from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
+from pydantic import BaseModel, ConfigDict, Field
+
+from nsched_api.db import Conn
+from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
+from nsched_api.errors import ApiError
+
+WARNING_CODES = frozenset(
+    {
+        IssueCode.UNKNOWN_LABEL,
+        IssueCode.UNKNOWN_POOL,
+        IssueCode.EMPTY_SELECTION,
+        IssueCode.DATE_OUT_OF_HORIZON,
+    }
+)
+PLACEHOLDER_DAYS = 28
+SourceLevel = Literal["national", "hospital", "ward", "personal"]
+
+
+class RuleMeta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_level: SourceLevel = "ward"
+    reason: str | None = Field(default=None, max_length=200)
+
+
+class RuleEntry(BaseModel):
+    """A stored rule: the engine rule instance plus business metadata."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rule: dict[str, Any]
+    meta: RuleMeta = RuleMeta()
+
+
+def needs_reason(rule: dict[str, Any]) -> bool:
+    """Pairing rules and rules aimed at named individuals need a reason (S03-Q5)."""
+    template = rule.get("template")
+    if template == "T08":
+        return True
+    params = rule.get("params") or {}
+    for field, selector in RAW_SELECTOR_FIELDS.get(str(template), {}).items():
+        value = params.get(field)
+        if selector is StaffSelector and isinstance(value, dict) and value.get("ids"):
+            return True
+    return False
+
+
+_RULE_PATH = re.compile(r"^rules\[(\d+)\]")
+
+
+def validate_entries(
+    conn: Conn,
+    ward_id: uuid.UUID,
+    entries: list[RuleEntry],
+    *,
+    start: date | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(errors, warnings), each ``{path, code, message, rule_id}``."""
+    errors: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+
+    def rule_id(i: int) -> str | None:
+        value = entries[i].rule.get("id") if 0 <= i < len(entries) else None
+        return value if isinstance(value, str) else None
+
+    for i, entry in enumerate(entries):
+        if needs_reason(entry.rule) and not (entry.meta.reason or "").strip():
+            errors.append(
+                {
+                    "path": f"rules[{i}].meta.reason",
+                    "code": "RULE_REASON_REQUIRED",
+                    "message": "配对类规则和针对个别人员的规则必须注明理由",
+                    "rule_id": rule_id(i),
+                }
+            )
+    if not entries:
+        return errors, warnings
+    shifts = load_shift_types(conn, ward_id)
+    if not shifts:
+        errors.append(
+            {
+                "path": "rules",
+                "code": "NO_SHIFT_TYPES",
+                "message": "科室还没有班种",
+                "rule_id": None,
+            }
+        )
+        return errors, warnings
+    first = start or date.today()
+    problem = {
+        "schema_version": "nsched-problem/v1",
+        "horizon": {
+            "start": first.isoformat(),
+            "end": (first + timedelta(days=PLACEHOLDER_DAYS - 1)).isoformat(),
+        },
+        "shift_types": [engine_shift(r) for r in shifts],
+        "staff": [engine_staff(r) for r in load_staff(conn, ward_id)],
+        "rules": [e.rule for e in entries],
+    }
+    for issue in parse_problem(problem).issues:
+        match = _RULE_PATH.match(issue.path)
+        index = int(match.group(1)) if match else -1
+        path = (
+            f"rules[{index}].rule" + issue.path[match.end() :] if match else f"config.{issue.path}"
+        )
+        item = {
+            "path": path,
+            "code": str(issue.code),
+            "message": issue.message,
+            "rule_id": rule_id(index),
+        }
+        (warnings if issue.code in WARNING_CODES else errors).append(item)
+    return errors, warnings
+
+
+def head_entries(conn: Conn, ward_id: uuid.UUID) -> tuple[int, list[RuleEntry]]:
+    row = conn.execute(
+        """
+        SELECT r.version, r.rules FROM rule_set_version r
+        JOIN ward w ON w.id = r.ward_id AND w.rule_set_version = r.version
+        WHERE r.ward_id = %s
+        """,
+        (ward_id,),
+    ).fetchone()
+    if row is None:
+        return 0, []
+    return row["version"], [RuleEntry.model_validate(e) for e in row["rules"]]
+
+
+def ensure_rules_still_valid(conn: Conn, ward_id: uuid.UUID) -> None:
+    """After a configuration change in this transaction, the current rule set must
+    still validate without errors (S03-Q9, AC-15)."""
+    _version, entries = head_entries(conn, ward_id)
+    if not entries:
+        return
+    errors, _warnings = validate_entries(conn, ward_id, entries)
+    if errors:
+        raise ApiError(
+            409,
+            "RULES_WOULD_BREAK",
+            "这个修改会让现有规则失效",
+            "请先修改或删除下列规则，再修改人员或班种",
+            errors,
+        )

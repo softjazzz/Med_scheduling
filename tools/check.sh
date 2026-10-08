@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Full local check for the engine: lint, format check, type check, tests.
+# Full local check: lint, format check, type check and tests for every project.
 # Usage: ./tools/check.sh
+# The api environment lives on C: (D: is short of space); see tools/check.ps1.
 set -euo pipefail
-cd "$(dirname "$0")/../engine"
-for step in "ruff check . ../tools" "ruff format --check . ../tools" "pyright" "pytest"; do
-  echo "==> uv run $step"
-  # shellcheck disable=SC2086
-  uv run $step
-done
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+run_project() {
+  local name="$1" paths="$2"
+  cd "$repo/$name"
+  for step in "ruff check $paths" "ruff format --check $paths" "pyright" "pytest"; do
+    echo "==> [$name] uv run $step"
+    # shellcheck disable=SC2086
+    uv run $step
+  done
+}
+(unset UV_PROJECT_ENVIRONMENT; run_project engine ". ../tools")
+(export UV_PROJECT_ENVIRONMENT="${LOCALAPPDATA}/nsched/venv-api"; run_project api ".")
 echo "All checks passed."

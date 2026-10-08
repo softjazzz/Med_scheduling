@@ -18,8 +18,11 @@
 ## 常用命令
 
 ```powershell
-# 完整检查：代码风格、类型、测试
+# 完整检查：engine 和 api 的代码风格、类型、测试（api 测试会自动创建临时 PostgreSQL 实例）
 ./tools/check.ps1
+
+# 检查通过才提交
+bash tools/commit-checked.sh "提交说明"
 ```
 
 ```bash
