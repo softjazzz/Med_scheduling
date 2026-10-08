@@ -214,3 +214,34 @@ def test_exhausted_budget_is_reported_honestly() -> None:
     assert diagnosis.complete is False
     assert diagnosis.conflict is None or not diagnosis.conflict.minimal
     assert "did not finish" in diagnosis.summary
+
+
+def test_multiple_disjoint_conflicts_are_reported() -> None:
+    # Two independent impossibilities: 7 people on A and 7 people on P, with 6 staff.
+    payload = base_problem(
+        rules=[
+            rule("too-many-A", "T02", {"shifts": {"codes": ["A"]}, "min": 7}),
+            rule("too-many-P", "T02", {"shifts": {"codes": ["P"]}, "min": 7}),
+            rule("cov-N", "T02", {"shifts": {"codes": ["N"]}, "min": 1}),
+        ]
+    )
+
+    diagnosis = diagnose(validated(payload), dataclasses.replace(OPTS, max_conflicts=3))
+
+    groups = [set(c.rule_ids) for c in diagnosis.conflicts]
+    assert {"too-many-A"} in groups and {"too-many-P"} in groups
+    assert all(c.verified for c in diagnosis.conflicts)
+    assert diagnosis.conflict == diagnosis.conflicts[0]
+
+
+def test_soft_rules_never_appear_in_conflicts() -> None:
+    payload = base_problem(
+        rules=[
+            rule("too-many-A", "T02", {"shifts": {"codes": ["A"]}, "min": 7}),
+            rule("soft-max-A", "T02", {"shifts": {"codes": ["A"]}, "max": 1}, priority="high"),
+        ]
+    )
+
+    diagnosis = diagnose(validated(payload), OPTS)
+
+    assert all("soft-max-A" not in c.rule_ids for c in diagnosis.conflicts)

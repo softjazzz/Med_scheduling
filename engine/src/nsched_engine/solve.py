@@ -39,6 +39,7 @@ class SolveOptions:
     seed: int = 0
     diagnose: bool = True
     diagnose_time_limit_s: float = 10.0
+    max_conflicts: int = 1  # disjoint rule conflicts to look for when infeasible
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         if options.diagnose:
             from nsched_engine.diagnose import diagnose
 
-            diagnosis = diagnose(problem, options)
+            diagnosis = diagnose(problem, options, known_infeasible=True)
         return SolveResult(
             "infeasible",
             None,

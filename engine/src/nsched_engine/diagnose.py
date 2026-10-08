@@ -12,6 +12,7 @@ Output only names rule ids, business labels, staff codes, dates and shift codes.
 
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass
 from datetime import date
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ortools.sat.python import cp_model
 
+from nsched_engine.check import evaluate
 from nsched_engine.compile import ModelBuilder
 from nsched_engine.index import ProblemIndex
 from nsched_engine.problem.validate import ValidatedProblem
@@ -70,25 +72,30 @@ class Diagnosis:
     conflict: RuleConflict | None
     complete: bool
     summary: str
+    conflicts: tuple[RuleConflict, ...] = ()
     publishable: Literal[False] = False
 
 
-def diagnose(problem: ValidatedProblem, options: SolveOptions) -> Diagnosis:
+def diagnose(
+    problem: ValidatedProblem, options: SolveOptions, *, known_infeasible: bool = False
+) -> Diagnosis:
+    """``known_infeasible``: the caller already proved all hard rules infeasible."""
     blocker = _Blocker(problem)
     gaps = tuple(_coverage_gaps(problem, blocker))
     fixed_conflicts = tuple(_fixed_conflicts(problem, blocker))
-    conflict, complete = _rule_conflict(problem, options)
+    conflicts, complete = _rule_conflicts(problem, options, known_infeasible)
+    conflict = conflicts[0] if conflicts else None
     parts = []
     if gaps:
         parts.append(f"{len(gaps)} coverage gap(s)")
     if fixed_conflicts:
         parts.append(f"{len(fixed_conflicts)} fixed cell conflict(s)")
-    if conflict is not None:
-        parts.append(f"conflicting rules: {', '.join(conflict.business_labels)}")
+    for found in conflicts:
+        parts.append(f"conflicting rules: {', '.join(found.business_labels)}")
     if not complete:
         parts.append("conflict analysis did not finish within the time limit")
     summary = "; ".join(parts) if parts else "infeasible; no specific cause identified"
-    return Diagnosis(gaps, fixed_conflicts, conflict, complete, summary)
+    return Diagnosis(gaps, fixed_conflicts, conflict, complete, summary, conflicts)
 
 
 class _Blocker:
@@ -182,24 +189,74 @@ class _Budget:
         return max(0.0, self.deadline - time.monotonic())
 
 
-def _is_infeasible(
-    problem: ValidatedProblem, rules: frozenset[str], options: SolveOptions, budget: _Budget
-) -> bool | None:
-    """True/False if decided within the remaining budget, None otherwise."""
-    remaining = budget.remaining()
-    if remaining <= 0:
+class _Oracle:
+    """Answers "is this set of hard rules infeasible?" as cheaply as possible.
+
+    * Monotonicity: subsets of a feasible set are feasible; supersets of an
+      infeasible set are infeasible.
+    * Rosters found by earlier solves are re-used: a roster that satisfies every
+      rule in the set (independent checker) proves feasibility without solving.
+    * One diagnostic model is built once; each query clones it and fixes the
+      rule switches to constants, so presolve sees a plain model.
+    """
+
+    def __init__(self, problem: ValidatedProblem, options: SolveOptions, budget: _Budget):
+        self.problem = problem
+        self.options = options
+        self.budget = budget
+        self.builder = ModelBuilder(problem, diagnostic=True).build()
+        self.feasible: list[frozenset[str]] = []
+        self.infeasible: list[frozenset[str]] = []
+        self.rosters: list[tuple[frozenset[str], dict[tuple[str, int, str], int]]] = []
+        # each cached roster: (hard rule ids it violates, cell values)
+        self.lock = threading.Lock()
+
+    def __call__(self, rules: frozenset[str], workers: int | None = None) -> bool | None:
+        with self.lock:
+            cached = self._cached(rules)
+        if cached is not None:
+            return cached
+        return self._solve(rules, workers or self.options.workers)
+
+    def _cached(self, rules: frozenset[str]) -> bool | None:
+        if any(known <= rules for known in self.infeasible):
+            return True
+        if any(rules <= known for known in self.feasible):
+            return False
+        if any(not (violated & rules) for violated, _ in self.rosters):
+            self.feasible.append(rules)
+            return False
         return None
-    builder = ModelBuilder(problem, only_rules=rules).build()
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = remaining
-    solver.parameters.num_workers = options.workers
-    solver.parameters.random_seed = options.seed
-    status = solver.solve(builder.model)
-    if status == cp_model.INFEASIBLE:
-        return True
-    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return False
-    return None
+
+    def _solve(self, rules: frozenset[str], workers: int) -> bool | None:
+        remaining = self.budget.remaining()
+        if remaining <= 0:
+            return None
+        model = self.builder.model.clone()
+        for rule_id, switch in self.builder.assumptions.items():
+            model.add(switch == int(rule_id in rules))
+        solver = cp_model.CpSolver()
+        solver.parameters.max_time_in_seconds = remaining
+        solver.parameters.num_workers = workers
+        solver.parameters.random_seed = self.options.seed
+        status = solver.solve(model)
+        if status == cp_model.INFEASIBLE:
+            with self.lock:
+                self.infeasible.append(rules)
+            return True
+        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            cells = {key: int(solver.boolean_value(var)) for key, var in self.builder.x.items()}
+            roster = {
+                (staff_id, self.builder.index.dates[day]): code
+                for (staff_id, day, code), on in cells.items()
+                if on
+            }
+            violated = {v.rule_id for v in evaluate(self.problem, roster).violations}
+            with self.lock:
+                self.rosters.append((frozenset(violated), cells))
+                self.feasible.append(rules)
+            return False
+        return None
 
 
 def _assumption_core(
@@ -218,33 +275,73 @@ def _assumption_core(
     return [by_index[i] for i in solver.sufficient_assumptions_for_infeasibility()]
 
 
-def _rule_conflict(
-    problem: ValidatedProblem, options: SolveOptions
-) -> tuple[RuleConflict | None, bool]:
-    """Find, shrink and verify a set of mutually conflicting rules (plan 3.2)."""
-    budget = _Budget(options.diagnose_time_limit_s)
-    quick = min(2.0, options.diagnose_time_limit_s / 5)
-    core = _assumption_core(problem, options, quick)
-    hard = [r.id for r in problem.rules if r.priority == "hard"]  # AC-17
-    candidates = core if core is not None else hard
+MAX_CONFLICTS = 3
+ASSUMPTION_CORE_MAX_VARIABLES = 3000
 
-    # Deletion: drop every rule whose removal keeps the problem infeasible.
-    kept = list(candidates)
-    minimal = True
-    for rule_id in list(candidates):
-        trial = frozenset(r for r in kept if r != rule_id)
-        verdict = _is_infeasible(problem, trial, options, budget)
+
+def _constructive(oracle: _Oracle, candidates: list[str]) -> tuple[list[str], bool]:
+    """Constructive core extraction with binary search over prefixes (plan S02 section 6).
+
+    Invariant: core + candidates is infeasible. Each round finds the shortest
+    prefix p such that core + p is infeasible; its last rule is necessary and
+    joins the core. Small prefixes are cheap to solve and often answered by the
+    roster cache, which is why this beats deletion on large wards.
+    Returns (rules, minimal); on an undecided query it stops early (not minimal).
+    """
+    core: list[str] = []
+    cands = list(candidates)
+    while True:
+        verdict = oracle(frozenset(core))
         if verdict is True:
-            kept = [r for r in kept if r != rule_id]
-        elif verdict is None:
-            minimal = False
+            return core, True
+        if verdict is None or not cands:
+            return core + cands, False
+        lo, hi = 0, len(cands) - 1
+        while lo < hi:
+            mid = (lo + hi) // 2
+            verdict = oracle(frozenset(core + cands[: mid + 1]))
+            if verdict is None:
+                return core + cands, False
+            if verdict:
+                hi = mid
+            else:
+                lo = mid + 1
+        core.append(cands[lo])
+        cands = cands[:lo]
 
-    if not kept:
-        return None, True  # structural infeasibility (fixed cells / must-rest days)
-    verdict = _is_infeasible(problem, frozenset(kept), options, budget)
-    if verdict is None and core is None and not minimal:
-        return None, False  # budget exhausted before anything useful was established
+
+def _rule_conflicts(
+    problem: ValidatedProblem, options: SolveOptions, known_infeasible: bool
+) -> tuple[tuple[RuleConflict, ...], bool]:
+    """Find up to three disjoint, verified sets of conflicting hard rules (AC-16, AC-17)."""
+    budget = _Budget(options.diagnose_time_limit_s)
+    oracle = _Oracle(problem, options, budget)
     labels = {r.id: r.business_label for r in problem.rules}
-    ordered = tuple(r.id for r in problem.rules if r.id in kept)
-    conflict = RuleConflict(ordered, tuple(labels[r] for r in ordered), verdict is True, minimal)
-    return conflict, verdict is True and minimal
+    remaining = [r.id for r in problem.rules if r.priority == "hard"]
+    if known_infeasible:
+        oracle.infeasible.append(frozenset(remaining))
+    quick = min(1.0, options.diagnose_time_limit_s / 5)
+    # Assumption cores only pay off on small models (S01 report, plan S02 section 6).
+    small = len(oracle.builder.x) <= ASSUMPTION_CORE_MAX_VARIABLES
+    core = _assumption_core(problem, options, quick) if small else None
+    conflicts: list[RuleConflict] = []
+    complete = False
+    for round_no in range(max(1, min(options.max_conflicts, MAX_CONFLICTS))):
+        verdict = oracle(frozenset(remaining))
+        if verdict is not True:
+            break  # satisfiable (or undecided): no (further) rule conflict
+        candidates = core if round_no == 0 and core is not None else remaining
+        kept, minimal = _constructive(oracle, candidates)
+        if not kept:
+            if round_no == 0:
+                complete = True  # structural infeasibility (fixed cells / must-rest days)
+            break
+        verified = oracle(frozenset(kept)) is True
+        ordered = tuple(r for r in remaining if r in kept)
+        conflicts.append(
+            RuleConflict(ordered, tuple(labels[r] for r in ordered), verified, minimal)
+        )
+        if round_no == 0:
+            complete = verified and minimal
+        remaining = [r for r in remaining if r not in kept]
+    return tuple(conflicts), complete
