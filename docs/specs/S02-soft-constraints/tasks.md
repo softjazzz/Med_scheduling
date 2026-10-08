@@ -4,8 +4,8 @@
 
 ## 阶段 1：输入模型
 
-- [ ] T1.1 `baseline`、`history`（tail、ledgers）模型与校验
-- [ ] T1.2 T08–T12 参数模型；放开优先级；T12 的限制条件（AC-01）
+- [x] T1.1 `baseline`、`history`（tail、ledgers）模型与校验
+- [x] T1.2 T08–T12 参数模型；放开优先级；T12 的限制条件（AC-01）
 
 ## 阶段 2：校验器
 

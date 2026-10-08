@@ -40,7 +40,18 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
         (cell.model_dump(mode="json") for cell in model.fixed),
         key=lambda c: (c["staff_id"], c["date"]),
     )
+
+    def cells(items) -> list[dict[str, Any]]:
+        return sorted(
+            (c.model_dump(mode="json") for c in items), key=lambda c: (c["staff_id"], c["date"])
+        )
+
     return {
+        "baseline": cells(model.baseline),
+        "history": {
+            "tail": cells(model.history.tail),
+            "ledgers": model.history.ledgers,
+        },
         "schema_version": model.schema_version,
         "horizon": model.horizon.model_dump(mode="json"),
         "shift_types": shift_types,

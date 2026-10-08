@@ -48,6 +48,11 @@ def configure(solver: cp_model.CpSolver, time_limit_s: float, workers: int, seed
 
 def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> SolveResult:
     options = options or SolveOptions()
+    soft = [r.id for r in problem.rules if r.priority != "hard"]
+    if soft:  # temporary guard until S02 phase 4 implements tiered optimisation
+        return SolveResult(
+            "error", None, False, f"soft rules are not supported yet: {', '.join(soft)}"
+        )
     builder = ModelBuilder(problem).build()
     solver = cp_model.CpSolver()
     configure(solver, options.time_limit_s, options.workers, options.seed)

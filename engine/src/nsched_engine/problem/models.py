@@ -159,6 +159,25 @@ class Fixed(EngineModel):
     reason: Literal["locked", "published"]
 
 
+class Cell(EngineModel):
+    """An already-decided assignment (baseline or history)."""
+
+    staff_id: Ident
+    date: date
+    shift_code: ShiftCode
+
+
+class History(EngineModel):
+    """Context from earlier periods (S02 AC-11, AC-12).
+
+    ``tail``: decided shifts of up to 14 days right before the horizon.
+    ``ledgers``: cumulative counts per ledger key and staff (e.g. nights this year).
+    """
+
+    tail: tuple[Cell, ...] = ()
+    ledgers: dict[Ident, dict[Ident, int]] = Field(default_factory=dict)
+
+
 class ScheduleProblem(EngineModel):
     schema_version: Literal["nsched-problem/v1"]
     horizon: Horizon
@@ -166,3 +185,5 @@ class ScheduleProblem(EngineModel):
     staff: tuple[Staff, ...]
     rules: tuple[RuleInstance, ...] = ()
     fixed: tuple[Fixed, ...] = ()
+    baseline: tuple[Cell, ...] = ()
+    history: History = History()

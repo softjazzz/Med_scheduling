@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any, cast
 
 from pydantic import ValidationError
@@ -16,6 +17,7 @@ from pydantic_core import ErrorDetails
 
 from nsched_engine.problem.issues import IssueCode, ProblemIssue, join_path
 from nsched_engine.problem.models import (
+    Cell,
     DateRange,
     DateSelector,
     EngineModel,
@@ -32,12 +34,16 @@ from nsched_engine.selectors import resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
     PARAM_ADAPTERS,
     RAW_SELECTOR_FIELDS,
+    SOFT_ONLY_TEMPLATES,
     SUPPORTED_PRIORITIES,
+    FairnessParams,
     Selector,
     TemplateParams,
+    WorkloadParams,
 )
 
 MAX_HORIZON_DAYS = 62
+MAX_HISTORY_DAYS = 14
 
 _OUT_OF_RANGE_ERRORS = frozenset(
     {
@@ -138,6 +144,16 @@ class _SemanticChecker:
         self._check_staff(m.staff)
         params = self._check_rules(m.rules)
         self._check_fixed(m.fixed)
+        self._check_cells(m.baseline, "baseline", in_horizon=True)
+        self._check_cells(m.history.tail, "history.tail", in_horizon=False)
+        for key, counts in m.history.ledgers.items():
+            for staff_id in counts:
+                if staff_id not in self.staff_ids:
+                    self.add(
+                        IssueCode.UNKNOWN_STAFF,
+                        f"history.ledgers.{key}.{staff_id}",
+                        f"unknown {staff_id}",
+                    )
         return params
 
     # -- horizon ---------------------------------------------------------------
@@ -232,12 +248,16 @@ class _SemanticChecker:
             if rule.id in seen:
                 self.add(IssueCode.DUPLICATE_RULE_ID, f"{base}.id", f"duplicate {rule.id}")
             seen.add(rule.id)
-            if rule.priority not in SUPPORTED_PRIORITIES:
+            if rule.priority not in SUPPORTED_PRIORITIES or (
+                rule.priority == "hard" and rule.template in SOFT_ONLY_TEMPLATES
+            ):
                 self.add(
                     IssueCode.UNSUPPORTED_PRIORITY,
                     f"{base}.priority",
-                    f"priority {rule.priority} is not supported yet",
+                    f"priority {rule.priority} is not supported for {rule.template}",
                 )
+            if rule.template == "T12" and not self.model.baseline:
+                self.add(IssueCode.BASELINE_REQUIRED, base, "T12 needs a baseline roster")
             adapter = PARAM_ADAPTERS.get(rule.template)
             if adapter is None:
                 self.add(
@@ -262,6 +282,8 @@ class _SemanticChecker:
             if refs_ok and self.horizon_ok and not rule.allow_empty:
                 for name, selector in params.selectors():
                     self._check_not_empty(selector, f"{prefix}.{name}")
+            if refs_ok:
+                self._check_template_specific(params, prefix)
             parsed[rule.id] = params
         return parsed
 
@@ -354,4 +376,56 @@ class _SemanticChecker:
             key = (cell.staff_id, cell.date)
             if key in seen:
                 self.add(IssueCode.DUPLICATE_FIXED, base, "cell is fixed more than once")
+            seen.add(key)
+
+    # -- S02: template-specific checks, baseline and history -------------------------
+
+    def _check_template_specific(self, params: TemplateParams, prefix: str) -> None:
+        if isinstance(params, WorkloadParams) and params.target_minutes is None:
+            missing = sorted(
+                s.id
+                for s in self.model.staff
+                if s.id in resolve_staff(params.staff, self.model)
+                and not isinstance(s.params.get("target_minutes"), int)
+            )
+            if missing:
+                self.add(
+                    IssueCode.PARAM_INVALID,
+                    f"{prefix}.target_minutes",
+                    f"no target_minutes for: {', '.join(missing)}",
+                )
+        if (
+            isinstance(params, FairnessParams)
+            and params.ledger_key is not None
+            and params.ledger_key not in self.model.history.ledgers
+        ):
+            self.add(
+                IssueCode.UNKNOWN_LEDGER,
+                f"{prefix}.ledger_key",
+                f"unknown ledger {params.ledger_key}",
+            )
+
+    def _check_cells(self, cells: Sequence[Cell], name: str, *, in_horizon: bool) -> None:
+        start = self.model.horizon.start
+        seen: set[tuple[str, Any]] = set()
+        for i, cell in enumerate(cells):
+            base = f"{name}[{i}]"
+            if cell.staff_id not in self.staff_ids:
+                self.add(IssueCode.UNKNOWN_STAFF, f"{base}.staff_id", f"unknown {cell.staff_id}")
+            if cell.shift_code not in self.shift_codes:
+                self.add(
+                    IssueCode.UNKNOWN_SHIFT, f"{base}.shift_code", f"unknown {cell.shift_code}"
+                )
+            if in_horizon:
+                if self.horizon_ok and not self._in_horizon(cell.date):
+                    self.add(IssueCode.DATE_OUT_OF_HORIZON, f"{base}.date", "outside horizon")
+            elif not (start - timedelta(days=MAX_HISTORY_DAYS) <= cell.date < start):
+                self.add(
+                    IssueCode.HISTORY_OUT_OF_RANGE,
+                    f"{base}.date",
+                    f"history must lie within {MAX_HISTORY_DAYS} days before the horizon",
+                )
+            key = (cell.staff_id, cell.date)
+            if key in seen:
+                self.add(IssueCode.DUPLICATE_CELL, base, "cell given more than once")
             seen.add(key)

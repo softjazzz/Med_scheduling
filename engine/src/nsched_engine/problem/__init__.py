@@ -3,9 +3,11 @@
 from nsched_engine.problem.fingerprint import fingerprint
 from nsched_engine.problem.issues import IssueCode, ProblemIssue
 from nsched_engine.problem.models import (
+    Cell,
     DateRange,
     DateSelector,
     Fixed,
+    History,
     Horizon,
     RuleInstance,
     ScheduleProblem,
@@ -18,6 +20,8 @@ from nsched_engine.problem.models import (
 from nsched_engine.problem.validate import ParseResult, ValidatedProblem, parse_problem
 
 __all__ = [
+    "Cell",
+    "History",
     "DateRange",
     "DateSelector",
     "Fixed",

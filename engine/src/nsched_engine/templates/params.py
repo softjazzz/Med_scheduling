@@ -1,4 +1,4 @@
-"""Parameter schemas of the constraint templates supported in S01 (T02-T07).
+"""Parameter schemas of the constraint templates (T02-T12).
 
 T01 (one state per person per day), the employment window and long absences are
 structural and always enforced; they are not configurable rule templates.
@@ -176,6 +176,90 @@ class RunLengthParams(EngineModel):
         yield "shifts", self.shifts
 
 
+class PairingParams(EngineModel):
+    """T08: co-assignment of two staff groups on the same shift.
+
+    ``apart``: a and b never share a selected shift on the same day.
+    ``together``: on each selected date, a and b hold the same selected shift.
+    ``mentor``: when a staff member of ``staff_a`` (mentee) works a selected shift,
+    at least one other member of ``staff_b`` (mentor) works that same shift.
+    """
+
+    template: Literal["T08"] = "T08"
+    staff_a: StaffSelector
+    staff_b: StaffSelector
+    shifts: ShiftSelector
+    dates: DateSelector = DateSelector()
+    mode: Literal["apart", "together", "mentor"]
+
+    def selectors(self) -> Iterator[tuple[str, Selector]]:
+        yield "staff_a", self.staff_a
+        yield "staff_b", self.staff_b
+        yield "shifts", self.shifts
+        yield "dates", self.dates
+
+
+class WorkloadParams(EngineModel):
+    """T09: paid minutes over the horizon versus a target.
+
+    Without ``target_minutes`` each selected staff member's ``params.target_minutes``
+    is used. Targets are pro-rated by the share of days the person can work.
+    """
+
+    template: Literal["T09"] = "T09"
+    staff: StaffSelector = StaffSelector()
+    target_minutes: int | None = Field(default=None, ge=0, le=62 * 24 * 60)
+    tolerance_minutes: int = Field(default=0, ge=0, le=62 * 24 * 60)
+
+    def selectors(self) -> Iterator[tuple[str, Selector]]:
+        yield "staff", self.staff
+
+
+class FairnessParams(EngineModel):
+    """T10: spread (max - min) of a count across a group, optionally ledger-offset."""
+
+    template: Literal["T10"] = "T10"
+    staff: StaffSelector = StaffSelector()
+    shifts: ShiftSelector
+    dates: DateSelector = DateSelector()
+    ledger_key: str | None = None
+    max_spread: int = Field(default=0, ge=0, le=500)
+
+    def selectors(self) -> Iterator[tuple[str, Selector]]:
+        yield "staff", self.staff
+        yield "shifts", self.shifts
+        yield "dates", self.dates
+
+
+class PreferenceParams(EngineModel):
+    """T11: a person's wish to work (prefer) or not work (avoid) certain shifts."""
+
+    template: Literal["T11"] = "T11"
+    staff: StaffSelector
+    dates: DateSelector = DateSelector()
+    shifts: ShiftSelector
+    kind: Literal["prefer", "avoid"]
+
+    def selectors(self) -> Iterator[tuple[str, Selector]]:
+        yield "staff", self.staff
+        yield "dates", self.dates
+        yield "shifts", self.shifts
+
+
+class StabilityParams(EngineModel):
+    """T12: keep the baseline roster; cost = cell_weight * cells + person_weight * people."""
+
+    template: Literal["T12"] = "T12"
+    staff: StaffSelector = StaffSelector()
+    dates: DateSelector = DateSelector()
+    cell_weight: int = Field(default=1, ge=1, le=100)
+    person_weight: int = Field(default=3, ge=0, le=100)
+
+    def selectors(self) -> Iterator[tuple[str, Selector]]:
+        yield "staff", self.staff
+        yield "dates", self.dates
+
+
 TemplateParams = (
     CoverageParams
     | EligibilityParams
@@ -185,6 +269,11 @@ TemplateParams = (
     | TransitionSequence
     | CounterParams
     | RunLengthParams
+    | PairingParams
+    | WorkloadParams
+    | FairnessParams
+    | PreferenceParams
+    | StabilityParams
 )
 
 PARAM_ADAPTERS: dict[str, TypeAdapter[TemplateParams]] = {
@@ -194,6 +283,11 @@ PARAM_ADAPTERS: dict[str, TypeAdapter[TemplateParams]] = {
     "T05": TypeAdapter(TransitionParams),
     "T06": TypeAdapter(CounterParams),
     "T07": TypeAdapter(RunLengthParams),
+    "T08": TypeAdapter(PairingParams),
+    "T09": TypeAdapter(WorkloadParams),
+    "T10": TypeAdapter(FairnessParams),
+    "T11": TypeAdapter(PreferenceParams),
+    "T12": TypeAdapter(StabilityParams),
 }
 
 # Raw selector fields per template, used to keep checking references when the
@@ -205,6 +299,17 @@ RAW_SELECTOR_FIELDS: dict[str, dict[str, type[EngineModel]]] = {
     "T05": {"staff": StaffSelector, "from_shifts": ShiftSelector, "to_shifts": ShiftSelector},
     "T06": {"staff": StaffSelector, "shifts": ShiftSelector},
     "T07": {"staff": StaffSelector, "shifts": ShiftSelector},
+    "T08": {
+        "staff_a": StaffSelector,
+        "staff_b": StaffSelector,
+        "shifts": ShiftSelector,
+        "dates": DateSelector,
+    },
+    "T09": {"staff": StaffSelector},
+    "T10": {"staff": StaffSelector, "shifts": ShiftSelector, "dates": DateSelector},
+    "T11": {"staff": StaffSelector, "shifts": ShiftSelector, "dates": DateSelector},
+    "T12": {"staff": StaffSelector, "dates": DateSelector},
 }
 
-SUPPORTED_PRIORITIES = frozenset({"hard"})
+SUPPORTED_PRIORITIES = frozenset({"hard", "high", "normal", "low"})
+SOFT_ONLY_TEMPLATES = frozenset({"T12"})

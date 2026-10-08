@@ -119,11 +119,11 @@ def test_unknown_template_and_unsupported_priority() -> None:
     payload["rules"][0]["template"] = "T99"
     payload["rules"].append(
         {
-            "id": "soft",
-            "template": "T02",
-            "priority": "high",
-            "business_label": "尽量两人白班",
-            "params": {"shifts": {"codes": ["A"]}, "min": 2},
+            "id": "stable",
+            "template": "T12",
+            "priority": "hard",  # S02: soft priorities allowed, but T12 can never be hard
+            "business_label": "尽量少改动",
+            "params": {},
         }
     )
 
