@@ -87,8 +87,18 @@ def bounds(draw: st.DrawFn, low: int, high: int) -> dict[str, int]:
 
 
 @st.composite
-def rule(draw: st.DrawFn, idx: int, ids: list[str], labels: list[str], days: int) -> dict[str, Any]:
-    template = draw(st.sampled_from(["T02", "T03", "T04", "T05", "T06", "T07"]))
+def rule(
+    draw: st.DrawFn,
+    idx: int,
+    ids: list[str],
+    labels: list[str],
+    days: int,
+    s02: bool = False,
+) -> dict[str, Any]:
+    templates = ["T02", "T03", "T04", "T05", "T06", "T07"]
+    if s02:
+        templates += ["T08", "T09", "T10", "T11"]
+    template = draw(st.sampled_from(templates))
     params: dict[str, Any]
     if template == "T02":
         params = {
@@ -138,6 +148,33 @@ def rule(draw: st.DrawFn, idx: int, ids: list[str], labels: list[str], days: int
             params["shifts"] = draw(shift_selector())
         if window == "rolling":
             params["window_days"] = draw(st.integers(2, max(2, days)))
+    elif template == "T08":
+        params = {
+            "staff_a": draw(staff_selector(ids, labels)),
+            "staff_b": draw(staff_selector(ids, labels)),
+            "shifts": draw(shift_selector()),
+            "mode": draw(st.sampled_from(["apart", "together", "mentor"])),
+        }
+    elif template == "T09":
+        params = {
+            "staff": draw(staff_selector(ids, labels)),
+            "target_minutes": draw(st.integers(0, days * 480)),
+            "tolerance_minutes": draw(st.sampled_from([0, 240, 480])),
+        }
+    elif template == "T10":
+        params = {
+            "staff": draw(staff_selector(ids, labels)),
+            "shifts": draw(shift_selector()),
+            "max_spread": draw(st.integers(0, 2)),
+        }
+        if draw(st.booleans()):
+            params["ledger_key"] = "L"
+    elif template == "T11":
+        params = {
+            "staff": {"ids": [draw(st.sampled_from(ids))]},
+            "shifts": draw(shift_selector()),
+            "kind": draw(st.sampled_from(["prefer", "avoid"])),
+        }
     else:
         run = draw(bounds(1, 4))
         params = {"staff": draw(staff_selector(ids, labels)), "shifts": draw(shift_selector())}
@@ -145,17 +182,22 @@ def rule(draw: st.DrawFn, idx: int, ids: list[str], labels: list[str], days: int
             params["min_run"] = run["min"]
         if "max" in run:
             params["max_run"] = run["max"]
+    priority = "hard"
+    if s02:
+        priority = draw(st.sampled_from(["hard", "high", "normal", "low"]))
     return {
         "id": f"r{idx}",
         "template": template,
         "business_label": f"r{idx}",
+        "priority": priority,
+        "weight": draw(st.integers(1, 5)) if s02 else 1,
         "allow_empty": True,
         "params": params,
     }
 
 
 @st.composite
-def problems(draw: st.DrawFn, max_rules: int = 4) -> dict[str, Any]:
+def problems(draw: st.DrawFn, max_rules: int = 4, s02: bool = False) -> dict[str, Any]:
     days = draw(st.integers(4, 10))
     n_staff = draw(st.integers(2, 5))
     ids = [f"S{i:02d}" for i in range(1, n_staff + 1)]
@@ -175,8 +217,9 @@ def problems(draw: st.DrawFn, max_rules: int = 4) -> dict[str, Any]:
             ]
         staff.append(member)
     labels = sorted({m["labels"][0] for m in staff})
-    rules = [draw(rule(i, ids, labels, days)) for i in range(draw(st.integers(0, max_rules)))]
-    return {
+    count = draw(st.integers(0, max_rules))
+    rules = [draw(rule(i, ids, labels, days, s02)) for i in range(count)]
+    payload: dict[str, Any] = {
         "schema_version": "nsched-problem/v1",
         "horizon": {"start": day_str(0), "end": day_str(days - 1)},
         "shift_types": shift_types(),
@@ -184,3 +227,31 @@ def problems(draw: st.DrawFn, max_rules: int = 4) -> dict[str, Any]:
         "rules": rules,
         "fixed": [],
     }
+    if not s02:
+        return payload
+    tail_days = draw(st.integers(0, 4))
+    payload["history"] = {
+        "tail": [
+            {"staff_id": sid, "date": day_str(-k), "shift_code": draw(st.sampled_from(ALL_CODES))}
+            for sid in ids
+            if draw(st.booleans())
+            for k in range(1, tail_days + 1)
+        ],
+        "ledgers": {"L": {sid: draw(st.integers(0, 4)) for sid in ids}},
+    }
+    if draw(st.booleans()):
+        payload["baseline"] = [
+            {"staff_id": sid, "date": day_str(d), "shift_code": draw(st.sampled_from(ALL_CODES))}
+            for sid in ids
+            for d in range(days)
+        ]
+        payload["rules"].append(
+            {
+                "id": "stable",
+                "template": "T12",
+                "business_label": "stable",
+                "priority": draw(st.sampled_from(["high", "normal", "low"])),
+                "params": {"person_weight": draw(st.integers(0, 3))},
+            }
+        )
+    return payload
