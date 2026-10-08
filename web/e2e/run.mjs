@@ -1,0 +1,406 @@
+// Browser verification of the workbench (S08 AC-20, AC-21; constitution section 5 item 3).
+//
+// Starts a throwaway database (tools/dev/e2e_env.py), the API serving web/dist and a
+// worker, then drives the local Chrome headless through the main flow. Fails on any
+// console error, page error or unexpected failed request. Cleans everything up.
+//
+//   npm run build && npm run e2e
+
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, "..", "..");
+const out = path.join(here, "out");
+const dist = path.resolve(here, "..", "dist");
+const chrome = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const appData = process.env.APPDATA ?? "";
+const localAppData = process.env.LOCALAPPDATA ?? "";
+const uvGuess = path.join(appData, "Python", "Python311", "Scripts", "uv.exe");
+const uv = process.env.NSCHED_UV ?? (existsSync(uvGuess) ? uvGuess : "uv");
+const env = {
+  ...process.env,
+  UV_PROJECT_ENVIRONMENT: process.env.UV_PROJECT_ENVIRONMENT ?? path.join(localAppData, "nsched", "venv-api"),
+  PYTHONUTF8: "1",
+};
+
+const children = [];
+const results = [];
+let step = "start";
+
+function log(message) {
+  console.log(`  ${message}`);
+}
+
+function check(condition, message) {
+  if (!condition) throw new Error(`[${step}] ${message}`);
+  results.push(`ok  ${step}: ${message}`);
+}
+
+function freePort() {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function start(args, extraEnv = {}) {
+  const child = spawn(uv, ["run", "--project", "api", ...args], {
+    cwd: repo,
+    env: { ...env, ...extraEnv },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  children.push(child);
+  child.stderr.on("data", (d) => process.env.E2E_VERBOSE && process.stderr.write(d));
+  return child;
+}
+
+function firstLine(child) {
+  return new Promise((resolve, reject) => {
+    let buffer = "";
+    child.stdout.on("data", (d) => {
+      buffer += d.toString("utf8");
+      const nl = buffer.indexOf("\n");
+      if (nl >= 0) resolve(buffer.slice(0, nl));
+    });
+    child.on("exit", (code) => reject(new Error(`environment exited early (${code})`)));
+  });
+}
+
+async function waitFor(url, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const resp = await fetch(url);
+      if (resp.status) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`timeout waiting for ${url}`);
+}
+
+function killTree(child) {
+  if (child.exitCode !== null) return;
+  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
+  else child.kill("SIGTERM");
+}
+
+const btn = (page, name) =>
+  page.getByRole("button", { name: new RegExp(name.split("").join("\\s*")) });
+
+async function pickOption(page, combo, text) {
+  await combo.click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: text }).first().click();
+}
+
+async function main() {
+  if (!existsSync(path.join(dist, "index.html"))) throw new Error("web/dist missing: run npm run build first");
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+
+  step = "environment";
+  const envProc = start(["python", "tools/dev/e2e_env.py", out]);
+  const info = JSON.parse(await firstLine(envProc));
+  const port = await freePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  start(["uvicorn", "nsched_api.app:create_app", "--factory", "--host", "127.0.0.1", "--port", String(port)], {
+    NSCHED_DATABASE_DSN: info.dsn,
+    NSCHED_WEB_DIST: dist,
+  });
+  start(["python", "-m", "nsched_api.worker"], { NSCHED_DATABASE_DSN: info.dsn });
+  await waitFor(`${baseUrl}/api/v1/me`, 60000);
+  log(`API on ${baseUrl}`);
+
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const consoleErrors = [];
+  const failedRequests = [];
+  const expectedFailures = [];
+  const expectedConsole = [];
+  const validateTimings = [];
+  const watch = (page) => {
+    page.on("console", (msg) => {
+      // Chrome logs every 4xx; the one deliberate 401 (invalid token) is expected once.
+      if (msg.text().includes("status of 401") && expectedConsole.length) {
+        expectedConsole.pop();
+        return;
+      }
+      if (msg.type() === "error" || (msg.type() === "warning" && /antd|React/.test(msg.text()))) {
+        consoleErrors.push(`${msg.type()}: ${msg.text()}`);
+      }
+    });
+    page.on("pageerror", (err) => consoleErrors.push(`pageerror: ${err.message}`));
+    page.on("requestfailed", (req) => failedRequests.push(`${req.method()} ${req.url()} ${req.failure()?.errorText}`));
+    page.on("response", (resp) => {
+      if (resp.status() < 400) return;
+      const key = `${resp.status()} ${new URL(resp.url()).pathname}`;
+      const i = expectedFailures.findIndex((e) => key.startsWith(e));
+      if (i >= 0) expectedFailures.splice(i, 1);
+      else failedRequests.push(key);
+    });
+    page.on("requestfinished", (req) => {
+      if (req.url().includes("/rosters/validate")) {
+        const t = req.timing();
+        if (t.responseEnd > 0) validateTimings.push(t.responseEnd);
+      }
+    });
+  };
+
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await context.newPage();
+    watch(page);
+
+    // -- login ---------------------------------------------------------------------------
+    step = "login";
+    await page.goto(baseUrl);
+    await page.getByPlaceholder("nst_...").fill("nst_not_a_real_token");
+    expectedFailures.push("401 /api/v1/me");
+    expectedConsole.push("401");
+    await btn(page, "登录").click();
+    await page.getByText("令牌无效或已过期").waitFor();
+    check(true, "invalid token is rejected with a message");
+    await page.getByPlaceholder("nst_...").fill(info.head_nurse_token);
+    await btn(page, "登录").click();
+    await page.getByText("排班工作台").first().waitFor();
+    check(true, "head nurse signs in");
+
+    // -- period ---------------------------------------------------------------------------
+    step = "period";
+    await btn(page, "新建周期").click();
+    const range = page.locator(".ant-modal .ant-picker-range input");
+    await range.nth(0).click();
+    await range.nth(0).fill("2026-12-07");
+    await range.nth(0).press("Enter");
+    await range.nth(1).fill("2026-12-20");
+    await range.nth(1).press("Enter");
+    await btn(page, "创建").click();
+    await page.getByText("已创建排班周期").waitFor();
+    check(true, "period created");
+
+    // -- requests -------------------------------------------------------------------------
+    step = "requests";
+    await page.goto(`${baseUrl}/#/requests`);
+    await pickOption(page, page.getByRole("combobox", { name: "人员" }), "合成护士03");
+    const dates = page.locator(".request-form .ant-picker-range input");
+    await dates.nth(0).click();
+    await dates.nth(0).fill("2026-12-10");
+    await dates.nth(0).press("Enter");
+    await dates.nth(1).fill("2026-12-11");
+    await dates.nth(1).press("Enter");
+    await btn(page, "添加").click();
+    await page.getByText("已记录").waitFor();
+    await page.locator(".ant-table-row", { hasText: "合成护士03" }).waitFor();
+    check(true, "leave recorded and listed");
+
+    // -- generate -------------------------------------------------------------------------
+    step = "generate";
+    await page.goto(`${baseUrl}/#/workbench`);
+    await btn(page, "生成班表").click();
+    await page.getByText(/排队中|生成中/).first().waitFor();
+    check(true, "progress is shown while generating");
+    await page.getByText("已生成合规班表", { exact: false }).first().waitFor({ timeout: 90000 });
+    await page.locator(".grid-cell").first().waitFor();
+    const renderedRows = await page.locator(".grid-row").count();
+    check(renderedRows > 0 && renderedRows < 30, `grid renders only visible rows (${renderedRows} of 30)`);
+    const leaveCell = page.locator('[data-cell$="|2026-12-10"]').filter({ hasText: /./ });
+    check((await leaveCell.count()) > 0, "grid has cells for every day");
+    await page.screenshot({ path: path.join(out, "workbench-generated.png"), fullPage: true });
+
+    // -- edit + instant validation ------------------------------------------------------------
+    step = "edit";
+    const first = page.locator('[data-cell="S001|2026-12-07"]');
+    const original = (await first.innerText()).trim();
+    await first.click();
+    const target = original === "N" ? "A" : "N";
+    await page.locator(".cell-editor .shift-option", { hasText: new RegExp(`^${target} `) }).click();
+    await page.locator(".grid-cell.violated").first().waitFor({ timeout: 5000 });
+    check(true, `editing S001 to ${target} is flagged by the server`);
+    check((await page.locator(".grid-cell.changed").count()) === 1, "the edited cell is marked unsaved");
+    await page.getByRole("button", { name: "撤销" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".grid-cell.changed").length === 0);
+    check((await first.innerText()).trim() === original, "undo restores the cell");
+    await page.getByRole("button", { name: "重做" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".grid-cell.changed").length === 1);
+    await page.locator(".grid-cell.violated").first().waitFor();
+    await btn(page, "保存").click();
+    await page.getByText(/不可发布/).first().waitFor();
+    check(true, "a draft with violations saves as not publishable");
+
+    // restore the cell and save a clean version
+    await page.locator('[data-cell="S001|2026-12-07"]').click();
+    await page.locator(".cell-editor .shift-option", { hasText: new RegExp(`^${original} `) }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".grid-cell.changed").length === 1);
+    await btn(page, "保存").click();
+    await page.getByText("已保存为第 3 版").waitFor();
+    check(true, "corrected draft saved as version 3");
+
+    // -- lock + regenerate ---------------------------------------------------------------------
+    step = "lock";
+    await page.getByText("锁定", { exact: true }).click();
+    const lockedCell = page.locator('[data-cell="S002|2026-12-09"]');
+    const lockedValue = (await lockedCell.innerText()).trim();
+    await lockedCell.click();
+    await lockedCell.locator(".lock-icon").waitFor();
+    await btn(page, "保存").click();
+    await page.getByText("已保存为第 4 版").waitFor();
+    await btn(page, "重新生成").click();
+    await page.getByText("已成为当前班表（第 5 版）").waitFor({ timeout: 90000 });
+    await page.locator('[data-cell="S002|2026-12-09"] .lock-icon').waitFor();
+    check(
+      (await page.locator('[data-cell="S002|2026-12-09"]').innerText()).trim() === lockedValue,
+      "the locked cell keeps its shift after regenerating",
+    );
+
+    // -- explanation -------------------------------------------------------------------------
+    step = "explain";
+    await page.getByText("查看依据", { exact: true }).click();
+    await page.locator('[data-cell="S003|2026-12-10"]').click();
+    const reason = page.locator(".insights .ant-list-item:visible", { hasText: "请假" }).first();
+    await reason.waitFor();
+    check(true, `leave day explained: ${(await reason.innerText()).trim()}`);
+    check((await page.locator(".insights").getByText("来源").count()) > 0, "explanation shows the cell source");
+
+    // -- versions + diff ------------------------------------------------------------------------
+    step = "versions";
+    await page.getByRole("tab", { name: "版本" }).click();
+    await pickOption(page, page.getByRole("combobox", { name: "对比版本" }), "第 1 版");
+    await page.getByText(/变化 \d+ 格/).waitFor();
+    check((await page.locator(".grid-cell.diffed").count()) > 0, "changed cells are highlighted");
+
+    // -- statistics + quality -------------------------------------------------------------------
+    step = "statistics";
+    await page.getByRole("tab", { name: "统计" }).click();
+    await page.getByText("统计范围").waitFor();
+    check((await page.locator(".insights .ant-table-row:visible").count()) > 0, "per-person statistics shown");
+    await page.getByRole("tab", { name: "质量" }).click();
+    await page.getByText("覆盖要求满足").waitFor();
+    check(true, "quality report shown");
+
+    // -- export + print ---------------------------------------------------------------------
+    step = "export";
+    const [download] = await Promise.all([page.waitForEvent("download"), btn(page, "导出 Excel").click()]);
+    const saved = path.join(out, download.suggestedFilename());
+    await download.saveAs(saved);
+    check(download.suggestedFilename().includes("草案") && statSync(saved).size > 1000, `Excel downloaded (${download.suggestedFilename()})`);
+    const [popup] = await Promise.all([page.waitForEvent("popup"), btn(page, "打印").click()]);
+    watch(popup);
+    await popup.locator(".print-table tbody tr").first().waitFor();
+    check((await popup.locator(".watermark").innerText()).includes("草案"), "print view carries the draft watermark");
+    check((await popup.locator(".print-table tbody tr").count()) === 30, "print view lists every person");
+    await popup.screenshot({ path: path.join(out, "print.png") });
+    await popup.close();
+
+    // -- configuration pages -------------------------------------------------------------------
+    step = "config";
+    await page.goto(`${baseUrl}/#/rules`);
+    for (const group of ["安全覆盖", "休息与工时", "公平与意愿"]) await page.getByText(new RegExp(`^${group}（`)).waitFor();
+    check(true, "rules grouped as in PRD F2");
+    await page.goto(`${baseUrl}/#/shifts`);
+    await page.getByText("大夜班").first().waitFor();
+    await page.goto(`${baseUrl}/#/staff`);
+    await page.locator(".ant-table-row").first().waitFor();
+    await page.locator('input[type="file"]').setInputFiles(info.fixtures.import_bad);
+    await page.getByText(/有 \d+ 处错误/).waitFor();
+    check(true, "import preview lists row errors");
+    await page.locator('input[type="file"]').setInputFiles(info.fixtures.import_good);
+    await page.getByText(/新增 2 人/).waitFor();
+    await btn(page, "确认导入").click();
+    await page.getByText("导入完成：新增 2 人").waitFor();
+    await page.getByText("导入乙").waitFor();
+    check(true, "import commits after a clean preview");
+    await page.goto(`${baseUrl}/#/workbench`);
+    await page.getByText("规则、人员或请假已变化").waitFor();
+    await page.locator(".grid-scroll").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const newRow = page.locator(".grid-row", { has: page.locator(".grid-name", { hasText: "导入乙" }) });
+    await newRow.waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".grid-row .grid-cell.violated").length > 0);
+    check((await newRow.locator(".grid-cell.violated").count()) === 14, "staff added after generation show as empty, flagged rows");
+
+    // -- narrow screen ----------------------------------------------------------------------------
+    step = "narrow";
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const mobile = await phone.newPage();
+    watch(mobile);
+    await mobile.goto(baseUrl);
+    await mobile.getByPlaceholder("nst_...").fill(info.head_nurse_token);
+    await btn(mobile, "登录").click();
+    for (const route of ["workbench", "requests", "staff", "shifts", "rules"]) {
+      await mobile.goto(`${baseUrl}/#/${route}`);
+      await mobile.waitForLoadState("networkidle");
+      await mobile.waitForTimeout(300);
+      const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      check(overflow <= 1, `no horizontal page overflow on ${route} at 390px (${overflow}px)`);
+      await mobile.screenshot({ path: path.join(out, `narrow-${route}.png`) });
+    }
+    await mobile.goto(`${baseUrl}/#/workbench`);
+    await mobile.getByRole("button", { name: "打开导航" }).click();
+    await mobile.locator(".ant-drawer .ant-menu-item", { hasText: "规则" }).click();
+    await mobile.getByText(/^安全覆盖（/).waitFor();
+    check(true, "navigation drawer works on a phone");
+    await phone.close();
+
+    // -- nurse is read-only ------------------------------------------------------------------------
+    step = "nurse";
+    const nurseCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const nursePage = await nurseCtx.newPage();
+    watch(nursePage);
+    await nursePage.goto(baseUrl);
+    await nursePage.getByPlaceholder("nst_...").fill(info.nurse_token);
+    await btn(nursePage, "登录").click();
+    await nursePage.locator(".grid-cell").first().waitFor();
+    check((await btn(nursePage, "重新生成").count()) === 0, "nurse sees no generate button");
+    check((await btn(nursePage, "保存").count()) === 0, "nurse sees no save button");
+    check((await btn(nursePage, "新建周期").count()) === 0, "nurse cannot create periods");
+    await nursePage.goto(`${baseUrl}/#/staff`);
+    await nursePage.locator(".ant-table-row").first().waitFor();
+    check((await nursePage.getByText("从 Excel 导入人员").count()) === 0, "nurse sees no import");
+    await nurseCtx.close();
+
+    // -- global checks ---------------------------------------------------------------------------
+    step = "global";
+    const slowest = Math.max(...validateTimings);
+    check(validateTimings.length > 0 && slowest <= 300, `instant validation round trips <= 300 ms (max ${slowest.toFixed(0)} ms over ${validateTimings.length})`);
+    check(consoleErrors.length === 0, `no console errors${consoleErrors.length ? `: ${consoleErrors.slice(0, 5).join(" || ")}` : ""}`);
+    check(failedRequests.length === 0, `no unexpected failed requests${failedRequests.length ? `: ${failedRequests.join(", ")}` : ""}`);
+    check(expectedFailures.length === 0, "every expected failure happened");
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
+let exitCode = 0;
+try {
+  await main();
+} catch (err) {
+  exitCode = 1;
+  console.error(`FAILED ${err instanceof Error ? err.message : err}`);
+} finally {
+  for (const child of children.slice(1)) killTree(child);
+  const envProc = children[0];
+  if (envProc) {
+    envProc.stdin.end();
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        killTree(envProc);
+        resolve();
+      }, 20000);
+      envProc.on("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+  for (const line of results) console.log(line);
+  console.log(exitCode ? "E2E FAILED" : `E2E PASSED (${results.length} checks)`);
+}
+process.exit(exitCode);

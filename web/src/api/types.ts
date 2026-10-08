@@ -1,0 +1,265 @@
+// Response types of nsched-api (S08-Q8: hand-written in one place until the API
+// publishes response models; then generate from OpenAPI).
+
+export type Cells = Record<string, string[]>;
+
+export interface Site {
+  code: string;
+  name: string;
+}
+
+export interface WardSummary {
+  id: string;
+  code: string;
+  name: string;
+  timezone: string;
+  config_version: number;
+  rule_set_version: number;
+  sites: Site[];
+}
+
+export interface Me {
+  user: { id: string; display_name: string };
+  role: "head_nurse" | "nurse";
+  wards: WardSummary[];
+}
+
+export interface Staff {
+  id: string;
+  code: string;
+  employee_no: string;
+  name: string;
+  labels: string[];
+  pools: string[];
+  sites: string[];
+  employment_start: string | null;
+  employment_end: string | null;
+  target_minutes: number | null;
+  version: number;
+  archived: boolean;
+}
+
+export interface ShiftType {
+  id: string;
+  code: string;
+  display_name: string;
+  color: string;
+  state: "work" | "rest" | "leave";
+  segments: { start: string; end: string; day_offset: number }[];
+  paid_minutes: number;
+  tags: string[];
+  site: string | null;
+  sort_order: number;
+  version: number;
+}
+
+export interface RuleEntry {
+  rule: {
+    id: string;
+    template: string;
+    priority?: "hard" | "high" | "normal" | "low";
+    weight?: number;
+    business_label: string;
+    params: Record<string, unknown>;
+  };
+  meta: { source_level: "national" | "hospital" | "ward" | "personal"; reason: string | null };
+}
+
+export interface RuleSet {
+  version: number;
+  rules: RuleEntry[];
+  note: string | null;
+  created_at: string | null;
+  created_by: string | null;
+}
+
+export interface WardTemplate {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface Period {
+  id: string;
+  start_date: string;
+  end_date: string;
+  days: number;
+  holidays: string[];
+  roster_version: number;
+  requests_version: number;
+  version: number;
+}
+
+export interface PeriodRequest {
+  id: string;
+  staff_id: string;
+  staff_code: string;
+  kind: "leave" | "wish";
+  start_date: string;
+  end_date: string;
+  wish_mode: "prefer" | "avoid" | null;
+  wish_target: "shifts" | "work" | "rest" | null;
+  shift_codes: string[];
+  version: number;
+  withdrawn: boolean;
+}
+
+export interface Stage {
+  tier: string;
+  objective: number;
+  bound: number;
+  optimal: boolean;
+  seconds: number;
+}
+
+export interface DiagnosisGap {
+  rule_id: string;
+  label: string;
+  date: string;
+  shift_names: string[];
+  required: number;
+  available: number;
+  shortfall: number;
+  excluded: { staff: string; reason: string }[];
+}
+
+export interface Diagnosis {
+  publishable: false;
+  complete: boolean;
+  gaps: DiagnosisGap[];
+  fixed_conflicts: { staff: string; date: string; shift_code: string; reason: string }[];
+  conflicts: { rule_ids: string[]; labels: string[] }[];
+  suggestions: { kind: string; text: string; publishable: false }[];
+}
+
+export interface SolveResult {
+  status: "optimal" | "feasible" | "time_limit" | "infeasible" | "unknown" | "error";
+  publishable: boolean;
+  message: string;
+  stages: Stage[];
+  diagnosis: Diagnosis | null;
+  roster_version: number | null;
+  adopted: boolean;
+}
+
+export interface Job {
+  id: string;
+  period_id: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  attempts: number;
+  cancel_requested: boolean;
+  time_limit_s: number;
+  elapsed_s: number | null;
+  error: string | null;
+  result: SolveResult | null;
+}
+
+export interface VersionSummary {
+  version: number;
+  source: "solve" | "manual";
+  parent_version: number | null;
+  hard_violations: number;
+  publishable: boolean;
+  stale: boolean;
+  is_head: boolean;
+  note: string | null;
+  created_at: string;
+}
+
+export interface Lock {
+  staff: string;
+  date: string;
+}
+
+export interface RosterVersion extends VersionSummary {
+  dates: string[];
+  cells: Cells;
+  cell_sources: Record<string, Record<string, string>>;
+  locks: Lock[];
+}
+
+export interface Violation {
+  rule_id: string;
+  staff: string | null;
+  dates: string[];
+  shift_codes: string[];
+  message: string;
+  label: string;
+}
+
+export interface Validation {
+  hard_violations: number;
+  violations: Violation[];
+  cell_marks: Record<string, Record<string, string[]>>;
+  day_marks: Record<string, string[]>;
+  soft_measures: Record<string, number>;
+}
+
+export interface Diff {
+  changed_cells: number;
+  changed_people: number;
+  changes: { staff: string; date: string; before: string | null; after: string | null }[];
+}
+
+export interface StaffStats {
+  paid_minutes: number;
+  target_minutes: number | null;
+  deviation_minutes: number | null;
+  work_days: number;
+  rest_days: number;
+  shift_counts: Record<string, number>;
+  nights: number;
+  weekends: number;
+  holidays: number;
+  full_period: boolean;
+}
+
+export interface Spread {
+  min: number;
+  max: number;
+  spread: number;
+  mean: number;
+  at_min: string[];
+  at_max: string[];
+}
+
+export interface Quality {
+  hard_violations: number;
+  coverage: { rate: number; met: number; total: number };
+  staff: Record<string, StaffStats>;
+  distribution: {
+    group: string[];
+    nights: Spread | null;
+    weekends: Spread | null;
+    holidays: Spread | null;
+    paid_minutes: Spread | null;
+  };
+  wishes: { rate: number | null; items: { rule_id: string; cells: number; satisfied: number }[] };
+  rules: {
+    rule_id: string;
+    label: string;
+    template: string;
+    priority: string;
+    measure: number;
+    satisfied: boolean;
+  }[];
+  stages: Stage[];
+}
+
+export interface Explanation {
+  staff: string;
+  date: string;
+  shift_code: string | null;
+  source: "auto" | "manual" | "locked";
+  reasons: { kind: "rule" | "fairness" | "none"; rule_id: string | null; text: string }[];
+}
+
+export interface ImportPreview {
+  rows: number;
+  create: number;
+  update: number;
+  unchanged: number;
+  errors: { row: number; column: string; message: string }[];
+  changes: { row: number; employee_no: string; action: string; fields: string[] }[];
+  config_version: number;
+}

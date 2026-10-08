@@ -1,0 +1,81 @@
+// Nursing-language labels for server values (PRD section 9: no mathematical terms).
+
+import type { Job, RuleEntry, SolveResult } from "./api/types";
+
+export const RESULT_TEXT: Record<SolveResult["status"], { text: string; type: "success" | "info" | "warning" | "error" }> = {
+  optimal: { text: "已生成合规班表，并已证明在各项目标上最优", type: "success" },
+  feasible: { text: "已生成合规班表", type: "success" },
+  time_limit: {
+    text: "已生成合规班表（在时间预算内找到，尚未证明是最优）",
+    type: "success",
+  },
+  infeasible: { text: "排不出：现有人员无法同时满足全部必须遵守的规则", type: "error" },
+  unknown: { text: "在时间预算内既没有找到合规班表，也没能证明排不出，请延长时间或放宽规则后重试", type: "warning" },
+  error: { text: "生成出错，没有产生班表", type: "error" },
+};
+
+export const JOB_TEXT: Record<Job["status"], string> = {
+  queued: "排队中",
+  running: "生成中",
+  succeeded: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+export const PRIORITY_TEXT: Record<string, string> = {
+  hard: "必须遵守",
+  high: "尽量满足（高）",
+  normal: "尽量满足（中）",
+  low: "尽量满足（低）",
+};
+
+export const SOURCE_LEVEL_TEXT: Record<string, string> = {
+  national: "国家",
+  hospital: "医院",
+  ward: "科室",
+  personal: "个人",
+};
+
+export const CELL_SOURCE_TEXT: Record<string, string> = {
+  auto: "自动生成",
+  manual: "手工修改",
+  locked: "锁定",
+};
+
+export const POOL_TEXT: Record<string, string> = {
+  rotating: "轮转",
+  fixed_admin: "固定行政班",
+  fixed_night: "专职夜班",
+};
+
+// PRD F2 groups.
+export type RuleGroup = "安全覆盖" | "休息与工时" | "公平与意愿" | "变更稳定";
+
+export function ruleGroup(entry: RuleEntry): RuleGroup {
+  switch (entry.rule.template) {
+    case "T02":
+    case "T03":
+    case "T08":
+      return "安全覆盖";
+    case "T10":
+    case "T11":
+      return "公平与意愿";
+    case "T12":
+      return "变更稳定";
+    default:
+      return "休息与工时";
+  }
+}
+
+export const WEEKDAY = ["日", "一", "二", "三", "四", "五", "六"];
+
+export function dayLabel(iso: string): { day: string; weekday: string; weekend: boolean } {
+  const d = new Date(`${iso}T00:00:00`);
+  const w = d.getDay();
+  return { day: `${d.getMonth() + 1}/${d.getDate()}`, weekday: WEEKDAY[w] ?? "", weekend: w === 0 || w === 6 };
+}
+
+export function hours(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined) return "—";
+  return (minutes / 60).toFixed(minutes % 60 === 0 ? 0 : 1);
+}

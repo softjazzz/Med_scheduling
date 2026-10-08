@@ -31,6 +31,8 @@ addopts = "-ra --strict-markers"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# tools/dev belongs to the api project (it imports nsched_api) and is linted there
+extend-exclude = ["../tools/dev"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]

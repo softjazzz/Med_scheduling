@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $projects = @(
     @{ Name = 'engine'; Env = $null; Paths = @('.', '../tools') },
-    @{ Name = 'api'; Env = (Join-Path $env:LOCALAPPDATA 'nsched\venv-api'); Paths = @('.') }
+    @{ Name = 'api'; Env = (Join-Path $env:LOCALAPPDATA 'nsched\venv-api'); Paths = @('.', '../tools/dev') }
 )
 foreach ($project in $projects) {
     Push-Location (Join-Path $repo $project.Name)
@@ -31,5 +31,23 @@ foreach ($project in $projects) {
         $env:UV_PROJECT_ENVIRONMENT = $saved
         Pop-Location
     }
+}
+# Web: types, unit tests, production build, browser verification (needs local Chrome).
+Push-Location (Join-Path $repo 'web')
+try {
+    $webSteps = @(
+        , @('npx', 'tsc', '-b')
+        , @('npx', 'vitest', 'run')
+        , @('npx', 'vite', 'build')
+        , @('node', 'e2e/run.mjs')
+    )
+    foreach ($step in $webSteps) {
+        Write-Host "==> [web] $($step -join ' ')"
+        & $step[0] @($step[1..($step.Length - 1)])
+        if ($LASTEXITCODE -ne 0) { throw "Step failed in web: $($step -join ' ')" }
+    }
+}
+finally {
+    Pop-Location
 }
 Write-Host 'All checks passed.'

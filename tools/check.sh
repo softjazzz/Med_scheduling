@@ -14,5 +14,11 @@ run_project() {
   done
 }
 (unset UV_PROJECT_ENVIRONMENT; run_project engine ". ../tools")
-(export UV_PROJECT_ENVIRONMENT="${LOCALAPPDATA}/nsched/venv-api"; run_project api ".")
+(export UV_PROJECT_ENVIRONMENT="${LOCALAPPDATA}/nsched/venv-api"; run_project api ". ../tools/dev")
+cd "$repo/web"
+for step in "npx tsc -b" "npx vitest run" "npx vite build" "node e2e/run.mjs"; do
+  echo "==> [web] $step"
+  # shellcheck disable=SC2086
+  $step
+done
 echo "All checks passed."

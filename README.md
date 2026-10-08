@@ -16,10 +16,11 @@
 docs/      规格与设计
 engine/    规则引擎（Python）
 api/       业务服务 nsched-api（Python，FastAPI + PostgreSQL）
+web/       护士长工作台（React + Ant Design）
 tools/     合成数据、基准测试、检查脚本、开发数据库脚本
 ```
 
-其余目录（`web/`、`dsh/`、`miniapp/`、`deploy/`）在对应切片开始时创建。
+其余目录（`dsh/`、`miniapp/`、`deploy/`）在对应切片开始时创建。
 
 ## 本地开发
 
@@ -34,6 +35,17 @@ uv run --project api python tools/dev/pg.py env     # 给 API 用的连接串
 uv run --project api uvicorn nsched_api.app:create_app --factory --port 8000   # API
 uv run --project api python -m nsched_api.worker                               # 求解 worker
 ```
+
+前端：
+
+```powershell
+cd web; npm ci
+npm run dev          # 开发服务器 http://localhost:5173，/api 代理到 8000
+npm run build        # 构建到 web/dist；设置 NSCHED_WEB_DIST=web/dist 后由 API 在同一端口提供
+npm run e2e          # 浏览器验证（需要本机 Chrome；自动创建并清理临时数据库）
+```
+
+登录：开发阶段粘贴 `tools/dev/pg.py seed` 写入本机文件的令牌。
 
 D 盘空间不足，api 的虚拟环境放在 C 盘：运行 api 相关命令前设置 `$env:UV_PROJECT_ENVIRONMENT = "$env:LOCALAPPDATA
 schedenv-api"`（检查脚本会自动设置）。

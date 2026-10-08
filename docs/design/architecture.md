@@ -52,9 +52,9 @@
 | 数据库 | PostgreSQL 16 及以上，开发时用 18（JSONB；行级安全 RLS 作为租户隔离的兜底） | 一个组件同时承担数据、队列、发件箱，私有化部署更简单 |
 | 作业队列 | PostgreSQL `SKIP LOCKED` 队列（自研薄封装，或 procrastinate） | 不引入 Redis，减少部署组件 |
 | AI 层 | DSH，锁定 npm `latest` 标签对应的版本（当前 `0.2.0-rc.2`）；Node 24 | 团队已有 ICD 项目和 jingyun-dsh 的经验 |
-| 护士长网页 | React 19 + TypeScript + Vite；Ant Design（中文 B 端组件）；排班网格用 TanStack Table + TanStack Virtual | 国内医院后台常见风格；大表需要虚拟滚动 |
+| 护士长网页 | React 19 + TypeScript + Vite；Ant Design（中文 B 端组件）；排班网格自研（CSS sticky + `@tanstack/react-virtual` 行虚拟化），不用 TanStack Table，因为网格只有"人员 × 日期"一种形态 | 国内医院后台常见风格；大表需要虚拟滚动 |
 | 小程序 | M3 前决定：Taro（React，可与网页共享 TS 类型）或原生 | 暂不阻塞 |
-| 测试 | pytest + hypothesis（基于性质的测试）；Vitest；Playwright（浏览器） | 求解器和校验器交叉验证需要随机生成用例 |
+| 测试 | pytest + hypothesis（基于性质的测试）；Vitest；playwright-core 驱动本机 Chrome（浏览器验证，不下载浏览器） | 求解器和校验器交叉验证需要随机生成用例 |
 | 观测 | 结构化日志 + `trace_id` 贯穿；OpenTelemetry；DSH 会话日志 | 定位问题且不泄露个人信息 |
 | 部署 | Docker Compose（试点和私有化部署，S12）；每家医院一个 DSH 容器。本地开发不需要 Docker | 试点规模下足够；与私有化部署同构 |
 
@@ -106,7 +106,7 @@ tenant（医院）
   - 请求体中的 `expected_version`（针对有版本的资源）。
 - 错误统一采用 RFC 9457（`application/problem+json`）：`{type, title, status, code, detail, trace_id, errors[]}`。业务错误码使用稳定的字符串，如 `VERSION_CONFLICT`、`RULE_INVALID`、`INFEASIBLE`。
 - 长时间运行的操作（求解、重排、试算）返回 `202` 和作业编号；前端轮询作业状态，或通过 SSE 订阅。
-- OpenAPI 文档由代码生成，前端 TypeScript 类型由 OpenAPI 生成，不手写。
+- OpenAPI 文档由代码生成，前端 TypeScript 类型由 OpenAPI 生成，不手写。*现状（S08-Q8）：多数接口还没有声明响应模型，前端类型暂时手写在 `web/src/api/types.ts` 一个文件中；补齐响应模型后改为生成。*
 
 ### 4.2 DSH 远程工具
 
