@@ -9,7 +9,7 @@ import pytest
 from factories import base_problem, rule, staff, validated
 
 import nsched_engine.solve as solve_module
-from nsched_engine.check import Violation, check
+from nsched_engine.check import Evaluation, Violation, check
 from nsched_engine.solve import SolveOptions, solve
 
 DET = SolveOptions(workers=1, seed=7, time_limit_s=20, diagnose=False)  # diagnosis: phase 5
@@ -201,7 +201,9 @@ def test_same_seed_single_worker_is_reproducible() -> None:
 
 def test_post_solve_check_failure_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = Violation("cov-A", "T02", None, (date(2026, 11, 2),), ("A",), "injected")
-    monkeypatch.setattr(solve_module, "check", lambda problem, roster: (fake,))
+    monkeypatch.setattr(
+        solve_module, "evaluate", lambda problem, roster: Evaluation((fake,), {}, {})
+    )
 
     _, result = solved(base_problem())
 

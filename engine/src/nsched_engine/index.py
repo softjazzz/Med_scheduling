@@ -104,3 +104,14 @@ class ProblemIndex:
         if when < self.problem.horizon.start and (staff_id, when) not in self.tail:
             return True
         return self.must_rest(staff_id, when)
+
+    def prorated_target(self, staff_id: str, target_minutes: int | None) -> int:
+        """T09 target (constraint model 3.4): explicit or the person's own, pro-rated."""
+        raw = target_minutes
+        if raw is None:
+            value = self.staff[staff_id].params["target_minutes"]
+            assert isinstance(value, int)
+            raw = value
+        n = len(self.dates)
+        available = sum(1 for d in self.dates if not self.must_rest(staff_id, d))
+        return (2 * raw * available + n) // (2 * n)

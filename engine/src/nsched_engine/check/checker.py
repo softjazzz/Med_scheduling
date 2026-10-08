@@ -398,24 +398,23 @@ def _run_length(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
     shifts = resolve_shifts(p.shifts, ctx.problem)
     ext = ctx.index.ext_dates
     n = len(ext)
+    offset = ctx.index.offset  # ext position of the first horizon day
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
         blocked = [ctx.index.blocked(staff_id, d) for d in ext]
         on = [ctx.code(staff_id, d) in shifts for d in ext]
         for start, end in _runs(on):
-            if ext[end] < ctx.start:
-                continue  # entirely in history
             length = end - start + 1
             span = (ext[start], ext[end])
             if p.max_run is not None and length > p.max_run:
-                yield _v(
-                    rule,
-                    staff_id,
-                    span,
-                    (),
-                    f"run of {length} exceeds {p.max_run}",
-                    length - p.max_run,
+                # windows of max_run + 1 days inside the run touching the horizon
+                windows = sum(
+                    1 for w in range(start, end - p.max_run + 1) if w + p.max_run >= offset
                 )
-            if p.min_run is not None and length < p.min_run:
+                if windows:
+                    yield _v(
+                        rule, staff_id, span, (), f"run of {length} exceeds {p.max_run}", windows
+                    )
+            if p.min_run is not None and length < p.min_run and end + 1 >= offset:
                 needed_end = start + p.min_run - 1
                 exempt = (
                     start == 0
@@ -424,14 +423,7 @@ def _run_length(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
                     or any(blocked[start : needed_end + 1])
                 )
                 if not exempt:
-                    yield _v(
-                        rule,
-                        staff_id,
-                        span,
-                        (),
-                        f"run of {length} shorter than {p.min_run}",
-                        p.min_run - length,
-                    )
+                    yield _v(rule, staff_id, span, (), f"run of {length} shorter than {p.min_run}")
 
 
 def _runs(flags: Iterable[bool]) -> Iterator[tuple[int, int]]:
@@ -479,22 +471,10 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
                         yield _v(rule, a, (day,), (code,), f"{a} and {b} differ on {code}")
 
 
-def workload_target(index: ProblemIndex, staff_id: str, p: WorkloadParams) -> int:
-    """Pro-rated target minutes (constraint model 3.4)."""
-    raw = p.target_minutes
-    if raw is None:
-        value = index.staff[staff_id].params["target_minutes"]
-        assert isinstance(value, int)
-        raw = value
-    n = len(index.dates)
-    available = sum(1 for d in index.dates if not index.must_rest(staff_id, d))
-    return (2 * raw * available + n) // (2 * n)
-
-
 def _workload(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
     assert isinstance(p, WorkloadParams)
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
-        target = workload_target(ctx.index, staff_id, p)
+        target = ctx.index.prorated_target(staff_id, p.target_minutes)
         total = sum(s.paid_minutes for d in ctx.dates if (s := ctx.shift(staff_id, d)))
         excess = abs(total - target) - p.tolerance_minutes
         if excess > 0:

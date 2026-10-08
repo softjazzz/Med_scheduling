@@ -1,10 +1,18 @@
-"""CP-SAT model construction (constraint model 4.1; S01 plan 3.1-3.3).
+"""CP-SAT model construction (constraint model 4.1; S01 plan 3; S02 plan 2, 4).
 
-Variables ``x[s, i, t]`` exist only for allowed (staff, day index, shift) cells.
-Structural rules (T01, must-rest days, fixed cells) are never relaxed. In
-``diagnostic`` mode every configurable rule is guarded by its own assumption
-literal so an infeasibility core can be mapped back to rule instances, and
-T03/T04 become explicit guarded constraints instead of domain filtering.
+Variables ``x[s, i, t]`` exist only for allowed (staff, horizon day, shift) cells.
+History days (negative positions on the extended axis) are constants taken from
+``history.tail``. Structural rules (T01, must-rest days, fixed cells) are never
+relaxed.
+
+Every rule adds its constraints through ``le`` / ``ge`` (or penalty helpers):
+hard rules become constraints; soft rules get an exact slack ``max(0, excess)``
+registered as the rule's violation amount (S02 spec section 3), so the solver's
+measure always equals the independent checker's measure.
+
+In ``diagnostic`` mode only hard rules are compiled, each guarded by its own
+assumption literal, and T03/T04 become explicit guarded constraints instead of
+domain filtering.
 """
 
 from __future__ import annotations
@@ -25,15 +33,22 @@ from nsched_engine.templates.params import (
     CounterParams,
     CoverageParams,
     EligibilityParams,
+    FairnessParams,
+    PairingParams,
+    PreferenceParams,
     RunLengthParams,
+    StabilityParams,
     TemplateParams,
     TransitionForbid,
     TransitionMinRest,
     TransitionSequence,
+    WorkloadParams,
 )
 
 Key = tuple[str, int, str]
+Term = cp_model.IntVar | int
 MINUTES_PER_DAY = 24 * 60
+TIERS = ("high", "normal", "low")
 
 
 class ModelBuilder:
@@ -47,13 +62,20 @@ class ModelBuilder:
         self.problem = problem
         self.index = ProblemIndex.build(problem)
         self.diagnostic = diagnostic
-        self.rules = tuple(r for r in problem.rules if only_rules is None or r.id in only_rules)
+        self.rules = tuple(
+            r
+            for r in problem.rules
+            if (only_rules is None or r.id in only_rules)
+            and (not diagnostic or r.priority == "hard")
+        )
         self.model = cp_model.CpModel()
         self.x: dict[Key, cp_model.IntVar] = {}
         self.assumptions: dict[str, cp_model.IntVar] = {}
+        self.penalties: dict[str, list[cp_model.LinearExprT]] = defaultdict(list)
         self.staff_ids = tuple(s.id for s in problem.staff)
         self.codes = tuple(s.code for s in problem.shift_types)
         self.n = len(self.index.dates)
+        self.offset = self.index.offset
 
     # -- public ----------------------------------------------------------------------------
 
@@ -75,6 +97,24 @@ class ModelBuilder:
             v for c in self.codes if c in codes if (v := self.var(staff_id, day, c)) is not None
         ]
 
+    def terms(self, staff_id: str, pos: int, codes: frozenset[str]) -> list[Term]:
+        """0/1 terms for 'staff works one of codes' at an extended-axis position."""
+        if pos < 0:
+            code = self.index.tail_code(staff_id, self.index.ext_date(pos))
+            return [1] if code in codes else []
+        return list(self.vars_for(staff_id, pos, codes))
+
+    def measure(self, rule_id: str) -> cp_model.LinearExprT:
+        return sum(self.penalties.get(rule_id, []))
+
+    def tier_objective(self, tier: str) -> cp_model.LinearExprT | None:
+        parts = [
+            r.weight * self.measure(r.id)
+            for r in self.rules
+            if r.priority == tier and self.penalties.get(r.id)
+        ]
+        return sum(parts) if parts else None
+
     # -- variables and structural rules -------------------------------------------------------
 
     def _create_variables(self) -> None:
@@ -95,15 +135,14 @@ class ModelBuilder:
                     )
 
     def _filtered_cells(self) -> set[Key]:
-        """Cells removed by T03/T04 in normal mode (domain filtering)."""
+        """Cells removed by hard T03/T04 rules in normal mode (domain filtering)."""
         removed: set[Key] = set()
         for rule in self.rules:
-            params = self.problem.params[rule.id]
-            for key in self._forbidden_cells(params):
-                removed.add(key)
+            if rule.priority == "hard":
+                removed.update(self.forbidden_cells(self.problem.params[rule.id]))
         return removed
 
-    def _forbidden_cells(self, params: TemplateParams) -> Iterator[Key]:
+    def forbidden_cells(self, params: TemplateParams) -> Iterator[Key]:
         if isinstance(params, EligibilityParams):
             staff = resolve_staff(params.staff, self.problem)
             shifts = resolve_shifts(params.shifts, self.problem)
@@ -134,7 +173,10 @@ class ModelBuilder:
                 else:
                     self.model.add_bool_or([])  # no allowed state: infeasible
 
-    # -- helpers for template compilers -------------------------------------------------------
+    # -- constraint helpers -------------------------------------------------------------------
+
+    def soft(self, rule: RuleInstance) -> bool:
+        return rule.priority != "hard"
 
     def enforce(self, ct: cp_model.Constraint, rule: RuleInstance) -> None:
         if self.diagnostic:
@@ -143,16 +185,56 @@ class ModelBuilder:
     def require_false(self, rule: RuleInstance) -> None:
         self.enforce(self.model.add_bool_or([]), rule)
 
-    def add(self, relation: object, rule: RuleInstance) -> None:
-        """Add a linear relation; constant relations (all terms empty) become true/false."""
-        if isinstance(relation, bool):
-            if not relation:
-                self.require_false(rule)
+    def penalize(self, rule: RuleInstance, amount: cp_model.LinearExprT) -> None:
+        self.penalties[rule.id].append(amount)
+
+    def broken(self, rule: RuleInstance, amount: int) -> None:
+        """A constant violation: infeasible if hard, a fixed penalty if soft."""
+        if self.soft(rule):
+            self.penalize(rule, amount)
+        else:
+            self.require_false(rule)
+
+    def le(
+        self, pos: Sequence[Term], rhs: int, rule: RuleInstance, neg: Sequence[Term] = ()
+    ) -> None:
+        """Σpos − Σneg ≤ rhs (terms are 0/1). Soft: penalty = max(0, Σpos − Σneg − rhs)."""
+        expr = sum(pos) - sum(neg)
+        if isinstance(expr, int):
+            if expr > rhs:
+                self.broken(rule, expr - rhs)
             return
-        self.enforce(self.model.add(relation), rule)  # type: ignore[arg-type]
+        upper = len(pos) - rhs
+        if upper <= 0:
+            return  # can never be violated
+        if not self.soft(rule):
+            self.enforce(self.model.add(expr <= rhs), rule)
+            return
+        slack = self.model.new_int_var(0, upper, "")
+        self.model.add_max_equality(slack, [expr - rhs, 0])
+        self.penalize(rule, slack)
+
+    def ge(
+        self, pos: Sequence[Term], rhs: int, rule: RuleInstance, neg: Sequence[Term] = ()
+    ) -> None:
+        """Σpos − Σneg ≥ rhs (terms are 0/1). Soft: penalty = max(0, rhs − Σpos + Σneg)."""
+        expr = sum(pos) - sum(neg)
+        if isinstance(expr, int):
+            if expr < rhs:
+                self.broken(rule, rhs - expr)
+            return
+        upper = rhs + len(neg)
+        if upper <= 0:
+            return
+        if not self.soft(rule):
+            self.enforce(self.model.add(expr >= rhs), rule)
+            return
+        slack = self.model.new_int_var(0, upper, "")
+        self.model.add_max_equality(slack, [rhs - expr, 0])
+        self.penalize(rule, slack)
 
 
-# -- template compilers ---------------------------------------------------------------------------
+# -- T02 - T04 ------------------------------------------------------------------------------------
 
 
 def _coverage(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
@@ -163,21 +245,22 @@ def _coverage(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
         i = b.index.day(day)
         cell_vars = [v for s in staff for v in b.vars_for(s, i, shifts)]
         if p.min is not None and p.min > 0:
-            if len(cell_vars) < p.min:
-                b.require_false(rule)
-            else:
-                b.add(sum(cell_vars) >= p.min, rule)
-        if p.max is not None and len(cell_vars) > p.max:
-            b.add(sum(cell_vars) <= p.max, rule)
+            b.ge(cell_vars, p.min, rule)
+        if p.max is not None:
+            b.le(cell_vars, p.max, rule)
 
 
 def _filtered(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
-    """T03 / T04: domain filtering in normal mode, guarded zero-constraints in diagnosis."""
-    if not b.diagnostic:
-        return
-    cells = [b.x[k] for k in b._forbidden_cells(p) if k in b.x]
-    if cells:
-        b.add(sum(cells) == 0, rule)
+    """T03/T04: hard -> domain filtering (normal) or guarded zero (diagnostic); soft -> cells."""
+    cells = [b.x[k] for k in b.forbidden_cells(p) if k in b.x]
+    if b.soft(rule):
+        for cell in cells:
+            b.penalize(rule, cell)
+    elif b.diagnostic and cells:
+        b.enforce(b.model.add(sum(cells) == 0), rule)
+
+
+# -- T05 ----------------------------------------------------------------------------------------
 
 
 def _rest_conflicts(b: ModelBuilder, hours: int) -> list[tuple[str, str]]:
@@ -201,53 +284,59 @@ def _rest_conflicts(b: ModelBuilder, hours: int) -> list[tuple[str, str]]:
 def _transition(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(p, TransitionForbid | TransitionMinRest | TransitionSequence)
     staff = sorted(resolve_staff(p.staff, b.problem))
+    first_pos = -b.offset
     if isinstance(p, TransitionForbid):
         before = resolve_shifts(p.from_shifts, b.problem)
         after = resolve_shifts(p.to_shifts, b.problem)
         for s in staff:
-            for i in range(b.n - 1):
-                first, second = b.vars_for(s, i, before), b.vars_for(s, i + 1, after)
+            for i in range(max(first_pos, -1), b.n - 1):
+                first, second = b.terms(s, i, before), b.terms(s, i + 1, after)
                 if first and second:
-                    b.add(sum(first) + sum(second) <= 1, rule)
+                    b.le(first + second, 1, rule)
     elif isinstance(p, TransitionMinRest):
         pairs = _rest_conflicts(b, p.min_rest_hours)
         for s in staff:
-            for i in range(b.n - 1):
+            for i in range(max(first_pos, -1), b.n - 1):
                 for first_code, second_code in pairs:
-                    first = b.var(s, i, first_code)
-                    second = b.var(s, i + 1, second_code)
-                    if first is not None and second is not None:
-                        b.add(first + second <= 1, rule)
-    elif isinstance(p, TransitionSequence):
+                    first = b.terms(s, i, frozenset({first_code}))
+                    second = b.terms(s, i + 1, frozenset({second_code}))
+                    if first and second:
+                        b.le(first + second, 1, rule)
+    else:
         steps = [resolve_shifts(step, b.problem) for step in p.steps]
         for s in staff:
-            for i in range(b.n):
-                trigger = b.vars_for(s, i, steps[0])
+            for i in range(first_pos, b.n):
+                trigger = b.terms(s, i, steps[0])
                 if not trigger:
                     continue
                 for k in range(1, len(steps)):
                     if i + k >= b.n:
                         break
-                    follow = b.vars_for(s, i + k, steps[k])
-                    b.add(sum(follow) >= sum(trigger), rule)
+                    if i + k < 0:
+                        continue  # failing steps inside history are not counted
+                    b.ge(b.terms(s, i + k, steps[k]), 0, rule, neg=trigger)
+
+
+# -- T06 / T07 ------------------------------------------------------------------------------------
 
 
 def _counter_windows(
-    kind: str, dates: Sequence[date], size: int | None
+    kind: str, positions: Sequence[int], dates: Sequence[date], size: int | None
 ) -> list[tuple[list[int], bool]]:
+    """Windows as lists of positions, with an is_full flag."""
     if kind == "horizon":
-        return [(list(range(len(dates))), True)]
+        return [(list(positions), True)]
     if kind == "rolling":
         assert size is not None
-        return [(list(range(start, start + size)), True) for start in range(len(dates) - size + 1)]
+        return [
+            (list(positions[start : start + size]), True)
+            for start in range(len(positions) - size + 1)
+        ]
     buckets: dict[tuple[int, int], list[int]] = defaultdict(list)
-    for i, day in enumerate(dates):
-        key = (
-            (day.isocalendar()[0], day.isocalendar()[1])
-            if kind == "week"
-            else (day.year, day.month)
-        )
-        buckets[key].append(i)
+    for pos, day in zip(positions, dates, strict=True):
+        iso = day.isocalendar()
+        key = (iso[0], iso[1]) if kind == "week" else (day.year, day.month)
+        buckets[key].append(pos)
     out = []
     for (a, m), members in buckets.items():
         length = 7 if kind == "week" else calendar.monthrange(a, m)[1]
@@ -264,42 +353,200 @@ def _counter(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
         counted = frozenset(c for c in b.codes if b.index.counts_as_work_day(c))
     else:
         counted = frozenset(c for c in b.codes if b.index.counts_as_rest_day(c))
+    positions = list(range(b.n)) if p.window == "horizon" else list(range(-b.offset, b.n))
+    dates = [b.index.ext_date(pos) for pos in positions]
+    windows = _counter_windows(p.window, positions, dates, p.window_days)
     for s in sorted(resolve_staff(p.staff, b.problem)):
-        employed = [b.index.is_employed(s, d) for d in b.index.dates]
-        for days, full in _counter_windows(p.window, b.index.dates, p.window_days):
-            terms = [v for i in days if employed[i] for v in b.vars_for(s, i, counted)]
-            if p.max is not None and len(terms) > p.max:
-                b.add(sum(terms) <= p.max, rule)
-            if p.min is not None and p.min > 0 and full and all(employed[i] for i in days):
-                if len(terms) < p.min:
-                    b.require_false(rule)
-                else:
-                    b.add(sum(terms) >= p.min, rule)
+        for members, full in windows:
+            if members[-1] < 0:
+                continue  # entirely in history
+            employed = [pos for pos in members if b.index.is_employed(s, b.index.ext_date(pos))]
+            terms = [t for pos in employed for t in b.terms(s, pos, counted)]
+            if p.max is not None:
+                b.le(terms, p.max, rule)
+            known = all(
+                pos >= 0 or b.index.tail_code(s, b.index.ext_date(pos)) is not None
+                for pos in members
+            )
+            if p.min is not None and p.min > 0 and full and known and len(employed) == len(members):
+                b.ge(terms, p.min, rule)
 
 
 def _run_length(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(p, RunLengthParams)
     shifts = resolve_shifts(p.shifts, b.problem)
+    first = -b.offset
     for s in sorted(resolve_staff(p.staff, b.problem)):
-        on = [sum(b.vars_for(s, i, shifts)) for i in range(b.n)]
-        must_rest = [b.index.must_rest(s, d) for d in b.index.dates]
+        on = {pos: b.terms(s, pos, shifts) for pos in range(first, b.n)}
+        blocked = {pos: b.index.blocked(s, b.index.ext_date(pos)) for pos in range(first, b.n)}
         if p.max_run is not None:
             width = p.max_run + 1
-            for start in range(b.n - width + 1):
-                b.add(sum(on[start : start + width]) <= p.max_run, rule)
+            for start in range(first, b.n - width + 1):
+                if start + width - 1 < 0:
+                    continue  # window entirely in history
+                window = [t for pos in range(start, start + width) for t in on[pos]]
+                b.le(window, p.max_run, rule)
         if p.min_run is not None and p.min_run > 1:
-            for start in range(b.n):
+            for start in range(first, b.n):
                 end = start + p.min_run - 1
                 if (
-                    start == 0
-                    or must_rest[start - 1]
+                    start == first
+                    or blocked[start - 1]
                     or end > b.n - 1
-                    or any(must_rest[start : end + 1])
+                    or any(blocked[pos] for pos in range(start, end + 1))
                 ):
                     continue
-                for k in range(1, p.min_run):
-                    # A run starting at `start` must continue through `end`.
-                    b.add(on[start] - on[start - 1] <= on[start + k], rule)
+                if start < 0 and any(not on[pos] for pos in range(start, 0)):
+                    continue  # the run already broke inside history
+                _short_run(b, rule, on, start, p.min_run)
+
+
+def _short_run(
+    b: ModelBuilder, rule: RuleInstance, on: dict[int, list[Term]], start: int, min_run: int
+) -> None:
+    """A run starting at ``start`` must continue for min_run days (one unit if it does not)."""
+    begin = sum(on[start]) - sum(on[start - 1])
+    gaps = [begin - sum(on[start + k]) for k in range(1, min_run)]
+    if all(isinstance(g, int) for g in gaps):
+        if any(isinstance(g, int) and g > 0 for g in gaps):
+            b.broken(rule, 1)
+        return
+    if not b.soft(rule):
+        for gap in gaps:
+            if isinstance(gap, int):
+                if gap > 0:
+                    b.require_false(rule)
+            else:
+                b.enforce(b.model.add(gap <= 0), rule)
+        return
+    short = b.model.new_bool_var("")
+    b.model.add_max_equality(short, [*gaps, 0])
+    b.penalize(rule, short)
+
+
+# -- T08 - T12 ------------------------------------------------------------------------------------
+
+
+def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
+    assert isinstance(p, PairingParams)
+    group_a = sorted(resolve_staff(p.staff_a, b.problem))
+    group_b = sorted(resolve_staff(p.staff_b, b.problem))
+    shifts = sorted(resolve_shifts(p.shifts, b.problem))
+    days = [b.index.day(d) for d in resolve_dates(p.dates, b.problem)]
+    if p.mode == "mentor":
+        for mentee in group_a:
+            for i in days:
+                for code in shifts:
+                    own = b.terms(mentee, i, frozenset({code}))
+                    if not own:
+                        continue
+                    mentors = [
+                        t for m in group_b if m != mentee for t in b.terms(m, i, frozenset({code}))
+                    ]
+                    b.le(own, 0, rule, neg=mentors)
+        return
+    pairs = sorted({(min(a, c), max(a, c)) for a in group_a for c in group_b if a != c})
+    for a, c in pairs:
+        for i in days:
+            for code in shifts:
+                ta, tc = b.terms(a, i, frozenset({code})), b.terms(c, i, frozenset({code}))
+                if p.mode == "apart":
+                    if ta and tc:
+                        b.le(ta + tc, 1, rule)
+                    continue
+                diff = sum(ta) - sum(tc)
+                if isinstance(diff, int):
+                    if diff != 0:
+                        b.broken(rule, 1)
+                elif b.soft(rule):
+                    mismatch = b.model.new_bool_var("")
+                    b.model.add_abs_equality(mismatch, diff)
+                    b.penalize(rule, mismatch)
+                else:
+                    b.enforce(b.model.add(diff == 0), rule)
+
+
+def _workload(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
+    assert isinstance(p, WorkloadParams)
+    for s in sorted(resolve_staff(p.staff, b.problem)):
+        target = b.index.prorated_target(s, p.target_minutes)
+        total = sum(
+            b.index.shifts[code].paid_minutes * var
+            for i in range(b.n)
+            for code in b.codes
+            if b.index.shifts[code].paid_minutes and (var := b.var(s, i, code)) is not None
+        )
+        bound = max(target, b.n * MINUTES_PER_DAY)
+        deviation = b.model.new_int_var(0, bound, "")
+        b.model.add_abs_equality(deviation, total - target)
+        if not b.soft(rule):
+            b.enforce(b.model.add(deviation <= p.tolerance_minutes), rule)
+            continue
+        excess = b.model.new_int_var(0, bound, "")
+        b.model.add_max_equality(excess, [deviation - p.tolerance_minutes, 0])
+        b.penalize(rule, excess)
+
+
+def _fairness(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
+    assert isinstance(p, FairnessParams)
+    shifts = resolve_shifts(p.shifts, b.problem)
+    days = [b.index.day(d) for d in resolve_dates(p.dates, b.problem)]
+    ledger = b.problem.model.history.ledgers.get(p.ledger_key or "", {})
+    group = [
+        s for s in sorted(resolve_staff(p.staff, b.problem)) if b.index.can_work_all_horizon(s)
+    ]
+    if len(group) < 2:
+        return
+    counts = []
+    for s in group:
+        offset = ledger.get(s, 0)
+        count = b.model.new_int_var(offset, offset + len(days), "")
+        b.model.add(count == sum(t for i in days for t in b.terms(s, i, shifts)) + offset)
+        counts.append(count)
+    low = min(ledger.get(s, 0) for s in group)
+    high = max(ledger.get(s, 0) for s in group) + len(days)
+    top = b.model.new_int_var(low, high, "")
+    bottom = b.model.new_int_var(low, high, "")
+    b.model.add_max_equality(top, counts)
+    b.model.add_min_equality(bottom, counts)
+    if not b.soft(rule):
+        b.enforce(b.model.add(top - bottom <= p.max_spread), rule)
+        return
+    excess = b.model.new_int_var(0, high - low, "")
+    b.model.add_max_equality(excess, [top - bottom - p.max_spread, 0])
+    b.penalize(rule, excess)
+
+
+def _preference(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
+    assert isinstance(p, PreferenceParams)
+    shifts = resolve_shifts(p.shifts, b.problem)
+    for s in sorted(resolve_staff(p.staff, b.problem)):
+        for day in resolve_dates(p.dates, b.problem):
+            terms = b.terms(s, b.index.day(day), shifts)
+            if p.kind == "avoid":
+                for term in terms:
+                    b.le([term], 0, rule)
+            elif not b.index.must_rest(s, day):
+                b.ge(terms, 1, rule)
+
+
+def _stability(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
+    assert isinstance(p, StabilityParams)
+    staff = resolve_staff(p.staff, b.problem)
+    days = set(resolve_dates(p.dates, b.problem))
+    changed: dict[str, list[cp_model.LinearExprT]] = defaultdict(list)
+    for cell in b.problem.model.baseline:
+        if cell.staff_id not in staff or cell.date not in days:
+            continue
+        var = b.var(cell.staff_id, b.index.day(cell.date), cell.shift_code)
+        changed[cell.staff_id].append(1 - var if var is not None else 1)
+    for exprs in changed.values():
+        for expr in exprs:
+            b.penalize(rule, p.cell_weight * expr)
+        if p.person_weight:
+            person = b.model.new_bool_var("")
+            b.model.add_max_equality(person, [*exprs, 0])
+            b.penalize(rule, p.person_weight * person)
 
 
 _COMPILERS = {
@@ -309,4 +556,9 @@ _COMPILERS = {
     "T05": _transition,
     "T06": _counter,
     "T07": _run_length,
+    "T08": _pairing,
+    "T09": _workload,
+    "T10": _fairness,
+    "T11": _preference,
+    "T12": _stability,
 }

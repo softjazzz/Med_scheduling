@@ -86,8 +86,8 @@ def test_run_and_counter_amounts() -> None:
 
     m = evaluate(problem(rules), roster(START, rows)).measures
 
-    # S01 run of 4: 4-1 = 3 over max; S03 run of 1 at day 2: 3-1 = 2 under min.
-    assert (m["run-max"], m["run-min"]) == (3, 2)
+    # S01 run of 4: 4-1 = 3 over max; S03 run of 1 at day 2: one short run.
+    assert (m["run-max"], m["run-min"]) == (3, 1)
     # S01 has 1 A (ok); S02 has 3 A -> 2 over.
     assert m["cnt"] == 2
 
@@ -272,7 +272,7 @@ def test_history_tail_participates_in_transitions_and_runs() -> None:
     ]
     payload = base_problem(staff=staff(3), rules=rules)
     # Tail: Fri 10-30 .. Sun 11-01
-    payload["history"] = history({"S01": "A A N", "S02": "A A A", "S03": "休 休 休"})
+    payload["history"] = history({"S01": "A A N", "S02": "A A A", "S03": "A N 休"})
     rows = {
         "S01": "A 休 休 休 休 休 休",  # N on 11-01 then A on 11-02 -> forbid violation
         "S02": "A A A 休 休 休 休",  # 3 + 3 = 6 work days in a row -> rolling max violated
@@ -283,8 +283,10 @@ def test_history_tail_participates_in_transitions_and_runs() -> None:
 
     assert ("n-not-A", "S01") in found
     assert ("max-5", "S02") in found
-    # S01's single N on 11-01 lies entirely in history: not reported.
-    assert ("night-pair", "S01") not in found
+    # S01's N on 11-01 is broken by A on 11-02 (inside the horizon): reported.
+    assert ("night-pair", "S01") in found
+    # S03's N on 10-31 was already broken by rest on 11-01 (history): not reported.
+    assert ("night-pair", "S03") not in found
 
 
 def test_missing_history_counts_as_nothing_and_exempts_runs() -> None:

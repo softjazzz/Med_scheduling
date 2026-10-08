@@ -225,7 +225,8 @@ def _rule_conflict(
     budget = _Budget(options.diagnose_time_limit_s)
     quick = min(2.0, options.diagnose_time_limit_s / 5)
     core = _assumption_core(problem, options, quick)
-    candidates = core if core is not None else [r.id for r in problem.rules]
+    hard = [r.id for r in problem.rules if r.priority == "hard"]  # AC-17
+    candidates = core if core is not None else hard
 
     # Deletion: drop every rule whose removal keeps the problem infeasible.
     kept = list(candidates)
