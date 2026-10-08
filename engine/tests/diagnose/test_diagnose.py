@@ -187,3 +187,30 @@ def test_diagnose_can_be_called_directly() -> None:
 
     assert len(diagnosis.gaps) == 7
     assert all(g.available == 6 and g.shortfall == 1 for g in diagnosis.gaps)
+
+
+def test_exhausted_budget_is_reported_honestly() -> None:
+    payload = base_problem(
+        rules=[
+            rule("cov-N", "T02", {"shifts": {"codes": ["N"]}, "min": 1}),
+            rule(
+                "night-seniors-only",
+                "T03",
+                {"staff": {"labels_any": ["N1", "N2"]}, "shifts": {"codes": ["N"]}},
+            ),
+            rule(
+                "n-seq",
+                "T05",
+                {
+                    "kind": "sequence",
+                    "steps": [{"codes": ["N"]}, {"codes": ["夜下"]}, {"codes": ["休"]}],
+                },
+            ),
+        ]
+    )
+
+    diagnosis = diagnose(validated(payload), dataclasses.replace(OPTS, diagnose_time_limit_s=1e-6))
+
+    assert diagnosis.complete is False
+    assert diagnosis.conflict is None or not diagnosis.conflict.minimal
+    assert "did not finish" in diagnosis.summary
