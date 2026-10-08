@@ -29,6 +29,10 @@ tools/     合成数据、基准测试、检查脚本、开发数据库脚本
 uv run --project api python tools/dev/pg.py start   # 首次自动初始化并迁移
 uv run --project api python tools/dev/pg.py seed    # 合成的演示医院，令牌写到本机文件
 uv run --project api python tools/dev/pg.py env     # 给 API 用的连接串
+
+# 设置 NSCHED_DATABASE_DSN 后：
+uv run --project api uvicorn nsched_api.app:create_app --factory --port 8000   # API
+uv run --project api python -m nsched_api.worker                               # 求解 worker
 ```
 
 D 盘空间不足，api 的虚拟环境放在 C 盘：运行 api 相关命令前设置 `$env:UV_PROJECT_ENVIRONMENT = "$env:LOCALAPPDATA

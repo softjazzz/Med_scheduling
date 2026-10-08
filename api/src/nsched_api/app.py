@@ -12,7 +12,18 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from nsched_api import errors
 from nsched_api.db import Database
-from nsched_api.routes import me, rule_sets, shift_types, staff, staff_import, templates, wards
+from nsched_api.routes import (
+    jobs,
+    me,
+    periods,
+    rosters,
+    rule_sets,
+    shift_types,
+    staff,
+    staff_import,
+    templates,
+    wards,
+)
 from nsched_api.settings import Settings
 
 API_PREFIX = "/api/v1"
@@ -58,6 +69,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.add_middleware(TraceMiddleware)
     errors.install(app)
-    for module in (me, wards, staff, shift_types, rule_sets, staff_import, templates):
+    for module in (
+        me,
+        wards,
+        staff,
+        shift_types,
+        rule_sets,
+        staff_import,
+        templates,
+        periods,
+        jobs,
+        rosters,
+    ):
         app.include_router(module.router, prefix=API_PREFIX)
     return app

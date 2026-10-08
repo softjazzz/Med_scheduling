@@ -1,0 +1,384 @@
+"""Schedule periods and head-nurse-entered leave / wishes (S07 AC-01, AC-02)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from nsched_api import audit
+from nsched_api.auth import ReadScope, WriteScope, database
+from nsched_api.db import Conn, Database
+from nsched_api.errors import ApiError
+from nsched_api.idempotency import IdempotencyKey, run_write
+from nsched_api.ids import uuid7
+
+router = APIRouter(tags=["periods"])
+
+MIN_DAYS, MAX_DAYS = 7, 62
+PERIOD_COLUMNS = "id, start_date, end_date, holidays, roster_version, requests_version, version"
+REQUEST_COLUMNS = (
+    "r.id, r.staff_id, s.code AS staff_code, r.kind, r.start_date, r.end_date, r.wish_mode, "
+    "r.wish_target, r.shift_codes, r.version, r.withdrawn_at, r.created_at"
+)
+
+
+class PeriodCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date
+    end_date: date
+    holidays: list[date] = Field(default=[], max_length=62)
+
+
+class PeriodPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int
+    holidays: list[date] = Field(max_length=62)
+
+
+class RequestCreate(BaseModel):
+    """No reason field on purpose: reasons are not collected (PRD section 8)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    staff_id: uuid.UUID
+    kind: Literal["leave", "wish"]
+    start_date: date
+    end_date: date
+    wish_mode: Literal["prefer", "avoid"] | None = None
+    wish_target: Literal["shifts", "work", "rest"] | None = None
+    shift_codes: list[str] = Field(default=[], max_length=20)
+
+
+class Expected(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int
+
+
+def period_out(row: dict) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "start_date": row["start_date"].isoformat(),
+        "end_date": row["end_date"].isoformat(),
+        "days": (row["end_date"] - row["start_date"]).days + 1,
+        "holidays": sorted(d.isoformat() for d in row["holidays"]),
+        "roster_version": row["roster_version"],
+        "requests_version": row["requests_version"],
+        "version": row["version"],
+    }
+
+
+def request_out(row: dict) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "staff_id": str(row["staff_id"]),
+        "staff_code": row["staff_code"],
+        "kind": row["kind"],
+        "start_date": row["start_date"].isoformat(),
+        "end_date": row["end_date"].isoformat(),
+        "wish_mode": row["wish_mode"],
+        "wish_target": row["wish_target"],
+        "shift_codes": sorted(row["shift_codes"]),
+        "version": row["version"],
+        "withdrawn": row["withdrawn_at"] is not None,
+    }
+
+
+def invalid(code: str, title: str, errors: list[dict[str, str]]) -> ApiError:
+    return ApiError(422, code, title, "请按提示修改", errors)
+
+
+def load_period(conn: Conn, ward_id: uuid.UUID, period_id: uuid.UUID, lock: bool = False) -> dict:
+    row = conn.execute(
+        f"SELECT {PERIOD_COLUMNS} FROM schedule_period WHERE id = %s AND ward_id = %s"
+        + (" FOR UPDATE" if lock else ""),
+        (period_id, ward_id),
+    ).fetchone()
+    if row is None:
+        raise ApiError(404, "PERIOD_NOT_FOUND", "没有找到这个排班周期")
+    return row
+
+
+def _check_holidays(holidays: list[date], start: date, end: date) -> list[dict[str, str]]:
+    outside = sorted(d.isoformat() for d in holidays if not start <= d <= end)
+    if outside:
+        return [{"path": "holidays", "message": f"不在周期内：{', '.join(outside)}"}]
+    return []
+
+
+@router.get("/wards/{ward_id}/periods")
+def list_periods(
+    scope: ReadScope, db: Annotated[Database, Depends(database)]
+) -> list[dict[str, Any]]:
+    with db.tx(scope.tenant_id) as conn:
+        rows = conn.execute(
+            f"SELECT {PERIOD_COLUMNS} FROM schedule_period WHERE ward_id = %s "
+            "ORDER BY start_date DESC",
+            (scope.ward_id,),
+        ).fetchall()
+    return [period_out(r) for r in rows]
+
+
+@router.get("/wards/{ward_id}/periods/{period_id}")
+def get_period(
+    scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
+) -> dict[str, Any]:
+    with db.tx(scope.tenant_id) as conn:
+        return period_out(load_period(conn, scope.ward_id, period_id))
+
+
+@router.post("/wards/{ward_id}/periods", status_code=201)
+def create_period(
+    request: Request, scope: WriteScope, key: IdempotencyKey, body: PeriodCreate
+) -> JSONResponse:
+    def operation(conn: Conn) -> tuple[int, Any]:
+        days = (body.end_date - body.start_date).days + 1
+        errors = _check_holidays(body.holidays, body.start_date, body.end_date)
+        if not MIN_DAYS <= days <= MAX_DAYS:
+            errors.append(
+                {"path": "end_date", "message": f"周期长度为 {days} 天，应在 7–62 天之间"}
+            )
+        if errors:
+            raise invalid("PERIOD_INVALID", "排班周期不符合要求", errors)
+        conn.execute("SELECT 1 FROM ward WHERE id = %s FOR UPDATE", (scope.ward_id,))
+        clash = conn.execute(
+            "SELECT start_date, end_date FROM schedule_period "
+            "WHERE ward_id = %s AND start_date <= %s AND end_date >= %s",
+            (scope.ward_id, body.end_date, body.start_date),
+        ).fetchone()
+        if clash:
+            raise invalid(
+                "PERIOD_OVERLAP",
+                "与已有周期重叠",
+                [
+                    {
+                        "path": "start_date",
+                        "message": f"已有周期 {clash['start_date']} 至 {clash['end_date']}",
+                    }
+                ],
+            )
+        row = conn.execute(
+            "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date, holidays) "
+            f"VALUES (%s, %s, %s, %s, %s, %s) RETURNING {PERIOD_COLUMNS}",
+            (
+                uuid7(),
+                scope.tenant_id,
+                scope.ward_id,
+                body.start_date,
+                body.end_date,
+                sorted(set(body.holidays)),
+            ),
+        ).fetchone()
+        assert row is not None
+        audit.record(
+            conn,
+            request,
+            scope,
+            "period.create",
+            "period",
+            str(row["id"]),
+            {"start": body.start_date.isoformat(), "end": body.end_date.isoformat()},
+        )
+        return 201, period_out(row)
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+
+
+@router.patch("/wards/{ward_id}/periods/{period_id}")
+def patch_period(
+    request: Request,
+    scope: WriteScope,
+    key: IdempotencyKey,
+    period_id: uuid.UUID,
+    body: PeriodPatch,
+) -> JSONResponse:
+    def operation(conn: Conn) -> tuple[int, Any]:
+        period = load_period(conn, scope.ward_id, period_id, lock=True)
+        errors = _check_holidays(body.holidays, period["start_date"], period["end_date"])
+        if errors:
+            raise invalid("PERIOD_INVALID", "排班周期不符合要求", errors)
+        row = conn.execute(
+            "UPDATE schedule_period SET holidays = %s, version = version + 1 "
+            f"WHERE id = %s AND version = %s RETURNING {PERIOD_COLUMNS}",
+            (sorted(set(body.holidays)), period_id, body.expected_version),
+        ).fetchone()
+        if row is None:
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "排班周期已被他人修改，请刷新后重试",
+                current_version=period["version"],
+            )
+        audit.record(conn, request, scope, "period.update", "period", str(period_id))
+        return 200, period_out(row)
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+
+
+# -- requests ----------------------------------------------------------------------------
+
+
+def _check_request(conn: Conn, ward_id: uuid.UUID, period: dict, body: RequestCreate) -> None:
+    errors = []
+    staff = conn.execute(
+        "SELECT 1 FROM staff WHERE id = %s AND ward_id = %s AND archived_at IS NULL",
+        (body.staff_id, ward_id),
+    ).fetchone()
+    if staff is None:
+        errors.append({"path": "staff_id", "message": "本科室没有这名在册人员"})
+    if body.end_date < body.start_date:
+        errors.append({"path": "end_date", "message": "结束日期早于开始日期"})
+    if body.start_date < period["start_date"] or body.end_date > period["end_date"]:
+        errors.append({"path": "start_date", "message": "日期必须在排班周期内"})
+    if body.kind == "leave":
+        if body.wish_mode or body.wish_target or body.shift_codes:
+            errors.append({"path": "kind", "message": "请假不需要意愿相关的字段"})
+    else:
+        if body.wish_mode is None:
+            errors.append({"path": "wish_mode", "message": "请选择希望或不希望"})
+        if body.wish_target is None:
+            errors.append({"path": "wish_target", "message": "请选择班种、上班或休息"})
+        if body.wish_target == "shifts":
+            if not body.shift_codes:
+                errors.append({"path": "shift_codes", "message": "请选择至少一个班种"})
+            known = {
+                r["code"]
+                for r in conn.execute(
+                    "SELECT code FROM shift_type WHERE ward_id = %s AND archived_at IS NULL",
+                    (ward_id,),
+                ).fetchall()
+            }
+            unknown = sorted(set(body.shift_codes) - known)
+            if unknown:
+                errors.append(
+                    {"path": "shift_codes", "message": f"没有这些班种：{', '.join(unknown)}"}
+                )
+        elif body.shift_codes:
+            errors.append({"path": "shift_codes", "message": "只有按班种表达意愿时才需要选择班种"})
+    if errors:
+        raise invalid("REQUEST_INVALID", "请假或意愿不符合要求", errors)
+
+
+@router.get("/wards/{ward_id}/periods/{period_id}/requests")
+def list_requests(
+    scope: ReadScope,
+    period_id: uuid.UUID,
+    db: Annotated[Database, Depends(database)],
+    include_withdrawn: Annotated[bool, Query()] = False,
+) -> list[dict[str, Any]]:
+    with db.tx(scope.tenant_id) as conn:
+        load_period(conn, scope.ward_id, period_id)
+        rows = conn.execute(
+            f"SELECT {REQUEST_COLUMNS} FROM period_request r JOIN staff s ON s.id = r.staff_id "
+            "WHERE r.period_id = %s"
+            + ("" if include_withdrawn else " AND r.withdrawn_at IS NULL")
+            + " ORDER BY r.start_date, s.code, r.id",
+            (period_id,),
+        ).fetchall()
+    return [request_out(r) for r in rows]
+
+
+def _bump_requests(conn: Conn, period_id: uuid.UUID) -> None:
+    conn.execute(
+        "UPDATE schedule_period SET requests_version = requests_version + 1 WHERE id = %s",
+        (period_id,),
+    )
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/requests", status_code=201)
+def create_request(
+    request: Request,
+    scope: WriteScope,
+    key: IdempotencyKey,
+    period_id: uuid.UUID,
+    body: RequestCreate,
+) -> JSONResponse:
+    def operation(conn: Conn) -> tuple[int, Any]:
+        period = load_period(conn, scope.ward_id, period_id, lock=True)
+        _check_request(conn, scope.ward_id, period, body)
+        request_id = uuid7()
+        conn.execute(
+            """
+            INSERT INTO period_request
+                (id, tenant_id, ward_id, period_id, staff_id, kind, start_date, end_date,
+                 wish_mode, wish_target, shift_codes, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                request_id,
+                scope.tenant_id,
+                scope.ward_id,
+                period_id,
+                body.staff_id,
+                body.kind,
+                body.start_date,
+                body.end_date,
+                body.wish_mode,
+                body.wish_target,
+                sorted(set(body.shift_codes)),
+                scope.principal.user_id,
+            ),
+        )
+        _bump_requests(conn, period_id)
+        row = conn.execute(
+            f"SELECT {REQUEST_COLUMNS} FROM period_request r JOIN staff s ON s.id = r.staff_id "
+            "WHERE r.id = %s",
+            (request_id,),
+        ).fetchone()
+        assert row is not None
+        audit.record(
+            conn, request, scope, f"request.{body.kind}", "period_request", str(request_id)
+        )
+        return 201, request_out(row)
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/requests/{request_id}/withdraw")
+def withdraw_request(
+    request: Request,
+    scope: WriteScope,
+    key: IdempotencyKey,
+    period_id: uuid.UUID,
+    request_id: uuid.UUID,
+    body: Expected,
+) -> JSONResponse:
+    def operation(conn: Conn) -> tuple[int, Any]:
+        load_period(conn, scope.ward_id, period_id, lock=True)
+        updated = conn.execute(
+            "UPDATE period_request SET withdrawn_at = now(), version = version + 1 "
+            "WHERE id = %s AND period_id = %s AND version = %s AND withdrawn_at IS NULL "
+            "RETURNING id",
+            (request_id, period_id, body.expected_version),
+        ).fetchone()
+        if updated is None:
+            current = conn.execute(
+                "SELECT version FROM period_request WHERE id = %s AND period_id = %s",
+                (request_id, period_id),
+            ).fetchone()
+            if current is None:
+                raise ApiError(404, "REQUEST_NOT_FOUND", "没有找到这条请假或意愿")
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "这条记录已被修改或撤销，请刷新后重试",
+                current_version=current["version"],
+            )
+        _bump_requests(conn, period_id)
+        row = conn.execute(
+            f"SELECT {REQUEST_COLUMNS} FROM period_request r JOIN staff s ON s.id = r.staff_id "
+            "WHERE r.id = %s",
+            (request_id,),
+        ).fetchone()
+        assert row is not None
+        audit.record(conn, request, scope, "request.withdraw", "period_request", str(request_id))
+        return 200, request_out(row)
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)

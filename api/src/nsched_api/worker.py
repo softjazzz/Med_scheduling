@@ -1,0 +1,200 @@
+"""Solve worker (S07 AC-08 .. AC-14).
+
+Loop: claim a job through ``claim_solve_job`` (the only step that crosses
+tenants), then work under the job's tenant with row-level security. The engine
+runs in a thread while the main thread renews the lease and notices
+cancellation. Usage:
+
+    NSCHED_DATABASE_DSN=... python -m nsched_api.worker
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import threading
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+from nsched_engine.problem.validate import ValidatedProblem, parse_problem
+from nsched_engine.solve import SolveOptions, SolveResult, solve
+
+from nsched_api.db import Database
+from nsched_api.jobs import write_result
+from nsched_api.settings import Settings
+
+log = logging.getLogger("nsched_api.worker")
+
+SolveFn = Callable[[ValidatedProblem, SolveOptions], SolveResult]
+
+CRASH_MESSAGE = "生成过程出错，没有产生班表。请重新生成；如果反复出现，请联系实施人员"
+
+
+class Worker:
+    def __init__(
+        self,
+        db: Database,
+        worker_id: str | None = None,
+        lease_s: int = 60,
+        heartbeat_s: float = 5.0,
+        solve_fn: SolveFn = solve,
+        cpu_workers: int | None = None,
+    ) -> None:
+        self.db = db
+        self.worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
+        self.lease_s = lease_s
+        self.heartbeat_s = heartbeat_s
+        self.solve_fn = solve_fn
+        self.cpu_workers = cpu_workers or min(8, os.cpu_count() or 1)
+
+    # -- claiming --------------------------------------------------------------------------
+
+    def claim(self) -> tuple[uuid.UUID, uuid.UUID] | None:
+        with self.db.tx() as conn:
+            row = conn.execute(
+                "SELECT * FROM claim_solve_job(%s, %s)", (self.worker_id, max(1, self.lease_s))
+            ).fetchone()
+        if row is None or row["job_id"] is None:
+            return None
+        return row["job_id"], row["tenant_id"]
+
+    def _renew(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> bool:
+        """Extend the lease; False when the job is no longer ours."""
+        with self.db.tx(tenant_id) as conn:
+            row = conn.execute(
+                "UPDATE solve_job SET lease_until = now() + make_interval(secs => %s) "
+                "WHERE id = %s AND worker_id = %s AND status = 'running' RETURNING id",
+                (self.lease_s, job_id, self.worker_id),
+            ).fetchone()
+        return row is not None
+
+    # -- processing ------------------------------------------------------------------------
+
+    def run_once(self) -> uuid.UUID | None:
+        claimed = self.claim()
+        if claimed is None:
+            return None
+        job_id, tenant_id = claimed
+        try:
+            self._process(job_id, tenant_id)
+        except Exception:
+            log.exception("job %s failed", job_id)
+            self._fail(job_id, tenant_id)
+        return job_id
+
+    def run_forever(self, stop: threading.Event, poll_s: float = 1.0) -> None:
+        while not stop.is_set():
+            if self.run_once() is None:
+                stop.wait(poll_s)
+
+    def _load(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> tuple[dict, dict]:
+        with self.db.tx(tenant_id) as conn:
+            job = conn.execute(
+                "SELECT id, ward_id, period_id, options, base_roster_version FROM solve_job "
+                "WHERE id = %s",
+                (job_id,),
+            ).fetchone()
+            assert job is not None
+            input_row = conn.execute(
+                "SELECT i.id, i.problem, i.rule_set_version, i.config_version, "
+                "i.requests_version FROM solve_input i JOIN solve_job j ON j.input_id = i.id "
+                "WHERE j.id = %s",
+                (job_id,),
+            ).fetchone()
+            assert input_row is not None
+        return job, input_row
+
+    def _process(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
+        job, input_row = self._load(job_id, tenant_id)
+        parsed = parse_problem(input_row["problem"])
+        if parsed.problem is None:
+            raise RuntimeError(f"stored input does not validate: {parsed.issues[:3]}")
+        problem = parsed.problem
+        options = SolveOptions(
+            time_limit_s=job["options"]["solve_s"],
+            workers=self.cpu_workers,
+            diagnose=True,
+            diagnose_time_limit_s=job["options"]["diagnose_s"],
+        )
+        box: dict[str, Any] = {}
+
+        def target() -> None:
+            try:
+                box["result"] = self.solve_fn(problem, options)
+            except BaseException as exc:  # reported by the main thread
+                box["error"] = exc
+
+        thread = threading.Thread(target=target, name=f"solve-{job_id}", daemon=True)
+        thread.start()
+        while thread.is_alive():
+            thread.join(self.heartbeat_s)
+            if thread.is_alive() and not self._renew(job_id, tenant_id):
+                log.warning("job %s: lease lost, abandoning", job_id)
+                return
+        if "error" in box:
+            raise box["error"]
+        self._finish(job, tenant_id, input_row, problem, box["result"])
+
+    def _finish(
+        self,
+        job: dict[str, Any],
+        tenant_id: uuid.UUID,
+        input_row: dict[str, Any],
+        problem: ValidatedProblem,
+        result: SolveResult,
+    ) -> None:
+        with self.db.tx(tenant_id) as conn:
+            current = conn.execute(
+                "SELECT status, worker_id, cancel_requested FROM solve_job WHERE id = %s "
+                "FOR UPDATE",
+                (job["id"],),
+            ).fetchone()
+            if current is None or current["status"] != "running":
+                return
+            if current["worker_id"] != self.worker_id:
+                return
+            if current["cancel_requested"]:
+                conn.execute(
+                    "UPDATE solve_job SET status = 'cancelled', finished_at = now(), "
+                    "lease_until = NULL WHERE id = %s",
+                    (job["id"],),
+                )
+                return
+            write_result(
+                conn,
+                job=job,
+                tenant_id=tenant_id,
+                ward_id=job["ward_id"],
+                input_row=input_row,
+                problem=problem,
+                result=result,
+            )
+
+    def _fail(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
+        with self.db.tx(tenant_id) as conn:
+            conn.execute(
+                "UPDATE solve_job SET status = 'failed', finished_at = now(), lease_until = NULL, "
+                "error = %s WHERE id = %s AND worker_id = %s AND status = 'running'",
+                (CRASH_MESSAGE, job_id, self.worker_id),
+            )
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    db = Database(Settings.from_env().database_dsn)
+    db.open()
+    stop = threading.Event()
+    worker = Worker(db)
+    log.info("worker %s started", worker.worker_id)
+    try:
+        worker.run_forever(stop)
+    except KeyboardInterrupt:
+        stop.set()
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()
