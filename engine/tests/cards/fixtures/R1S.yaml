@@ -1,0 +1,15 @@
+# R1S：R1 的"尽量满足"版本——加入夜班公平、工时和个人意愿（S02 AC-19）
+id: R1S
+title: APN（含公平、工时、意愿）
+extends: R1
+rules_add:
+  - {id: fair-nights, template: T10, priority: high, business_label: 夜班次数尽量均衡, params: {shifts: {codes: [N]}}}
+  - {id: hours, template: T09, priority: high, business_label: 两周工时接近 56 小时, params: {target_minutes: 3360, tolerance_minutes: 480}}
+  - {id: wish-S03, template: T11, priority: normal, business_label: S03 周五不想上小夜, params: {staff: {ids: [S03]}, dates: {weekdays: [4]}, shifts: {codes: [P]}, kind: avoid}}
+  - {id: wish-S10, template: T11, priority: normal, business_label: S10 周末想休息, params: {staff: {ids: [S10]}, dates: {weekdays: [5, 6]}, shifts: {states: [rest]}, kind: prefer}}
+infeasible:
+  description: 同 R1
+  rules_update:
+    min-2-off: {min: 4}
+  expect:
+    conflict_includes: [min-2-off]

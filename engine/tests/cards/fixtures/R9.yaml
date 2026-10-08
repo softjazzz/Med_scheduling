@@ -1,0 +1,37 @@
+# R9：特定两人不同班
+id: R9
+title: 特定两人不同班
+problem:
+  schema_version: nsched-problem/v1
+  horizon: {start: "2026-11-02", end: "2026-11-15"}
+  shift_types:
+    - {code: A, display_name: 白班, state: work, paid_minutes: 480, tags: [day], segments: [{start: "08:00", end: "16:00"}]}
+    - {code: P, display_name: 小夜班, state: work, paid_minutes: 480, tags: [evening], segments: [{start: "16:00", end: "00:00"}]}
+    - {code: N, display_name: 大夜班, state: work, paid_minutes: 480, tags: [night], segments: [{start: "00:00", end: "08:00"}]}
+    - {code: 夜下, display_name: 夜下, state: rest, tags: [post_night], counts_as_rest_day: false}
+    - {code: 休, display_name: 休息, state: rest, tags: ["off"]}
+  staff:
+    - {id: S01, labels: [N1], pools: [rotating]}
+    - {id: S02, labels: [N3], pools: [rotating]}
+    - {id: S03, labels: [N2], pools: [rotating]}
+    - {id: S04, labels: [N2], pools: [rotating]}
+    - {id: S05, labels: [N1], pools: [rotating]}
+    - {id: S06, labels: [N2], pools: [rotating]}
+    - {id: S07, labels: [N3], pools: [rotating]}
+    - {id: S08, labels: [N4], pools: [rotating]}
+  rules:
+    - {id: cov-A, template: T02, business_label: 白班至少 3 人, params: {shifts: {codes: [A]}, min: 3}}
+    - {id: cov-P, template: T02, business_label: 小夜班 1 人, params: {shifts: {codes: [P]}, min: 1, max: 1}}
+    - {id: cov-N, template: T02, business_label: 大夜班 1 人, params: {shifts: {codes: [N]}, min: 1, max: 1}}
+    - {id: apart, template: T08, business_label: S02 与 S07 不排同一个班（理由：护士长确认的人际原因）, params: {staff_a: {ids: [S02]}, staff_b: {ids: [S07]}, shifts: {codes: [A, P, N]}, mode: apart}}
+    - {id: work-enough, template: T06, business_label: 每周至少上 4 天, params: {basis: work_days, window: week, min: 4}}
+    - {id: n-seq, template: T05, business_label: 大夜后夜下再休息, params: {kind: sequence, steps: [{codes: [N]}, {codes: [夜下]}, {codes: [休]}]}}
+    - {id: post-night-only-after-N, template: T05, business_label: 夜下只能排在大夜之后, params: {kind: forbid, from_shifts: {codes: [A, P, 夜下, 休]}, to_shifts: {codes: [夜下]}}}
+infeasible:
+  description: 只有 S02、S07 两人能上白班，而白班每天至少 2 人
+  rules_update:
+    cov-A: {min: 2}
+  rules_add:
+    - {id: day-only-two, template: T03, business_label: 白班只有 S02、S07 能上, params: {staff: {exclude_ids: [S02, S07]}, shifts: {codes: [A]}}}
+  expect:
+    conflict_includes: [apart, day-only-two]

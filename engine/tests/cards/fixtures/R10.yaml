@@ -1,0 +1,40 @@
+# R10：春节 7 天节假日公平（参考去年谁上过春节）
+id: R10
+title: 春节节假日公平
+problem:
+  schema_version: nsched-problem/v1
+  horizon: {start: "2027-02-01", end: "2027-02-14", holidays: ["2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12"]}
+  shift_types:
+    - {code: A, display_name: 白班, state: work, paid_minutes: 480, tags: [day], segments: [{start: "08:00", end: "16:00"}]}
+    - {code: P, display_name: 小夜班, state: work, paid_minutes: 480, tags: [evening], segments: [{start: "16:00", end: "00:00"}]}
+    - {code: N, display_name: 大夜班, state: work, paid_minutes: 480, tags: [night], segments: [{start: "00:00", end: "08:00"}]}
+    - {code: 夜下, display_name: 夜下, state: rest, tags: [post_night], counts_as_rest_day: false}
+    - {code: 休, display_name: 休息, state: rest, tags: ["off"]}
+  staff:
+    - {id: S01, labels: [N1], pools: [rotating]}
+    - {id: S02, labels: [N2], pools: [rotating]}
+    - {id: S03, labels: [N3], pools: [rotating]}
+    - {id: S04, labels: [N4], pools: [rotating]}
+    - {id: S05, labels: [N1], pools: [rotating]}
+    - {id: S06, labels: [N2], pools: [rotating]}
+    - {id: S07, labels: [N3], pools: [rotating]}
+    - {id: S08, labels: [N4], pools: [rotating]}
+    - {id: S09, labels: [N2], pools: [rotating]}
+    - {id: S10, labels: [N3], pools: [rotating]}
+  history:
+    ledgers:
+      # 去年春节 7 天各人上班天数
+      spring-festival: {S01: 0, S02: 6, S03: 1, S04: 5, S05: 0, S06: 2, S07: 6, S08: 3, S09: 1, S10: 4}
+  rules:
+    - {id: cov-A, template: T02, business_label: 白班至少 2 人, params: {shifts: {codes: [A]}, min: 2}}
+    - {id: cov-P, template: T02, business_label: 小夜班 1 人, params: {shifts: {codes: [P]}, min: 1, max: 1}}
+    - {id: cov-N, template: T02, business_label: 大夜班 1 人, params: {shifts: {codes: [N]}, min: 1, max: 1}}
+    - {id: n-seq, template: T05, business_label: 大夜后夜下再休息, params: {kind: sequence, steps: [{codes: [N]}, {codes: [夜下]}, {codes: [休]}]}}
+    - {id: post-night-only-after-N, template: T05, business_label: 夜下只能排在大夜之后, params: {kind: forbid, from_shifts: {codes: [A, P, 夜下, 休]}, to_shifts: {codes: [夜下]}}}
+    - {id: fair-festival, template: T10, priority: high, business_label: 春节上班天数（含去年）尽量均衡, params: {shifts: {states: [work]}, dates: {holidays: true}, ledger_key: spring-festival}}
+infeasible:
+  description: 春节期间每天要 7 人上白班，人手不够
+  rules_update:
+    cov-A: {min: 7, dates: {holidays: true}}
+  expect:
+    conflict_includes: [cov-A]
