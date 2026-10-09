@@ -21,6 +21,8 @@ from typing import Any
 from nsched_engine.problem.validate import ValidatedProblem, parse_problem
 from nsched_engine.solve import SolveOptions, SolveResult, solve
 
+from nsched_api.ai.bridge import BridgeClient, FakeBridge, make_bridge
+from nsched_api.ai.gateway import deliver_events
 from nsched_api.db import Database
 from nsched_api.jobs import write_result
 from nsched_api.settings import Settings
@@ -41,8 +43,10 @@ class Worker:
         heartbeat_s: float = 5.0,
         solve_fn: SolveFn = solve,
         cpu_workers: int | None = None,
+        bridge: BridgeClient | None = None,
     ) -> None:
         self.db = db
+        self.bridge = bridge  # delivers AI wake-up events left over by requests (S05)
         self.worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         self.lease_s = lease_s
         self.heartbeat_s = heartbeat_s
@@ -86,8 +90,18 @@ class Worker:
 
     def run_forever(self, stop: threading.Event, poll_s: float = 1.0) -> None:
         while not stop.is_set():
-            if self.run_once() is None:
+            delivered = self.deliver()
+            if self.run_once() is None and not delivered:
                 stop.wait(poll_s)
+
+    def deliver(self) -> int:
+        if self.bridge is None:
+            return 0
+        try:
+            return deliver_events(self.db, self.bridge)
+        except Exception:
+            log.exception("AI event delivery failed")
+            return 0
 
     def _load(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> tuple[dict, dict]:
         with self.db.tx(tenant_id) as conn:
@@ -184,10 +198,13 @@ class Worker:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    db = Database(Settings.from_env().database_dsn)
+    settings = Settings.from_env()
+    db = Database(settings.database_dsn)
     db.open()
     stop = threading.Event()
-    worker = Worker(db)
+    bridge = make_bridge(settings.bridge_url, settings.bridge_token)
+    # A fake bridge lives in the API process; requests deliver its events themselves.
+    worker = Worker(db, bridge=None if isinstance(bridge, FakeBridge) else bridge)
     log.info("worker %s started", worker.worker_id)
     try:
         worker.run_forever(stop)

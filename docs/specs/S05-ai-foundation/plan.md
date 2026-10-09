@@ -10,7 +10,7 @@ web  pages/Assistant.tsx ──► api  routes/ai.py ─────────
                               │                         ├─ 控制端口：建会话、投递消息、读消息、投递事件
                               │                         ├─ 每轮注入：按会话缓存的状态文字
                               │  ◄── 内部工具接口 ─────  └─ 工具：按 tool-catalog.json 注册，调用业务服务
-                              └─ routes/ai_internal.py + domain/ai_tools.py
+                              └─ routes/ai_internal.py + ai/gateway.py + ai/tools.py
 worker：投递待唤醒的事件（发件箱）
 ```
 
@@ -19,13 +19,13 @@ worker：投递待唤醒的事件（发件箱）
 | 表 | 主要字段 | 说明 |
 |---|---|---|
 | `ai_session` | tenant_id, ward_id, user_id, dsh_session_id（唯一）, created_at, last_user_message_at | RLS；会话登记表（AC-10） |
-| `proposal` | tenant_id, ward_id, ai_session_id, kind（rule.create / rule.update / rule.disable）, target_rule_id, quote, draft（RuleEntry）, base_version, preview, status（pending / accepted / accepted_modified / rejected / stale / expired）, decision_reason, decided_by, decided_at, result_version, tool_call_id, created_at, expires_at | RLS；应用角色可以 SELECT、INSERT、UPDATE |
+| `proposal` | tenant_id, ward_id, ai_session_id, kind（rule.create / rule.update / rule.disable）, target_rule_id, origin, quote, draft（RuleEntry）, base_entry（提议时目标规则的内容，用于判断失效）, base_version, preview, status（pending / accepted / accepted_modified / rejected / stale / expired）, decision_reason, decided_by, decided_at, result_version, tool_call_id, created_at, expires_at | RLS；应用角色可以 SELECT、INSERT、UPDATE |
 | `ai_event` | tenant_id, ai_session_id, proposal_id, status, request_id（唯一）, created_at, delivered_at, attempts, next_attempt_at, last_error | RLS；只记录需要唤醒的事件 |
 
 跨医院的两个操作用 `SECURITY DEFINER` 函数完成（与 `claim_solve_job` 相同）：
 
 - `resolve_ai_session(dsh_session_id)` → tenant_id, ward_id, user_id, role, ai_session_id（内部工具接口用）；
-- `claim_ai_events(worker, limit)` → 到期未送达的事件（`FOR UPDATE SKIP LOCKED`，worker 用）。
+- `claim_ai_events(limit, retry_seconds)` → 到期未送达的事件（`FOR UPDATE SKIP LOCKED`，同时把下次尝试推后，worker 用）。
 
 规则记忆库的新字段放在 `rule_set_version.rules` 的 `meta` 里，不需要改表。
 
@@ -45,7 +45,7 @@ worker：投递待唤醒的事件（发件箱）
 - 信封转义：用户文本中的 `nsched-event/v1` 替换为全角斜杠形式。
 - 工具输出不经过代号化，而是**从源头只放代号**；测试对每个工具的输出检查不含姓名和工号（AC-13）。
 
-## 5. 工具（`domain/ai_tools.py`）
+## 5. 工具（`ai/tools.py`，经 `ai/gateway.py` 确定身份）
 
 - 登记表：名称 → 输入模型（pydantic，`extra="forbid"`）、允许的角色、处理函数。输入外层固定为 `{schema: "nsched-tool-input/v1", session_id, call_id, input}`；输出为 `{schema: "nsched-tool-result/v1", status, items, error?, trace_id}`。
 - `harness/tool-catalog.json` 由 `python -m nsched_api.ai.catalog` 生成（名称、说明、DSH 参数格式），测试检查与登记表一致。bridge 只读这个文件，启动时不依赖业务服务。
@@ -56,18 +56,19 @@ worker：投递待唤醒的事件（发件箱）
 - 创建：在当前规则库上合并草案（新增 / 替换 / 停用），用 `validate_entries` 校验；失败返回错误，不创建。预览含回读文字、规则说明和警告。
 - 确认：幂等键；锁定提议行；若已过期则标记 expired；在当前规则库上重新合并和校验（S05-Q7），通过则调用 `save_rule_set`（来源、原话从提议带入，确认人为当前用户），否则标记 stale；写审计；按 S05-Q8 写 `ai_event`。
 - 拒绝：记录理由；写审计和事件。
+- 唤醒：确认或拒绝的请求在提交后立即尝试投递本提议的事件；没送达的由 worker 按 `claim_ai_events` 重试。假 bridge 只存在于业务服务进程中，worker 不投递。
 - 过期：读取和确认时顺带处理。
 
-## 7. 会话与消息（`routes/ai.py`、`ai/bridge.py`）
+## 7. 会话与消息（`routes/ai.py`、`ai/bridge.py`、`ai/context.py`）
 
-- `BridgeClient` 接口：`create()`、`prompt(session, request_id, text, context)`、`messages(session)`、`deliver(session, request_id, text, context)`。实现：`HttpBridge`（服务令牌）和测试用的 `FakeBridge`（脚本化的回复，可以模拟工具调用）。由环境变量 `NSCHED_BRIDGE_URL` 选择；值为 `fake` 时用 `FakeBridge`（浏览器测试）。
-- 注入内容（`domain/ai_context.py`）：科室概要（班种、人数）、该会话待确认的提议、最近 24 小时状态变化的提议，全部用代号。每次 `prompt` 和 `deliver` 都附上最新内容。
+- `BridgeClient` 接口：`create()`、`prompt(session, request_id, text, context)`（用户消息和唤醒事件都走它，`mode:'queue'`）、`conversation(session)`。实现：`HttpBridge`（服务令牌）和测试用的 `FakeBridge`（脚本化的回复，可以模拟工具调用）。由环境变量 `NSCHED_BRIDGE_URL` 选择；值为 `fake` 时用 `FakeBridge`（浏览器测试）。
+- 注入内容（`ai/context.py`）：科室概要（班种、人数）、该会话待确认的提议、最近 24 小时状态变化的提议，全部用代号。每次 `prompt` 和 `deliver` 都附上最新内容。
 - 读消息：只返回用户和 AI 的文字；事件信封显示为系统提示；代号还原为姓名；返回 AI 是否正在回答。
 
 ## 8. bridge（`harness/nsched-bridge`）
 
 - 纯 ESM JavaScript，`// @ts-check`，用 `tsc --noEmit` 按 DSH 的类型检查；`node --test` 单元测试。
-- 插件：注册工具（转发到 `/internal/ai/tools/{name}`，带会话 ID 和调用 ID；超时和不可达返回结构化错误）；`systemPrompt.section` 写入助手身份和规则（中文）；`systemPrompt.context` 按会话返回缓存的状态；控制端口只监听本机并校验令牌。
+- 插件：注册工具（转发到 `/api/internal/ai/tools/{name}`，带会话 ID 和调用 ID；超时和不可达返回结构化错误）；`systemPrompt.section` 写入助手身份和规则（中文）；`systemPrompt.context` 按会话返回缓存的状态；控制端口只监听本机并校验令牌。
 - 会话与注入范围的对应：投递消息时从 `resolveAgent(sessionId).agent.scope` 取得范围键，存入 `WeakMap`。
 - 配置：`harness/profile/cordis.patch.yml` 设置模型，关闭 DSH 自带的命令行、文件、网页、子代理等工具；用 `--dump-config` 和插件的调试接口核对工具列表（AC-17）。
 - 启动脚本 `harness/run.sh`：从仓库 `.env` 读密钥和令牌（不打印），DSH Home 在 `~/.local/share/nsched-dsh`。

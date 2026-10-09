@@ -1,0 +1,117 @@
+{
+  "schema": "nsched-tool-catalog/v1",
+  "input_schema": "nsched-tool-input/v1",
+  "result_schema": "nsched-tool-result/v1",
+  "tools": [
+    {
+      "name": "proposal_status",
+      "description": "查看某个提议现在的状态（待确认、已确认、修改后确认、已拒绝、已失效、已过期）。",
+      "parameters": {
+        "proposal_id": {
+          "type": "string",
+          "required": true,
+          "description": "提议编号"
+        }
+      }
+    },
+    {
+      "name": "propose_rule_change",
+      "description": "向护士长提出规则修改：新增（rule.create，填 entry）、修改（rule.update，填 entry，rule.id 与原规则相同）或停用（rule.disable，填 target_rule_id）。quote 填护士长的原话。提议需要护士长在卡片上确认后才生效；你不能直接修改规则。先用 rule_draft_compile 检查草案。",
+      "parameters": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "rule.create",
+            "rule.update",
+            "rule.disable"
+          ],
+          "required": true,
+          "description": "新增、修改或停用"
+        },
+        "entry": {
+          "type": "json",
+          "description": "规则草案：{rule: {id, template, priority, business_label, params}, meta: {source_level, reason, valid_from, valid_until, review_on, reason_sensitive}}。人员只用代号（如 S005），日期用 YYYY-MM-DD。"
+        },
+        "target_rule_id": {
+          "type": "string",
+          "description": "修改或停用的规则编号"
+        },
+        "quote": {
+          "type": "string",
+          "required": true,
+          "description": "护士长的原话"
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "interview",
+            "history_pattern",
+            "change_followup",
+            "nurse_request"
+          ],
+          "description": "规则从哪里来，默认 interview（访谈）"
+        }
+      }
+    },
+    {
+      "name": "rule_draft_compile",
+      "description": "试编译规则草案：在当前规则集上校验，返回错误、警告和护理语言说明，不写入任何东西。提出提议前先用它检查。",
+      "parameters": {
+        "entry": {
+          "type": "json",
+          "required": true,
+          "description": "规则草案：{rule: {id, template, priority, business_label, params}, meta: {source_level, reason, valid_from, valid_until, review_on, reason_sensitive}}。人员只用代号（如 S005），日期用 YYYY-MM-DD。"
+        },
+        "replaces": {
+          "type": "string",
+          "description": "修改已有规则时，填被修改规则的 rule_id"
+        }
+      }
+    },
+    {
+      "name": "rule_search",
+      "description": "查找本科室当前的规则。可按关键词（规则名称或说明）、人员代号（如 S005）或规则类型（如 T03）筛选；不填条件则列出全部。",
+      "parameters": {
+        "query": {
+          "type": "string",
+          "description": "关键词，匹配规则名称或说明"
+        },
+        "staff_code": {
+          "type": "string",
+          "description": "人员代号，如 S005"
+        },
+        "template": {
+          "type": "string",
+          "description": "规则类型，如 T02、T03"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "最多返回几条，默认 20"
+        }
+      }
+    },
+    {
+      "name": "staff_lookup",
+      "description": "查人员代号。用户说的称呼不唯一时（显示为〔待确认：小刘〕），用 alias 填称呼（如 小刘）列出候选人，再请用户确认是哪一位；也可按代号或层级查。只返回代号、层级和人员池，不返回姓名。",
+      "parameters": {
+        "alias": {
+          "type": "string",
+          "description": "称呼，如 小刘、刘老师"
+        },
+        "code": {
+          "type": "string",
+          "description": "人员代号，如 S005"
+        },
+        "label": {
+          "type": "string",
+          "description": "层级或技能，如 N3"
+        }
+      }
+    },
+    {
+      "name": "ward_profile_get",
+      "description": "读取本科室概况：班种、人员数量和层级分布、当前规则集版本，以及可用的规则类型（写规则草案前先看规则类型的字段）。",
+      "parameters": {}
+    }
+  ]
+}

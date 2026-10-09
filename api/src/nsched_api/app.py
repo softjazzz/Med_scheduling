@@ -14,8 +14,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from nsched_api import errors
+from nsched_api.ai.bridge import FakeBridge, make_bridge
+from nsched_api.ai.gateway import call_tool
 from nsched_api.db import Database
 from nsched_api.routes import (
+    ai,
+    ai_internal,
     history,
     jobs,
     ledgers,
@@ -73,6 +77,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="nsched-api", version="0.1.0", lifespan=lifespan)
     app.state.db = db
     app.state.settings = settings
+    app.state.bridge = make_bridge(settings.bridge_url, settings.bridge_token)
+    if isinstance(app.state.bridge, FakeBridge):
+        app.state.bridge.runner = lambda sid, name, call, raw: call_tool(
+            db, sid, name, call, raw, "fake-bridge"
+        )
     app.add_middleware(TraceMiddleware)
     errors.install(app)
     for module in (
@@ -89,8 +98,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ledgers,
         publishing,
         history,
+        ai,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
+    app.include_router(ai_internal.router, prefix=ai_internal.PREFIX)
     if settings.web_dist:
         mount_web(app, Path(settings.web_dist))
     return app
