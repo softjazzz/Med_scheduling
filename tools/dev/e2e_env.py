@@ -11,9 +11,11 @@ and deletes the directory. Synthetic data only.
 from __future__ import annotations
 
 import json
+import random
 import shutil
 import sys
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -38,7 +40,7 @@ def fixtures(out: Path) -> dict[str, str]:
             ["E902", "导入丙", None, "N3", None, "轮转", None, None, None, 160],
         ],
     }
-    paths = {}
+    paths = {"history": history_fixture(out)}
     for name, rows in files.items():
         wb = Workbook()
         ws = wb.active
@@ -50,6 +52,56 @@ def fixtures(out: Path) -> dict[str, str]:
         wb.save(path)
         paths[name] = str(path)
     return paths
+
+
+def history_fixture(out: Path) -> str:
+    """Six months of synthetic history for the 30 demo nurses (S04 browser test).
+
+    Random shift blocks (night block = N, 夜下, 休), with two planted patterns:
+    合成护士03 never works the day shift on Fridays, and 合成护士05 and 合成护士09
+    never work the day shift together. Some day shifts are written "白", some rest
+    days are left blank.
+    """
+    rng = random.Random(11)
+    first = date(2026, 6, 1)
+    days = [first + timedelta(days=i) for i in range(183)]
+    grid: dict[int, list[str]] = {}
+    for n in range(1, 31):
+        row: list[str] = []
+        while len(row) < len(days):
+            r = rng.random()
+            row += (
+                ["A"]
+                if r < 0.45
+                else ["P"]
+                if r < 0.65
+                else ["N", "夜下", "休"]
+                if r < 0.77
+                else ["休"]
+            )
+        grid[n] = row[: len(days)]
+    for i, d in enumerate(days):
+        if d.weekday() == 4 and grid[3][i] == "A":
+            grid[3][i] = "P"
+        if grid[5][i] == "A" and grid[9][i] == "A":
+            grid[9][i] = "P"
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.append(["姓名", "工号", *[d.isoformat() for d in days]])
+    for n, row in grid.items():
+        values: list[str | None] = []
+        for i, code in enumerate(row):
+            if n == 1 and code == "A" and i % 9 == 0:
+                values.append("白")
+            elif code == "休" and i % 13 == 0:
+                values.append(None)
+            else:
+                values.append(code)
+        ws.append([f"合成护士{n:02d}", f"D{n:04d}", *values])
+    path = out / "history.xlsx"
+    wb.save(path)
+    return str(path)
 
 
 def main() -> None:

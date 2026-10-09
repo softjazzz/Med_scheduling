@@ -546,6 +546,46 @@ async function main() {
     await page.locator(".status-line .ant-tag", { hasText: /已发布的是第 \d+ 版/ }).waitFor();
     check(true, "changing published shifts asks for an audited unlock reason");
 
+    // -- history import and patterns (S04) ------------------------------------------------------
+    step = "history";
+    await page.goto(`${baseUrl}/#/history`);
+    await page.locator('input[type="file"]').setInputFiles(info.fixtures.history);
+    await page.getByText(/匹配 30 人，将保存为 6 个历史周期/).waitFor();
+    check(
+      (await page.getByRole("combobox", { name: "写法 白 对应的班种" }).locator("..").locator("..").innerText()).includes("白班"),
+      "the unknown spelling 白 is suggested as 白班",
+    );
+    await btn(page, "确认导入").click();
+    await page.getByText(/已导入 30 人、6 个月的历史班表/).waitFor();
+    const imported = await api(`/statistics?from=2026-06-01&to=2026-11-30`);
+    check(imported.periods.length === 6 && imported.periods.every((p) => p.published), "six published history periods count in statistics");
+
+    const patternItem = (kind) => page.locator(".patterns .ant-list-item", { has: page.locator(".ant-tag", { hasText: kind }) });
+    await patternItem("从不同班").first().waitFor();
+    await patternItem("固定的回避").first().waitFor();
+    check((await patternItem("从不同班").first().innerText()).includes("合成护士05"), "planted never-together pattern found, with names");
+    check((await patternItem("固定的回避").first().innerText()).includes("合成护士03"), "planted never-on-Friday pattern found");
+    check((await patternItem("固定的回避").first().innerText()).includes("偶然出现的可能性"), "evidence includes the chance of coincidence");
+
+    const rejectedText = await patternItem("固定的回避").first().innerText();
+    await patternItem("固定的回避").first().getByRole("button", { name: /忽\s*略/ }).click();
+    await page.getByText("已忽略，这条规律不会再提出").waitFor();
+    await page.waitForFunction(
+      (text) => ![...document.querySelectorAll(".patterns .ant-list-item")].some((el) => el.textContent?.includes(text.slice(0, 20))),
+      rejectedText,
+    );
+    check(true, "a rejected pattern is not raised again");
+
+    await patternItem("从不同班").first().getByRole("button", { name: "采用为规则" }).click();
+    const adoptEditor = page.locator(".rule-editor");
+    await adoptEditor.getByRole("textbox", { name: "规则名称" }).waitFor();
+    check((await adoptEditor.getByRole("textbox", { name: "理由" }).inputValue()).length > 0, "the suggested rule arrives pre-filled, with a reason");
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.getByText("规则已保存为新版本").last().waitFor();
+    await page.waitForFunction(() => ![...document.querySelectorAll(".patterns .ant-list-item")].some((el) => el.textContent?.includes("从不同班") && el.textContent?.includes("合成护士05")));
+    const rulesAfter = await api("/rule-set");
+    check(rulesAfter.rules.some((r) => r.rule.template === "T08" && r.rule.business_label.includes("S005")), "adopting saves the rule and retires the pattern");
+
     // -- narrow screen ----------------------------------------------------------------------------
     step = "narrow";
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -554,7 +594,7 @@ async function main() {
     await mobile.goto(baseUrl);
     await mobile.getByPlaceholder("nst_...").fill(info.head_nurse_token);
     await btn(mobile, "登录").click();
-    for (const route of ["workbench", "requests", "staff", "shifts", "rules", "statistics"]) {
+    for (const route of ["workbench", "requests", "staff", "shifts", "rules", "statistics", "history"]) {
       await mobile.goto(`${baseUrl}/#/${route}`);
       await mobile.waitForLoadState("networkidle");
       await mobile.waitForTimeout(300);

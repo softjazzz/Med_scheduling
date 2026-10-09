@@ -2,6 +2,7 @@ import {
   BarChartOutlined,
   CalendarOutlined,
   FileTextOutlined,
+  HistoryOutlined,
   LogoutOutlined,
   MenuOutlined,
   ScheduleOutlined,
@@ -14,6 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, getToken, setToken, setUnauthorizedHandler } from "./api/client";
 import type { Me } from "./api/types";
 import { type Session, SessionContext } from "./context";
+import { History } from "./pages/History";
 import { Login } from "./pages/Login";
 import { PrintView } from "./pages/PrintView";
 import { Requests } from "./pages/Requests";
@@ -30,6 +32,7 @@ const PAGES = [
   { key: "shifts", label: "班种", icon: <UnorderedListOutlined /> },
   { key: "rules", label: "规则", icon: <FileTextOutlined /> },
   { key: "statistics", label: "统计与台账", icon: <BarChartOutlined /> },
+  { key: "history", label: "历史与规律", icon: <HistoryOutlined /> },
 ] as const;
 
 type PageKey = (typeof PAGES)[number]["key"];
@@ -197,6 +200,7 @@ export function App() {
             {page === "shifts" && <ShiftTypes key={session.ward.id} />}
             {page === "rules" && <Rules key={session.ward.id} />}
             {page === "statistics" && <Statistics key={session.ward.id} />}
+            {page === "history" && <History key={session.ward.id} />}
           </Layout.Content>
         </Layout>
       </Layout>

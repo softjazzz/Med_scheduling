@@ -18,6 +18,7 @@ from nsched_api.domain.rosters import insert_version, move_head, period_dates, r
 from nsched_api.domain.snapshot import Snapshot, build
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
+from nsched_api.routes.periods import ensure_planned
 
 JOB_COLUMNS = (
     "id, period_id, input_id, status, options, base_roster_version, attempts, max_attempts, "
@@ -173,6 +174,7 @@ def create_job(
 
     Generation is refused once the period is published (S10-Q2); repairs pass their
     own fixed cells, baseline and stability rule (S10-Q4)."""
+    ensure_planned(period)
     if kind == "generate" and period.get("published_version") is not None:
         raise ApiError(
             409,

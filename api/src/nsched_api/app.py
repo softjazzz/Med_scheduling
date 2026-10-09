@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from nsched_api import errors
 from nsched_api.db import Database
 from nsched_api.routes import (
+    history,
     jobs,
     ledgers,
     me,
@@ -87,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rosters,
         ledgers,
         publishing,
+        history,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     if settings.web_dist:

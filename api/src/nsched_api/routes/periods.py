@@ -22,7 +22,7 @@ router = APIRouter(tags=["periods"])
 MIN_DAYS, MAX_DAYS = 7, 62
 PERIOD_COLUMNS = (
     "id, start_date, end_date, holidays, roster_version, requests_version, version, "
-    "published_version"
+    "published_version, origin"
 )
 REQUEST_COLUMNS = (
     "r.id, r.staff_id, s.code AS staff_code, r.kind, r.start_date, r.end_date, r.wish_mode, "
@@ -76,6 +76,7 @@ def period_out(row: dict) -> dict[str, Any]:
         "requests_version": row["requests_version"],
         "version": row["version"],
         "published_version": row["published_version"],
+        "origin": row["origin"],
     }
 
 
@@ -108,6 +109,17 @@ def load_period(conn: Conn, ward_id: uuid.UUID, period_id: uuid.UUID, lock: bool
     if row is None:
         raise ApiError(404, "PERIOD_NOT_FOUND", "没有找到这个排班周期")
     return row
+
+
+def ensure_planned(period: dict) -> None:
+    """Imported history is what happened: it is not generated, edited or changed (S04-Q5)."""
+    if period.get("origin") == "imported":
+        raise ApiError(
+            409,
+            "PERIOD_IMPORTED",
+            "这是导入的历史周期，不能修改",
+            "历史周期只用于台账、统计和规律分析",
+        )
 
 
 def _check_holidays(holidays: list[date], start: date, end: date) -> list[dict[str, str]]:

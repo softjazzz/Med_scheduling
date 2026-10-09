@@ -35,6 +35,8 @@ export interface EditorProps {
   open: boolean;
   /** Rule being edited; null to add a new one. */
   editing: RuleEntry | null;
+  /** A new rule pre-filled from elsewhere (e.g. a history pattern, S04). */
+  initial?: RuleEntry | null;
   rules: RuleEntry[];
   version: number;
   catalog: RuleType[];
@@ -96,21 +98,22 @@ export function RuleEditor(props: EditorProps) {
   useEffect(() => {
     if (!props.open) return;
     setCheck(null);
-    if (props.editing) {
-      const type = typeOf(props.editing, props.catalog);
+    const source = props.editing ?? props.initial ?? null;
+    if (source) {
+      const type = typeOf(source, props.catalog);
       if (!type) return;
       setDraft({
-        id: props.editing.rule.id,
+        id: source.rule.id,
         type,
-        label: props.editing.rule.business_label,
-        priority: props.editing.rule.priority ?? "hard",
-        weight: props.editing.rule.weight ?? 1,
-        sourceLevel: props.editing.meta.source_level,
-        reason: props.editing.meta.reason ?? "",
-        params: { ...props.editing.rule.params },
+        label: source.rule.business_label,
+        priority: source.rule.priority ?? "hard",
+        weight: source.rule.weight ?? 1,
+        sourceLevel: source.meta.source_level,
+        reason: source.meta.reason ?? "",
+        params: structuredClone(source.rule.params),
       });
     } else setDraft(null);
-  }, [props.open, props.editing, props.catalog]);
+  }, [props.open, props.editing, props.initial, props.catalog]);
 
   const index = useMemo(() => {
     if (!draft) return -1;

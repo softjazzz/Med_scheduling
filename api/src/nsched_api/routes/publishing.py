@@ -28,7 +28,7 @@ from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.ids import uuid7
 from nsched_api.jobs import create_job, job_out, locked_cells, store_input, validated
-from nsched_api.routes.periods import load_period
+from nsched_api.routes.periods import ensure_planned, load_period
 
 router = APIRouter(tags=["publishing"])
 
@@ -102,6 +102,7 @@ def publish_version(
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
         period = load_period(conn, scope.ward_id, period_id, lock=True)
+        ensure_planned(period)
         version = body.version or period["roster_version"]
         if not version:
             raise ApiError(409, "NO_ROSTER", "这个周期还没有班表")
@@ -140,6 +141,7 @@ def start_repair(
 
     def operation(conn: Conn) -> tuple[int, Any]:
         period = load_period(conn, scope.ward_id, period_id, lock=True)
+        ensure_planned(period)
         published = _published(period, body.expected_version)
         if body.end_date < body.start_date:
             raise ApiError(422, "VALIDATION_FAILED", "结束日期早于开始日期")
@@ -271,6 +273,7 @@ def execute_swap(
 
     def operation(conn: Conn) -> tuple[int, Any]:
         period = load_period(conn, scope.ward_id, period_id, lock=True)
+        ensure_planned(period)
         published = _published(period, body.expected_version)
         if period["roster_version"] != published:
             raise ApiError(

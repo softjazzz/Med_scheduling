@@ -32,7 +32,7 @@ from nsched_api.domain.workbench import cell_sources, export_workbook, validatio
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.jobs import store_input, validated
-from nsched_api.routes.periods import load_period
+from nsched_api.routes.periods import ensure_planned, load_period
 
 router = APIRouter(tags=["rosters"])
 
@@ -151,6 +151,7 @@ def adopt_version(
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
         period = load_period(conn, scope.ward_id, period_id, lock=True)
+        ensure_planned(period)
         load_version(conn, period_id, version)
         if not move_head(conn, period_id, body.expected_version, version):
             raise ApiError(
@@ -256,6 +257,7 @@ def save_manual_version(
 
     def operation(conn: Conn) -> tuple[int, Any]:
         period = load_period(conn, scope.ward_id, period_id, lock=True)
+        ensure_planned(period)
         if period["roster_version"] != body.expected_version:
             raise ApiError(
                 409,
