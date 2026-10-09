@@ -1,10 +1,21 @@
-// Rules in nursing language, grouped as in PRD F2 (S08 AC-17; editing is a later slice, S08-Q6).
+// Rules in nursing language, grouped as in PRD F2, with editing and version history
+// (S08 AC-17; S13 AC-06 .. AC-11).
 
-import { Alert, App, Button, Card, Collapse, Empty, Space, Table, Tag, Typography } from "antd";
+import { DeleteOutlined, EditOutlined, HistoryOutlined, PlusOutlined } from "@ant-design/icons";
+import { App, Button, Card, Collapse, Drawer, Empty, List, Space, Table, Tag, Typography } from "antd";
 import { useState } from "react";
 
 import { api } from "../api/client";
-import type { RuleEntry, RuleSet, ShiftType, WardTemplate } from "../api/types";
+import type {
+  RuleEntry,
+  RuleSet,
+  RuleSetVersionSummary,
+  RuleType,
+  ShiftType,
+  Staff,
+  WardTemplate,
+} from "../api/types";
+import { RuleEditor } from "../components/rule-editor/RuleEditor";
 import { useSession, wardPath } from "../context";
 import { PRIORITY_TEXT, type RuleGroup, ruleGroup, SOURCE_LEVEL_TEXT } from "../labels";
 import { errorText, useLoad } from "../useLoad";
@@ -13,25 +24,84 @@ const GROUPS: RuleGroup[] = ["安全覆盖", "休息与工时", "公平与意愿
 
 export function Rules() {
   const session = useSession();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const base = wardPath(session);
   const ruleSetQ = useLoad(() => api.get<RuleSet>(`${base}/rule-set`), [base]);
   const shiftsQ = useLoad(() => api.get<ShiftType[]>(`${base}/shift-types`), [base]);
+  const staffQ = useLoad(() => api.get<Staff[]>(`${base}/staff`), [base]);
   const templatesQ = useLoad(() => api.get<WardTemplate[]>("/ward-templates"), []);
+  const catalogQ = useLoad(() => api.get<RuleType[]>("/rule-types"), []);
   const [busy, setBusy] = useState<string | null>(null);
+  const [editor, setEditor] = useState<{ open: boolean; editing: RuleEntry | null }>({ open: false, editing: null });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [versions, setVersions] = useState<RuleSetVersionSummary[]>([]);
+  const [viewing, setViewing] = useState<RuleSet | null>(null);
   const rules = ruleSetQ.data?.rules ?? [];
+  const version = ruleSetQ.data?.version ?? 0;
   const emptyWard = shiftsQ.data !== undefined && shiftsQ.data.length === 0;
+  const canEdit = session.canWrite && !emptyWard;
+
+  const afterChange = async () => {
+    await Promise.all([ruleSetQ.reload(), session.refreshMe()]);
+  };
+
+  const saveRules = async (next: RuleEntry[], note: string) => {
+    await api.put(`${base}/rule-set`, {
+      expected_version: version,
+      rules: next.map((r) => ({ rule: r.rule, meta: r.meta })),
+      note,
+    });
+    await afterChange();
+  };
 
   const apply = async (template: string) => {
     setBusy(template);
     try {
-      await api.post(`${base}/apply-template`, { template, expected_version: ruleSetQ.data?.version ?? 0 });
+      await api.post(`${base}/apply-template`, { template, expected_version: version });
       message.success("已套用模板，班种和规则可以按科室情况调整");
       await Promise.all([ruleSetQ.reload(), shiftsQ.reload(), session.refreshMe()]);
     } catch (err) {
       message.error(errorText(err));
     } finally {
       setBusy(null);
+    }
+  };
+
+  const remove = (entry: RuleEntry) =>
+    modal.confirm({
+      title: `删除规则“${entry.rule.business_label}”？`,
+      content: "删除会保存为规则集的新版本，可以在版本历史中恢复。",
+      okText: "删除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: async () => {
+        try {
+          await saveRules(rules.filter((r) => r.rule.id !== entry.rule.id), `删除规则：${entry.rule.business_label}`);
+          message.success("已删除");
+        } catch (err) {
+          message.error(errorText(err));
+        }
+      },
+    });
+
+  const openHistory = async () => {
+    setHistoryOpen(true);
+    setViewing(null);
+    try {
+      setVersions(await api.get<RuleSetVersionSummary[]>(`${base}/rule-set/versions`));
+    } catch (err) {
+      message.error(errorText(err));
+    }
+  };
+
+  const restore = async (v: number) => {
+    try {
+      const old = await api.get<RuleSet>(`${base}/rule-set/versions/${v}`);
+      await saveRules(old.rules, `恢复到第 ${v} 版`);
+      message.success(`已把第 ${v} 版恢复为新版本`);
+      setHistoryOpen(false);
+    } catch (err) {
+      message.error(errorText(err));
     }
   };
 
@@ -48,19 +118,25 @@ export function Rules() {
           </Space>
         </Card>
       )}
-      {ruleSetQ.data && ruleSetQ.data.version > 0 && (
-        <Typography.Paragraph type="secondary">
-          规则集第 {ruleSetQ.data.version} 版{ruleSetQ.data.note ? `：${ruleSetQ.data.note}` : ""}
-          {ruleSetQ.data.created_by ? `（${ruleSetQ.data.created_by}）` : ""}
-        </Typography.Paragraph>
-      )}
-      <Alert
-        type="info"
-        showIcon
-        className="mb"
-        title="规则编辑界面将在后续版本提供"
-        description="目前可以通过科室模板设置规则；“必须遵守”的规则在任何情况下都不会被违反，“尽量满足”的规则按高、中、低依次优化。"
-      />
+      <div className="toolbar">
+        {canEdit && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditor({ open: true, editing: null })}>
+            新增规则
+          </Button>
+        )}
+        <Button icon={<HistoryOutlined />} onClick={() => void openHistory()} disabled={version === 0}>
+          版本历史
+        </Button>
+        {version > 0 && (
+          <Typography.Text type="secondary">
+            第 {version} 版{ruleSetQ.data?.note ? `：${ruleSetQ.data.note}` : ""}
+            {ruleSetQ.data?.created_by ? `（${ruleSetQ.data.created_by}）` : ""}
+          </Typography.Text>
+        )}
+      </div>
+      <Typography.Paragraph type="secondary">
+        “必须遵守”的规则在任何情况下都不会被违反；“尽量满足”的规则按高、中、低依次优化。修改规则后，已生成的班表会提示需要重新生成。
+      </Typography.Paragraph>
       {rules.length === 0 ? (
         <Empty description="还没有规则" />
       ) : (
@@ -79,7 +155,15 @@ export function Rules() {
                   scroll={{ x: true }}
                   dataSource={items}
                   columns={[
-                    { title: "规则", render: (_, r) => r.rule.business_label },
+                    {
+                      title: "规则",
+                      render: (_, r) => (
+                        <div>
+                          <div>{r.rule.business_label}</div>
+                          <div className="muted rule-description">{r.description}</div>
+                        </div>
+                      ),
+                    },
                     {
                       title: "要求",
                       render: (_, r) => {
@@ -89,6 +173,30 @@ export function Rules() {
                     },
                     { title: "来源", render: (_, r) => SOURCE_LEVEL_TEXT[r.meta.source_level] },
                     { title: "理由", render: (_, r) => r.meta.reason ?? "—" },
+                    ...(canEdit
+                      ? [
+                          {
+                            title: "操作",
+                            render: (_: unknown, r: RuleEntry) => (
+                              <Space>
+                                <Button
+                                  size="small"
+                                  icon={<EditOutlined />}
+                                  aria-label={`修改 ${r.rule.business_label}`}
+                                  onClick={() => setEditor({ open: true, editing: r })}
+                                />
+                                <Button
+                                  size="small"
+                                  danger
+                                  icon={<DeleteOutlined />}
+                                  aria-label={`删除 ${r.rule.business_label}`}
+                                  onClick={() => remove(r)}
+                                />
+                              </Space>
+                            ),
+                          },
+                        ]
+                      : []),
                   ]}
                 />
               ) : (
@@ -98,6 +206,75 @@ export function Rules() {
           })}
         />
       )}
+
+      {catalogQ.data && (
+        <RuleEditor
+          open={editor.open}
+          editing={editor.editing}
+          rules={rules}
+          version={version}
+          catalog={catalogQ.data}
+          staff={staffQ.data ?? []}
+          shifts={shiftsQ.data ?? []}
+          sites={session.ward.sites}
+          base={base}
+          onClose={() => setEditor({ open: false, editing: null })}
+          onSaved={() => {
+            setEditor({ open: false, editing: null });
+            void afterChange();
+          }}
+        />
+      )}
+
+      <Drawer title="规则集版本历史" open={historyOpen} onClose={() => setHistoryOpen(false)} size={520}>
+        {viewing ? (
+          <div>
+            <Button className="mb" onClick={() => setViewing(null)}>
+              返回列表
+            </Button>
+            <Typography.Title level={5}>第 {viewing.version} 版</Typography.Title>
+            <List
+              size="small"
+              dataSource={viewing.rules}
+              renderItem={(r) => (
+                <List.Item>
+                  <div>
+                    <div>
+                      {r.rule.business_label} <Tag>{PRIORITY_TEXT[r.rule.priority ?? "hard"]}</Tag>
+                    </div>
+                    <div className="muted">{r.description}</div>
+                  </div>
+                </List.Item>
+              )}
+            />
+          </div>
+        ) : (
+          <List
+            dataSource={versions}
+            renderItem={(v) => (
+              <List.Item
+                actions={[
+                  <a key="view" onClick={() => void api.get<RuleSet>(`${base}/rule-set/versions/${v.version}`).then(setViewing)}>
+                    查看
+                  </a>,
+                  ...(session.canWrite && v.version !== version
+                    ? [
+                        <a key="restore" onClick={() => void restore(v.version)}>
+                          恢复为新版本
+                        </a>,
+                      ]
+                    : []),
+                ]}
+              >
+                <List.Item.Meta
+                  title={`第 ${v.version} 版${v.version === version ? "（当前）" : ""}`}
+                  description={`${v.note ?? ""} · ${v.rule_count} 条 · ${v.created_by} · ${new Date(v.created_at).toLocaleString("zh-CN")}`}
+                />
+              </List.Item>
+            )}
+          />
+        )}
+      </Drawer>
     </div>
   );
 }

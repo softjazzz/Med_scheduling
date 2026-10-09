@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from nsched_api.db import Conn
 from nsched_api.domain.diagnosis import diagnosis_out
+from nsched_api.domain.issue_text import translate
 from nsched_api.domain.rosters import insert_version, move_head, period_dates, roster_to_cells
 from nsched_api.domain.snapshot import Snapshot, build
 from nsched_api.errors import ApiError
@@ -85,7 +86,7 @@ def validated(snap: Snapshot, detail: str) -> ValidatedProblem:
             "PROBLEM_INVALID",
             "当前配置无法生成或校验班表",
             detail,
-            [{"path": i.path, "code": str(i.code), "message": i.message} for i in parsed.issues],
+            [{"path": i.path, "code": str(i.code), "message": translate(i)} for i in parsed.issues],
         )
     return parsed.problem
 

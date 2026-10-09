@@ -63,6 +63,52 @@ export interface RuleEntry {
     params: Record<string, unknown>;
   };
   meta: { source_level: "national" | "hospital" | "ward" | "personal"; reason: string | null };
+  description?: string;
+}
+
+export interface FieldDef {
+  name: string;
+  kind: "staff" | "shifts" | "dates" | "int" | "hours" | "enum" | "shift_steps" | "date_ranges" | "text";
+  label: string;
+  required: boolean;
+  help: string | null;
+  min: number | null;
+  max: number | null;
+  options: { value: string; label: string }[];
+}
+
+export interface RuleType {
+  id: string;
+  template: string;
+  name: string;
+  group: "安全覆盖" | "休息与工时" | "公平与意愿" | "变更稳定";
+  description: string;
+  fields: FieldDef[];
+  defaults: Record<string, unknown>;
+  default_priority: "hard" | "high" | "normal" | "low";
+  soft_only: boolean;
+}
+
+export interface RuleIssue {
+  path: string;
+  code: string;
+  message: string;
+  rule_id: string | null;
+}
+
+export interface RuleCheck {
+  valid: boolean;
+  errors: RuleIssue[];
+  warnings: RuleIssue[];
+  descriptions: string[];
+}
+
+export interface RuleSetVersionSummary {
+  version: number;
+  note: string | null;
+  created_at: string;
+  created_by: string;
+  rule_count: number;
 }
 
 export interface RuleSet {

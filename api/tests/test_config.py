@@ -123,7 +123,11 @@ def test_rule_set_versions_are_immutable_and_need_the_current_version(
     assert head_rs["version"] == 2 and len(head_rs["rules"]) == 2
     old = head.get(f"{base}/versions/1").json()
     assert old["rules"] == [
-        {"rule": v1[0]["rule"], "meta": {"source_level": "ward", "reason": None}}
+        {
+            "rule": v1[0]["rule"],
+            "meta": {"source_level": "ward", "reason": None},
+            "description": "每天 白班 至少 1 人",
+        }
     ]
     assert old["note"] == "初版" and old["created_by"] == "护士长甲"
     assert [v["version"] for v in head.get(f"{base}/versions").json()] == [2, 1]

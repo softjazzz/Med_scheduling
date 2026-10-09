@@ -22,6 +22,7 @@ from nsched_api import audit
 from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database, trusted
 from nsched_api.domain.config import SHIFT_COLUMNS, engine_shift, load_shift_types
+from nsched_api.domain.issue_text import translate
 from nsched_api.domain.rules import ensure_rules_still_valid
 from nsched_api.domain.wards import bump_config_version, site_codes
 from nsched_api.errors import ApiError
@@ -123,7 +124,7 @@ def check_with_engine(conn: Conn, ward_id: uuid.UUID, row: dict[str, Any]) -> No
     }
     for issue in parse_problem(problem).issues:
         path = _SHIFT_PATH.sub("", issue.path) or "shift"
-        errors.append({"path": path, "code": str(issue.code), "message": issue.message})
+        errors.append({"path": path, "code": str(issue.code), "message": translate(issue)})
     if errors:
         raise ApiError(422, "VALIDATION_FAILED", "班种设置不符合要求", "请检查标出的字段", errors)
 

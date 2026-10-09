@@ -100,6 +100,14 @@ const btn = (page, name) =>
 async function pickOption(page, combo, text) {
   await combo.click();
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: text }).first().click();
+  // Multiple selects keep their dropdown open. Tab would toggle the highlighted option,
+  // so close it by clicking a neutral spot (the modal title, or the page header).
+  if (await page.locator(".ant-select-dropdown:visible").count()) {
+    const title = page.locator(".ant-modal-title:visible");
+    if (await title.count()) await title.first().click();
+    else await page.locator(".app-title").click();
+    await page.locator(".ant-select-dropdown:visible").first().waitFor({ state: "hidden" }).catch(() => undefined);
+  }
 }
 
 async function main() {
@@ -128,9 +136,10 @@ async function main() {
   const validateTimings = [];
   const watch = (page) => {
     page.on("console", (msg) => {
-      // Chrome logs every 4xx; the one deliberate 401 (invalid token) is expected once.
-      if (msg.text().includes("status of 401") && expectedConsole.length) {
-        expectedConsole.pop();
+      // Chrome logs every 4xx; deliberately provoked ones (expectedConsole) are allowed once each.
+      const expected = expectedConsole.findIndex((code) => msg.text().includes(`status of ${code}`));
+      if (expected >= 0) {
+        expectedConsole.splice(expected, 1);
         return;
       }
       if (msg.type() === "error" || (msg.type() === "warning" && /antd|React/.test(msg.text()))) {
@@ -325,6 +334,73 @@ async function main() {
     await page.waitForFunction(() => document.querySelectorAll(".grid-row .grid-cell.violated").length > 0);
     check((await newRow.locator(".grid-cell.violated").count()) === 14, "staff added after generation show as empty, flagged rows");
 
+    // -- rule editor (S13) ------------------------------------------------------------------------
+    step = "rule-editor";
+    await page.goto(`${baseUrl}/#/rules`);
+    await page.getByText(/^安全覆盖（/).waitFor();
+    const editor = page.locator(".rule-editor");
+    await btn(page, "新增规则").click();
+    await page.locator(".rule-type-card", { hasText: "每班人数" }).click();
+    await editor.getByRole("textbox", { name: "规则名称" }).fill("周末白班至少 2 人");
+    await pickOption(page, editor.getByRole("combobox", { name: "班种" }).first(), "A 白班");
+    await editor.getByText("每周几", { exact: true }).click();
+    await editor.getByText("周六", { exact: true }).click();
+    await editor.getByText("周日", { exact: true }).click();
+    await editor.getByRole("spinbutton", { name: "至少" }).fill("2");
+    await editor.getByText("每周六、日 白班 至少 2 人").waitFor();
+    check(true, "server describes the rule while editing");
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.getByText("规则已保存为新版本").waitFor();
+    await page.locator(".ant-table-row", { hasText: "周末白班至少 2 人" }).waitFor();
+    check(true, "coverage rule added through the form");
+
+    await btn(page, "新增规则").click();
+    await page.locator(".rule-type-card", { hasText: "能上 / 不能上的班" }).click();
+    await editor.getByRole("textbox", { name: "规则名称" }).fill("合成护士05 暂不上夜班");
+    await pickOption(page, editor.getByRole("combobox", { name: "指定人员" }), "合成护士05");
+    await pickOption(page, editor.getByRole("combobox", { name: "班种" }).first(), "N 大夜班");
+    await editor.getByText("S005 不能上大夜班").waitFor();
+    await editor.locator(".ant-form-item-explain-error", { hasText: "必须注明理由" }).waitFor();
+    check(true, "missing reason is flagged by the server before saving");
+    expectedFailures.push("422 /api/v1/wards/");
+    expectedConsole.push("422");
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.getByText("规则需要补充理由", { exact: false }).first().waitFor();
+    await editor.getByRole("textbox", { name: "理由" }).fill("本人申请，暂不上夜班");
+    await editor.locator(".ant-form-item-explain-error", { hasText: "必须注明理由" }).waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.getByText("规则已保存为新版本").last().waitFor();
+    await page.locator(".ant-table-row", { hasText: "合成护士05 暂不上夜班" }).waitFor();
+    check(true, "individual rule saved once a reason is given");
+
+    await page.getByRole("button", { name: "修改 周末白班至少 2 人" }).click();
+    await editor.getByRole("spinbutton", { name: "至少" }).fill("3");
+    await editor.getByText("每周六、日 白班 至少 3 人").waitFor();
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.locator(".ant-table-row", { hasText: "每周六、日 白班 至少 3 人" }).waitFor();
+    check(true, "rule edited");
+
+    await page.getByRole("button", { name: "删除 合成护士05 暂不上夜班" }).click();
+    await btn(page, "删除").last().click();
+    await page.locator(".ant-table-row", { hasText: "合成护士05 暂不上夜班" }).waitFor({ state: "detached" });
+    check(true, "rule deleted");
+
+    await btn(page, "版本历史").click();
+    const restoreItem = page.locator(".ant-drawer .ant-list-item", { hasText: "新增规则：合成护士05 暂不上夜班" });
+    await restoreItem.getByText("恢复为新版本").click();
+    await page.getByText(/已把第 \d+ 版恢复为新版本/).waitFor();
+    await page.locator(".ant-table-row", { hasText: "合成护士05 暂不上夜班" }).waitFor();
+    const restored = await (
+      await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, {
+        headers: { Authorization: `Bearer ${info.head_nurse_token}` },
+      })
+    ).json();
+    const weekend = restored.rules.find((r) => r.rule.business_label === "周末白班至少 2 人");
+    check(
+      weekend?.rule.params.min === 2 && restored.note.startsWith("恢复到第"),
+      "restoring an old version brings back its rules as a new version",
+    );
+
     // -- narrow screen ----------------------------------------------------------------------------
     step = "narrow";
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -341,6 +417,14 @@ async function main() {
       check(overflow <= 1, `no horizontal page overflow on ${route} at 390px (${overflow}px)`);
       await mobile.screenshot({ path: path.join(out, `narrow-${route}.png`) });
     }
+    await mobile.goto(`${baseUrl}/#/rules`);
+    await btn(mobile, "新增规则").click();
+    await mobile.locator(".rule-type-card", { hasText: "每班人数" }).click();
+    await mobile.locator(".rule-editor").getByRole("textbox", { name: "规则名称" }).waitFor();
+    const editorOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check(editorOverflow <= 1, `rule editor fits a 390px screen (${editorOverflow}px)`);
+    await mobile.screenshot({ path: path.join(out, "narrow-rule-editor.png") });
+    await mobile.keyboard.press("Escape");
     await mobile.goto(`${baseUrl}/#/workbench`);
     await mobile.getByRole("button", { name: "打开导航" }).click();
     await mobile.locator(".ant-drawer .ant-menu-item", { hasText: "规则" }).click();
@@ -363,6 +447,9 @@ async function main() {
     await nursePage.goto(`${baseUrl}/#/staff`);
     await nursePage.locator(".ant-table-row").first().waitFor();
     check((await nursePage.getByText("从 Excel 导入人员").count()) === 0, "nurse sees no import");
+    await nursePage.goto(`${baseUrl}/#/rules`);
+    await nursePage.getByText(/^安全覆盖（/).waitFor();
+    check((await btn(nursePage, "新增规则").count()) === 0, "nurse sees no rule editing");
     await nurseCtx.close();
 
     // -- global checks ---------------------------------------------------------------------------
@@ -371,8 +458,16 @@ async function main() {
     check(validateTimings.length > 0 && slowest <= 300, `instant validation round trips <= 300 ms (max ${slowest.toFixed(0)} ms over ${validateTimings.length})`);
     check(consoleErrors.length === 0, `no console errors${consoleErrors.length ? `: ${consoleErrors.slice(0, 5).join(" || ")}` : ""}`);
     check(failedRequests.length === 0, `no unexpected failed requests${failedRequests.length ? `: ${failedRequests.join(", ")}` : ""}`);
-    check(expectedFailures.length === 0, "every expected failure happened");
+    check(expectedFailures.length === 0 && expectedConsole.length === 0, "every expected failure happened");
     await context.close();
+  } catch (err) {
+    let n = 0;
+    for (const ctx of browser.contexts()) {
+      for (const pg of ctx.pages()) {
+        await pg.screenshot({ path: path.join(out, `failure-${n++}.png`), fullPage: true }).catch(() => undefined);
+      }
+    }
+    throw err;
   } finally {
     await browser.close();
   }

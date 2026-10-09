@@ -10,8 +10,11 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
-from nsched_api.auth import ReadScope, WardScope, WriteScope, database
+from nsched_api.auth import CurrentPrincipal, ReadScope, WardScope, WriteScope, database
 from nsched_api.db import Conn, Database
+from nsched_api.domain.config import load_shift_types
+from nsched_api.domain.rule_catalog import CATALOG
+from nsched_api.domain.rule_text import describe
 from nsched_api.domain.rules import RuleEntry, validate_entries
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
@@ -33,6 +36,14 @@ class RuleSetCheck(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rules: list[RuleEntry] = Field(max_length=MAX_RULES)
+
+
+def shift_names(conn: Conn, ward_id: Any) -> dict[str, str]:
+    return {r["code"]: r["display_name"] for r in load_shift_types(conn, ward_id, True)}
+
+
+def with_descriptions(rules: list[dict[str, Any]], names: dict[str, str]) -> list[dict]:
+    return [e | {"description": describe(e["rule"], names)} for e in rules]
 
 
 def version_out(row: dict, with_rules: bool = True) -> dict[str, Any]:
@@ -123,6 +134,7 @@ def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> di
             "WHERE r.ward_id = %s",
             (scope.ward_id,),
         ).fetchone()
+        names = shift_names(conn, scope.ward_id)
     if row is None:
         return {
             "version": 0,
@@ -132,7 +144,9 @@ def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> di
             "created_by": None,
             "rule_count": 0,
         }
-    return version_out(row)
+    out = version_out(row)
+    out["rules"] = with_descriptions(out["rules"], names)
+    return out
 
 
 @router.get("/wards/{ward_id}/rule-set/versions")
@@ -154,9 +168,12 @@ def get_version(
         row = conn.execute(
             _SELECT + " WHERE r.ward_id = %s AND r.version = %s", (scope.ward_id, version)
         ).fetchone()
+        names = shift_names(conn, scope.ward_id)
     if row is None:
         raise ApiError(404, "RULE_SET_VERSION_NOT_FOUND", "没有这个规则集版本")
-    return version_out(row)
+    out = version_out(row)
+    out["rules"] = with_descriptions(out["rules"], names)
+    return out
 
 
 @router.put("/wards/{ward_id}/rule-set")
@@ -179,4 +196,17 @@ def validate_rule_set(
     """Dry run: same errors and warnings as saving, nothing is written (AC-20)."""
     with db.tx(scope.tenant_id) as conn:
         errors, warnings = validate_entries(conn, scope.ward_id, body.rules)
-    return {"valid": not errors, "errors": errors, "warnings": warnings}
+        names = shift_names(conn, scope.ward_id)
+    descriptions = [describe(e.rule, names) for e in body.rules]
+    return {
+        "valid": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "descriptions": descriptions,
+    }
+
+
+@router.get("/rule-types")
+def rule_types(principal: CurrentPrincipal) -> list[dict[str, Any]]:
+    """Catalog of rule types for the editor (S13 AC-01)."""
+    return [t.as_json() for t in CATALOG.values()]

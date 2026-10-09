@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api.db import Conn
 from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
+from nsched_api.domain.issue_text import translate
 from nsched_api.errors import ApiError
 
 WARNING_CODES = frozenset(
@@ -49,6 +50,9 @@ class RuleEntry(BaseModel):
 
     rule: dict[str, Any]
     meta: RuleMeta = RuleMeta()
+    # Read-only text returned by rule-set reads; accepted so that a read can be sent
+    # back unchanged, never stored.
+    description: str | None = Field(default=None, exclude=True)
 
 
 def needs_reason(rule: dict[str, Any]) -> bool:
@@ -65,6 +69,39 @@ def needs_reason(rule: dict[str, Any]) -> bool:
 
 
 _RULE_PATH = re.compile(r"^rules\[(\d+)\]")
+
+# Selector conditions where an explicitly empty list selects nothing (S13-Q4).
+# exclude_ids may be empty: excluding nobody is meaningful.
+_LIST_CONDITIONS = frozenset(
+    {
+        "ids",
+        "labels_any",
+        "labels_all",
+        "pools_any",
+        "codes",
+        "tags_any",
+        "states",
+        "sites",
+        "dates",
+        "weekdays",
+    }
+)
+
+
+def empty_lists(value: Any, path: str = "") -> list[str]:
+    """Paths of selector conditions given as an explicitly empty list."""
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            here = f"{path}.{key}" if path else str(key)
+            if key in _LIST_CONDITIONS and isinstance(item, list) and not item:
+                found.append(here)
+            else:
+                found += empty_lists(item, here)
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            found += empty_lists(item, f"{path}[{i}]")
+    return found
 
 
 def validate_entries(
@@ -89,6 +126,16 @@ def validate_entries(
                     "path": f"rules[{i}].meta.reason",
                     "code": "RULE_REASON_REQUIRED",
                     "message": "配对类规则和针对个别人员的规则必须注明理由",
+                    "rule_id": rule_id(i),
+                }
+            )
+    for i, entry in enumerate(entries):
+        for path in empty_lists(entry.rule.get("params")):
+            errors.append(
+                {
+                    "path": f"rules[{i}].rule.params.{path}",
+                    "code": "SELECTOR_EMPTY",
+                    "message": "请至少选择一项；不需要这个条件时请选择“不限”",
                     "rule_id": rule_id(i),
                 }
             )
@@ -125,7 +172,7 @@ def validate_entries(
         item = {
             "path": path,
             "code": str(issue.code),
-            "message": issue.message,
+            "message": translate(issue),
             "rule_id": rule_id(index),
         }
         (warnings if issue.code in WARNING_CODES else errors).append(item)
