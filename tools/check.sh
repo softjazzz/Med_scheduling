@@ -21,4 +21,6 @@ for step in "npx tsc -b" "npx vitest run" "npx vite build" "node e2e/run.mjs"; d
   # shellcheck disable=SC2086
   $step
 done
+echo "==> [harness] harness/check.sh (WSL)"
+wsl.exe -d DSH-Ubuntu -- bash -l "$(wsl.exe -d DSH-Ubuntu -- wslpath -a "$(cygpath -w "$repo")" | tr -d '')/harness/check.sh"
 echo "All checks passed."

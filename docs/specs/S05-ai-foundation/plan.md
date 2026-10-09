@@ -69,9 +69,9 @@ worker：投递待唤醒的事件（发件箱）
 
 - 纯 ESM JavaScript，`// @ts-check`，用 `tsc --noEmit` 按 DSH 的类型检查；`node --test` 单元测试。
 - 插件：注册工具（转发到 `/api/internal/ai/tools/{name}`，带会话 ID 和调用 ID；超时和不可达返回结构化错误）；`systemPrompt.section` 写入助手身份和规则（中文）；`systemPrompt.context` 按会话返回缓存的状态；控制端口只监听本机并校验令牌。
-- 会话与注入范围的对应：投递消息时从 `resolveAgent(sessionId).agent.scope` 取得范围键，存入 `WeakMap`。
-- 配置：`harness/profile/cordis.patch.yml` 设置模型，关闭 DSH 自带的命令行、文件、网页、子代理等工具；用 `--dump-config` 和插件的调试接口核对工具列表（AC-17）。
-- 启动脚本 `harness/run.sh`：从仓库 `.env` 读密钥和令牌（不打印），DSH Home 在 `~/.local/share/nsched-dsh`。
+- 只给模型我们的工具：插件注册工具后调用 `ctx.tools.restrict({allow: 工具名单})` 屏蔽 DSH 自带的命令行、文件、网页、子代理等全部工具，并用 `ctx.tools.guard` 拒绝名单外的任何调用；控制端口的 `/health` 返回模型可见的工具列表（AC-17）。`harness/profile/cordis.patch.yml` 只设置模型。
+- 会话与注入：注入函数的参数 `c.scope.session.id` 即当前会话（技术验证时观察到），按会话从缓存取状态文字。
+- 安装与启动：`harness/common.sh` 把 harness 复制到 WSL 本地目录 `~/.local/share/nsched-harness`（`/mnt/d` 上 npm 很慢，node_modules 也不应进仓库），只有依赖清单变化时才重装；`package-lock.json` 回写到仓库。`harness/run.sh` 从仓库 `.env` 读密钥和令牌（不打印），DSH Home 在 `~/.local/share/nsched-dsh`；`harness/check.sh` 做类型检查和单元测试，`tools/check` 通过 `wsl -d DSH-Ubuntu` 调用它。
 
 ## 9. 界面
 

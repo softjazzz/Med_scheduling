@@ -1,0 +1,13 @@
+# nsched profile on top of DSH's "web" default profile (S05 AC-17).
+# Model: official DeepSeek route, deepseek-flash. The nsched-bridge plugin masks
+# every tool except the business tools listed in harness/tool-catalog.json.
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: deepseek-official
+    model: deepseek-flash
+    reasoningEffort: off
+
+- insert:
+    - id: nsched-bridge
+      name: 'nsched-bridge'

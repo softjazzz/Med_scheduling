@@ -1,0 +1,8 @@
+{
+  "name": "nsched-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "description": "DSH plugin: the only coupling between DSH and the nurse-scheduling service."
+}
