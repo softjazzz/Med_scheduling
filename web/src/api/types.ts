@@ -49,8 +49,11 @@ export interface ShiftType {
   paid_minutes: number;
   tags: string[];
   site: string | null;
+  counts_as_rest_day: boolean | null;
+  counts_as_work_day: boolean | null;
   sort_order: number;
   version: number;
+  archived: boolean;
 }
 
 export interface RuleEntry {

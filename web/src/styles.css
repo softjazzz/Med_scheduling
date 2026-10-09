@@ -530,3 +530,17 @@ body {
     width: 100%;
   }
 }
+
+/* -- shift editor ------------------------------------------------------------------ */
+
+.code-input {
+  width: 120px;
+}
+
+.tri-select {
+  width: 140px;
+}
+
+.ml {
+  margin-left: 6px;
+}

@@ -334,6 +334,72 @@ async function main() {
     await page.waitForFunction(() => document.querySelectorAll(".grid-row .grid-cell.violated").length > 0);
     check((await newRow.locator(".grid-cell.violated").count()) === 14, "staff added after generation show as empty, flagged rows");
 
+    // -- shift editor (S15) ------------------------------------------------------------------------
+    step = "shift-editor";
+    await page.goto(`${baseUrl}/#/shifts`);
+    const shiftModal = page.locator(".shift-editor");
+    const setTime = async (label, value) => {
+      const input = shiftModal.getByRole("textbox", { name: label });
+      await input.click();
+      await input.fill(value);
+      await input.press("Enter");
+    };
+    await btn(page, "新增班种").click();
+    await shiftModal.getByRole("textbox", { name: "班种代码" }).fill("两头");
+    await shiftModal.getByRole("textbox", { name: "班种名称" }).fill("两头班");
+    await setTime("时段1结束", "12:00");
+    await shiftModal.getByText("再加一个时段").click();
+    check(Number(await shiftModal.getByRole("spinbutton", { name: "计入工时" }).inputValue()) === 8, "paid hours follow the segments (4 + 4)");
+    await btn(page, "保存").click();
+    await page.getByText("班种已保存").waitFor();
+    await page.locator(".ant-table-row", { hasText: "08:00–12:00，16:00–20:00" }).waitFor();
+    check(true, "split shift added");
+
+    await btn(page, "新增班种").click();
+    await shiftModal.getByRole("textbox", { name: "班种代码" }).fill("长夜");
+    await shiftModal.getByRole("textbox", { name: "班种名称" }).fill("长夜班");
+    await setTime("时段1开始", "20:00");
+    await setTime("时段1结束", "08:00");
+    check(Number(await shiftModal.getByRole("spinbutton", { name: "计入工时" }).inputValue()) === 12, "a shift across midnight counts 12 hours");
+    await btn(page, "保存").click();
+    await page.locator(".ant-table-row", { hasText: "20:00–08:00" }).waitFor();
+    check(true, "overnight shift added");
+
+    await page.getByRole("button", { name: "修改 两头" }).click();
+    await shiftModal.getByRole("textbox", { name: "班种名称" }).fill("两头班（上午下午）");
+    await btn(page, "保存").click();
+    await page.locator(".ant-table-row", { hasText: "两头班（上午下午）" }).waitFor();
+    check(true, "shift renamed");
+
+    expectedFailures.push("422 /api/v1/wards/");
+    expectedConsole.push("422");
+    await btn(page, "新增班种").click();
+    await shiftModal.getByRole("textbox", { name: "班种代码" }).fill("坏");
+    await shiftModal.getByRole("textbox", { name: "班种名称" }).fill("坏班");
+    await setTime("时段1结束", "08:00");
+    await btn(page, "保存").click();
+    await shiftModal.getByText("时段的开始和结束时间不能相同").waitFor();
+    check(true, "server errors appear under the field, in Chinese");
+    await btn(page, "取消").click();
+
+    await page.getByRole("button", { name: "停用 长夜" }).click();
+    await btn(page, "停用").last().click();
+    await page.getByText("已停用").first().waitFor();
+    await page.locator(".ant-table-row", { hasText: "长夜班" }).waitFor({ state: "detached" });
+    check(true, "unused shift archived");
+
+    expectedFailures.push("409 /api/v1/wards/");
+    expectedConsole.push("409");
+    await page.getByRole("button", { name: "停用 N" }).click();
+    await btn(page, "停用").last().click();
+    await page.locator(".ant-modal-confirm-error").first().waitFor();
+    await page.waitForTimeout(500);
+    const errorDialogs = await page.locator(".ant-modal-confirm-error:visible").count();
+    check(errorDialogs === 1, `exactly one error dialog (${errorDialogs})`);
+    await page.locator(".ant-modal-confirm .ant-list-item", { hasText: "大夜班" }).first().waitFor();
+    check(true, "archiving a shift used by rules is refused, naming the rules");
+    await btn(page, "知道了").click();
+
     // -- rule editor (S13) ------------------------------------------------------------------------
     step = "rule-editor";
     await page.goto(`${baseUrl}/#/rules`);
@@ -481,6 +547,12 @@ async function main() {
     check(editorOverflow <= 1, `rule editor fits a 390px screen (${editorOverflow}px)`);
     await mobile.screenshot({ path: path.join(out, "narrow-rule-editor.png") });
     await mobile.keyboard.press("Escape");
+    await mobile.goto(`${baseUrl}/#/shifts`);
+    await btn(mobile, "新增班种").click();
+    await mobile.locator(".shift-editor").getByRole("textbox", { name: "班种代码" }).waitFor();
+    const shiftOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check(shiftOverflow <= 1, `shift editor fits a 390px screen (${shiftOverflow}px)`);
+    await mobile.keyboard.press("Escape");
     await mobile.goto(`${baseUrl}/#/workbench`);
     await mobile.getByRole("button", { name: "打开导航" }).click();
     await mobile.locator(".ant-drawer .ant-menu-item", { hasText: "规则" }).click();
@@ -506,6 +578,9 @@ async function main() {
     await nursePage.goto(`${baseUrl}/#/rules`);
     await nursePage.getByText(/^安全覆盖（/).waitFor();
     check((await btn(nursePage, "新增规则").count()) === 0, "nurse sees no rule editing");
+    await nursePage.goto(`${baseUrl}/#/shifts`);
+    await nursePage.locator(".ant-table-row").first().waitFor();
+    check((await btn(nursePage, "新增班种").count()) === 0, "nurse cannot edit shift types");
     await nursePage.goto(`${baseUrl}/#/statistics`);
     await nursePage.getByText("公平台账设置").waitFor();
     check((await btn(nursePage, "录入期初值").count()) === 0, "nurse cannot edit ledgers");
