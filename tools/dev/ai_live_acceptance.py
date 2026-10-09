@@ -293,7 +293,7 @@ def main() -> int:
             done = run.call(
                 "POST",
                 f"/ai/proposals/{prop['id']}/reject",
-                {"reason": "她周三的进修课已经结束，不需要这条规则"},
+                {"reason": "她们下个月起都有带教老师跟班，不需要这条规则"},
                 key=True,
             )
             checks["B: rejected"] = done["status"] == "rejected"

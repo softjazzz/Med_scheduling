@@ -16,7 +16,7 @@
 | S02 | 约束扩展与质量优化：T08–T12、分阶段优化、跨周期上下文、台账 | F2、F3、F9（引擎层） | S01 | M1 | **已完成**（[报告](S02-soft-constraints/report.md)） |
 | S03 | 业务服务基础：租户、科室、人员、班种、规则集 API；版本与并发；Excel 导入 | F1、F2 | S02 | M1 | **已完成**（[报告](S03-business-service/report.md)） |
 | S04 | 历史班表导入与规律挖掘（统计部分） | F11、F13 | S03、S14 | M1 | **已完成**（[报告](S04-history-import/report.md)） |
-| S05 | AI 基础：DSH 配置、nsched-bridge、代号化、只读工具、提议协议、规则记忆库，以及最小的确认界面 | F12、F14 | S03 | M1 | 进行中（[规格](S05-ai-foundation/spec.md)） |
+| S05 | AI 基础：DSH 配置、nsched-bridge、代号化、只读工具、提议协议、规则记忆库，以及最小的确认界面 | F12、F14 | S03 | M1 | **已完成**（[报告](S05-ai-foundation/report.md)） |
 | S06 | AI 规则访谈与规律追问 + 评估集 | F12、F13 | S04、S05 | M1 | 待写 |
 | S07 | 求解作业与结果：作业队列、worker、诊断、质量报告、解释依据 | F3 | S03 | M1 | **已完成**（[报告](S07-solve-jobs/report.md)） |
 | S08 | 护士长工作台：排班网格、即时校验、锁定、版本对比、统计与导出 | F4、F9、F10 | S07 | M2 | **已完成**（[报告](S08-workbench/report.md)） |
