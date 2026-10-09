@@ -134,6 +134,26 @@ def selected_ids(value: Any) -> set[str]:
 # -- read-only tools -------------------------------------------------------------------------
 
 
+# How rule parameters are written (fields of kind staff / shifts / dates / ...).
+FORMATS: dict[str, str] = {
+    "rule": "{id: 小写字母数字和连字符, template: 规则类型的 template, "
+    "priority: hard|high|normal|low, business_label: 护士长看得懂的名称, params: {...}}；"
+    "类型 T05.forbid 等写 template T05 并在 params.kind 填 forbid",
+    "staff": "人员条件，可组合：{ids: [S005]} 指定人员；{labels_any: [N3, N4]} 层级或技能；"
+    "{pools_any: [rotating]} 人员池；不填表示所有人",
+    "shifts": "班次条件：{codes: [N]} 指定班种代码；{tags_any: [night]} 班种标签；"
+    "{states: [work|rest]}；用 ward_profile_get 返回的班种代码",
+    "dates": "日期条件：{range: {start: YYYY-MM-DD, end: YYYY-MM-DD}}、{weekdays: [5, 6]}"
+    "（周一为 0）、{dates: [YYYY-MM-DD]}、{holidays: true}；不填表示每天",
+    "meta": "{source_level: ward|personal|hospital|national, "
+    "reason: 理由（针对个人或配对的规则必填）, valid_from, valid_until, review_on: YYYY-MM-DD, "
+    "reason_sensitive: true|false}",
+}
+
+
+FIELD_KEYS = frozenset({"name", "kind", "label", "required", "min", "max", "options"})
+
+
 class NoInput(ToolInput):
     pass
 
@@ -165,13 +185,18 @@ def ward_profile_get(ctx: ToolContext, _args: NoInput) -> list[dict[str, Any]]:
             "pools": pools,
             "rule_set_version": version,
             "rule_count": len(entries),
+            "formats": FORMATS,
             "rule_types": [
                 {
                     "id": t.id,
                     "template": t.template,
                     "name": t.name,
                     "description": t.description,
-                    "fields": [f["name"] for f in t.as_json()["fields"]],
+                    "fields": [
+                        {k: v for k, v in f.items() if k in FIELD_KEYS and v not in (None, [])}
+                        for f in t.as_json()["fields"]
+                    ],
+                    "defaults": t.defaults,
                 }
                 for t in CATALOG.values()
             ],

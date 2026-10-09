@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 ENVELOPE = "nsched-event/v1"
+# The bridge is on this machine (or in WSL): never go through a system proxy.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class BridgeError(Exception):
@@ -62,7 +64,7 @@ class HttpBridge:
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:  # noqa: S310
+            with _DIRECT.open(req, timeout=self.timeout_s) as resp:
                 return json.loads(resp.read() or b"null")
         except urllib.error.HTTPError as err:
             raise BridgeError(f"bridge {method} {path}: HTTP {err.code}") from err

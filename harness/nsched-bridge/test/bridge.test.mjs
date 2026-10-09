@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   ContextCache,
+  TURN_FAILED,
   conversationOf,
   createControlServer,
   makeForwarder,
@@ -101,14 +102,22 @@ test('injected status is per session (AC-19)', () => {
 })
 
 test('conversation keeps user and assistant text and reports a running turn', () => {
+  // Shapes as recorded by DSH 0.2.0-rc.2: user messages carry content directly,
+  // assistant messages inside `message`.
   const msg = (/** @type {string} */ role, /** @type {any} */ content) => ({ message: { role, content } })
+  const user = (/** @type {string} */ text, kind = 'user') => ({
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source: { kind, rpcId: 'r1' },
+  })
   const events = [
     { type: 'turn/start', seq: 1 },
-    { type: 'user/message', seq: 2, data: msg('user', [{ type: 'text', text: 'S005 不上夜班' }]) },
+    { type: 'user/message', seq: 2, data: user('S005 不上夜班') },
+    { type: 'user/message', seq: 2.5, data: user('Current runtime context. ...', 'runtime-context') },
     { type: 'assistant/message', seq: 3, data: msg('assistant', [{ type: 'tool_use', id: 'x' }]) },
     { type: 'tool/result', seq: 4, data: {} },
     { type: 'assistant/message', seq: 5, data: msg('assistant', [{ type: 'text', text: '好的' }]) },
-    { type: 'turn/end', seq: 6 },
+    { type: 'turn/end', seq: 6, data: { turn: 1, reason: { kind: 'completed' } } },
   ]
   const done = conversationOf(events)
   assert.deepEqual(done.messages, [
@@ -121,6 +130,14 @@ test('conversation keeps user and assistant text and reports a running turn', ()
   assert.equal(conversationOf(events, { at: Date.now(), afterSeq: 1 }).busy, true)
   assert.equal(conversationOf([...events, { type: 'turn/start', seq: 7 }], { at: Date.now(), afterSeq: 1 }).busy, true)
   assert.equal(conversationOf(events, { at: Date.now() - 60_000, afterSeq: 1 }).busy, false)
+  // A failed turn is reported instead of leaving the user waiting.
+  const failed = conversationOf([
+    { type: 'turn/start', seq: 10 },
+    // as recorded by DSH 0.2.0-rc.2
+    { type: 'turn/end', seq: 11, data: { turn: 3, reason: { kind: 'error', error: { code: 'MALFORMED_RESPONSE' } } } },
+  ])
+  assert.deepEqual(failed.messages, [{ role: 'assistant', text: TURN_FAILED }])
+  assert.equal(failed.busy, false)
 })
 
 test('the control port needs the service token and queues prompts with their context', async () => {
@@ -171,12 +188,14 @@ test('the plugin registers exactly the catalog tools and hides all others (AC-17
   const contexts = []
   /** @type {any[]} */
   const queued = []
-  /** @type {(() => void)[]} */
-  const disposers = []
+  /** @type {Record<string, ((...args: any[]) => void)[]>} */
+  const listeners = {}
   const ctx = {
     tools: {
       register: (/** @type {any} */ d) => registered.push(d),
-      restrict: (/** @type {any} */ f) => restrictions.push(f),
+      restrict: () => {
+        throw new Error('tools.restrict() requires a scoped context (agent.ctx)') // as in DSH
+      },
       guard: (/** @type {any} */ g) => guards.push(g),
       schemas: () => registered.map((d) => ({ name: d.name })),
     },
@@ -189,9 +208,24 @@ test('the plugin registers exactly the catalog tools and hides all others (AC-17
       resolveAgent: async () => ({ agent: { session: { id: 's1', snapshotEvents: () => [] } } }),
       prompt: async (/** @type {any} */ p) => queued.push(p),
     },
-    on: (/** @type {string} */ _event, /** @type {() => void} */ fn) => disposers.push(fn),
+    on: (/** @type {string} */ event, /** @type {(...args: any[]) => void} */ fn) => {
+      ;(listeners[event] ??= []).push(fn)
+    },
   }
   apply(ctx)
+  // Each agent gets the mask in its own scope, the only place DSH allows it.
+  const agentCtx = {
+    inject: (/** @type {string[]} */ deps, /** @type {(c: any) => void} */ fn) => {
+      assert.deepEqual(deps, ['tools'])
+      fn({
+        tools: {
+          restrict: (/** @type {any} */ f) => restrictions.push(f),
+          schemas: () => restrictions.at(-1).allow.map((/** @type {string} */ name) => ({ name })),
+        },
+      })
+    },
+  }
+  for (const fn of listeners['agent/created'] ?? []) fn({ agent: { ctx: agentCtx, session: { id: 'dsh-a' } } })
   try {
     const names = registered.map((d) => d.name).sort()
     assert.deepEqual(names, EXPECTED_TOOLS)
@@ -204,7 +238,7 @@ test('the plugin registers exactly the catalog tools and hides all others (AC-17
     assert.match(INSTRUCTIONS, /不能直接修改规则/)
     assert.equal(status.text({ scope: { session: { id: 'unknown' } } }), '')
   } finally {
-    for (const d of disposers) d()
+    for (const fn of listeners.dispose ?? []) fn()
   }
 })
 

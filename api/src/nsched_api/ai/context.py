@@ -8,7 +8,9 @@ turn starts. Codes only (AC-13).
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from nsched_api.db import Conn
 from nsched_api.domain.config import load_shift_types, load_staff
@@ -17,6 +19,7 @@ from nsched_api.domain.pseudonym import ENVELOPE, Pseudonymizer
 from nsched_api.domain.rules import head_entries
 
 CONTEXT_SCHEMA = "nsched-context/v1"
+WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
 def build(conn: Conn, ward_id: uuid.UUID, ai_session_id: uuid.UUID, pseudo: Pseudonymizer) -> str:
@@ -34,8 +37,11 @@ def build(conn: Conn, ward_id: uuid.UUID, ai_session_id: uuid.UUID, pseudo: Pseu
     ).fetchall()
     pending = [r for r in rows if r["status"] == "pending"]
     decided = [r for r in rows if r["status"] != "pending"]
+    tz = conn.execute("SELECT timezone FROM ward WHERE id = %s", (ward_id,)).fetchone()
+    today = datetime.now(ZoneInfo(tz["timezone"] if tz else "Asia/Shanghai")).date()
     lines = [
         f"<{CONTEXT_SCHEMA}>",
+        f"今天：{today.isoformat()}（{WEEKDAYS[today.weekday()]}）",
         "科室班种：" + "、".join(f"{s['code']} {s['display_name']}" for s in shifts),
         f"在册人数：{staff_count}；当前规则集第 {version} 版",
     ]

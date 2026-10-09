@@ -7,6 +7,7 @@ import { timingSafeEqual } from 'node:crypto'
 export const INPUT_SCHEMA = 'nsched-tool-input/v1'
 export const RESULT_SCHEMA = 'nsched-tool-result/v1'
 const PENDING_MS = 30_000
+export const TURN_FAILED = '（AI 助手这一轮没有完成，可能是模型返回出错。请重试，或换个说法。）'
 
 /**
  * @typedef {{ name: string, description: string, parameters: Record<string, any> }} CatalogTool
@@ -110,10 +111,21 @@ export function conversationOf(events, pending, now = Date.now()) {
   for (const e of events) {
     const seq = typeof e?.seq === 'number' ? e.seq : -1
     if (e?.type === 'turn/start') lastStart = Math.max(lastStart, seq)
-    else if (e?.type === 'turn/end') lastEnd = Math.max(lastEnd, seq)
-    else if (e?.type === 'user/message' || e?.type === 'assistant/message') {
-      const text = textOf(e.data?.message).trim()
-      if (text) messages.push({ role: e.type === 'user/message' ? 'user' : 'assistant', text })
+    else if (e?.type === 'turn/end') {
+      lastEnd = Math.max(lastEnd, seq)
+      // A turn that failed (e.g. a malformed model response) would otherwise just
+      // stop with no answer; say so, so the head nurse knows to try again.
+      if (e.data?.reason?.kind === 'error') messages.push({ role: 'assistant', text: TURN_FAILED })
+    }
+    else if (e?.type === 'user/message') {
+      // DSH also records its own runtime-context snapshots as user messages; only
+      // what was prompted through the control port has source kind "user".
+      const message = e.data?.message ?? e.data
+      const text = textOf(message).trim()
+      if (text && message?.source?.kind === 'user') messages.push({ role: 'user', text })
+    } else if (e?.type === 'assistant/message') {
+      const text = textOf(e.data?.message ?? e.data).trim()
+      if (text) messages.push({ role: 'assistant', text })
     }
   }
   const running = lastStart > lastEnd

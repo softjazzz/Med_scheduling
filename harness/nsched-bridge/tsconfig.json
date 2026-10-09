@@ -11,5 +11,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["*.mjs", "test/*.mjs"]
+  "include": ["*.mjs", "test/*.mjs", "../scan-sessions.mjs"]
 }

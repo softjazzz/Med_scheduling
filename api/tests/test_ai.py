@@ -167,7 +167,7 @@ def test_messages_are_pseudonymized_and_replies_restored(
     assert name not in sent and number not in sent and code in sent
     assert "nsched-event/v1" not in sent and "nsched-event／v1" in sent
     injected = next(iter(bridge.contexts.values()))[0]
-    assert injected.startswith("<nsched-context/v1>")
+    assert injected.startswith("<nsched-context/v1>\n今天：")
     assert names_of(ward).leaks(injected) == [] and "家属" not in injected
     read = head.get(base).json()
     assert read["busy"] is False

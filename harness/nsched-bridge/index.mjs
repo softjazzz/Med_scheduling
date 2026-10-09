@@ -73,9 +73,23 @@ export function apply(ctx) {
       }),
     )
   }
-  // Only our tools reach the model (S05-Q5, AC-17): mask the rest and refuse
-  // any call that slips through.
-  ctx.tools.restrict({ allow: names })
+  // Only our tools reach the model (S05-Q5, AC-17): every agent's tool view is
+  // masked to the catalog (restrict works per agent scope, as in dsh-tool-subagent),
+  // and a global guard refuses any call that slips through.
+  /** @type {Map<string, () => string[]>} tools each live agent's model sees, for /health */
+  const visible = new Map()
+  ctx.on('agent/created', ({ agent } = /** @type {any} */ ({})) => {
+    agent?.ctx?.inject(['tools'], (/** @type {any} */ scoped) => {
+      scoped.tools.restrict({ allow: names })
+      const id = agent.session?.id
+      if (typeof id === 'string') {
+        visible.set(id, () => (scoped.tools.schemas?.() ?? []).map((/** @type {any} */ t) => t.name).sort())
+      }
+    })
+  })
+  ctx.on('agent/disposed', ({ agent } = /** @type {any} */ ({})) => {
+    if (typeof agent?.session?.id === 'string') visible.delete(agent.session.id)
+  })
   ctx.tools.guard((/** @type {any} */ execution) =>
     names.includes(execution?.name) ? undefined : `nsched: tool ${execution?.name} is not available`,
   )
@@ -115,9 +129,10 @@ export function apply(ctx) {
     },
     health: () => ({
       ok: true,
-      tools: (ctx.tools.schemas?.() ?? []).map((/** @type {any} */ s) => s.name).sort(),
+      catalog: [...names].sort(),
+      agents: Object.fromEntries([...visible].map(([id, list]) => [id, list()])),
     }),
   })
   server.listen(port, '127.0.0.1')
-  ctx.on?.('dispose', () => server.close())
+  ctx.on('dispose', () => server.close())
 }
