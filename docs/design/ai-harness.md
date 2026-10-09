@@ -62,14 +62,14 @@ AI 调用 propose_* 工具
 
 #### 可用的 DSH 能力
 
-以下来自 [jingyun-dsh](https://github.com/jingyunstudio/jingyun-dsh) 的实际用法（DSH `0.2.0-rc.2`），实现前需在我们锁定的 DSH 版本上验证。
+以下来自 [jingyun-dsh](https://github.com/jingyunstudio/jingyun-dsh) 的实际用法（DSH `0.2.0-rc.2`）。2026-10-09 已在锁定的版本上逐项验证，结果见本节末尾“技术验证结果”。
 
 > **版本说明（2026-10-08 查询 npm）：** `0.2.0-rc.2`（2026-09-29 发布）是 npm 上 `latest` 标签对应的版本，也是目前最新的候选版。更新的只有 `0.2.1-alpha.1`（2026-10-03，alpha 标签）。本项目锁定 `latest` 标签对应的版本；切换版本时，必须重跑下文的技术验证和 nsched-bridge 回归测试。
 
 | 能力 | 用法 | jingyun-dsh 中的用途 |
 |---|---|---|
 | `sessionController.prompt({sessionId, requestId, mode:'queue', content}, signal)` | 往会话里投递一条消息，**会触发新的一轮**；会话正忙时进入队列 | 钉钉、飞书、企微、微信消息进入会话；定时自动化任务 |
-| `resolveAgent(sessionId).session.append(type, data)` | 往会话日志追加一条带类型的记录，**不触发新的一轮** | 写入 `sandbox/mode` 控制记录 |
+| `resolveAgent(sessionId).session.append(type, data)` | 往会话日志追加一条带类型的记录，**不触发新的一轮**。**本项目不使用**：自定义类型会让会话在重启后无法打开（见验证结果） | 写入 `sandbox/mode` 控制记录 |
 | `ctx.inject(['systemPrompt'], …).section(…)` | 每轮按会话动态注入系统提示片段 | 按会话注入智能体身份和工作区规则 |
 | `ctx.on('session/event')` 监听 `assistant/message`、`turn/end` | 获取 AI 的回复和一轮结束 | 把 AI 回复回传到钉钉、飞书等渠道 |
 
@@ -80,7 +80,7 @@ AI 调用 propose_* 工具
   → 业务服务（一个事务内）：执行提议 + 写审计 + 写事件发件箱（outbox）
   → DSH 插件 nsched-bridge 读取发件箱，按事件策略投递：
        ① 每轮注入（总是生效）：通过 systemPrompt 片段，告诉 AI "最近已处理的提议、仍待确认的提议"
-       ② 会话留痕（总是执行）：session.append('nsched/proposal', …)，便于回放和审计
+       ② （已取消）会话留痕：验证发现自定义记录会让会话在重启后无法打开；提议的完整记录只保存在业务库的审计中
        ③ 唤醒 AI（按策略）：prompt(mode:'queue')，让 AI 接着往下聊
   → 投递成功后在发件箱标记已送达；失败按退避策略重试
 ```
@@ -121,6 +121,25 @@ AI 调用 propose_* 工具
 | `session.append` 自定义类型是否进入模型上下文 | 明确结果；如果不进入，就依赖第 ① 条通道 |
 | systemPrompt 片段能否按会话读取业务数据 | 每轮都能拿到最新的提议状态 |
 | DSH 重启后的恢复 | 未送达的事件在重启后补送 |
+
+#### 技术验证结果（2026-10-09，DSH `0.2.0-rc.2`，模型 deepseek-flash）
+
+在 WSL（DSH-Ubuntu，Node 24）中用独立的 DSH Home 和一次性插件验证，没有改动 ICD 项目（它锁定 `0.1.5-rc.2`）。
+
+| 验证项 | 结果 | 对设计的影响 |
+|---|---|---|
+| 会话正忙时 `prompt(mode:'queue')` | ✓ 排在当前一轮之后执行，顺序正确 | 第 ③ 条通道可用 |
+| `requestId` 重复投递 | ✓ DSH 自己去重：检查待处理队列和整个会话日志，返回 accepted 但不再开新的一轮 | 发件箱仍按 `requestId` 去重，作为双保险 |
+| `session.append` 自定义类型 | ✗ 写入日志，但**模型看不到**；而且没有 `ignorable` 标记的未知类型会让会话在**重启后无法打开**（DSH 拒绝解释日志）。公开的 `append` 没有设置该标记的参数 | 取消第 ② 条通道；插件**禁止**写自定义会话记录 |
+| 每轮注入最新状态 | ✓ `systemPrompt.context({name, order, text})` 每轮重新求值，状态改变后下一轮立即看到新值 | 第 ① 条通道可用。`text` 是同步函数，插件要先把业务状态缓存到内存（由发件箱或轮询更新），不能在函数里发请求 |
+| DSH 重启后的恢复 | ✓ 正常会话重启后能继续对话，并记得之前的内容 | 未送达的事件由发件箱在重启后补送 |
+| 工具能否知道自己属于哪个会话 | ✓ `exec.agent.session.id`；另有 `exec.concludeTurn` | 提议记录会话 ID；`propose_*` 之后可以直接结束本轮 |
+
+另外：
+
+- 注入的唤醒消息在 DSH 日志里记为 `user` 消息。所以第 3 条规定（信封转义、生效前用 `proposal_status` 核实）是必须的，不是可选的。
+- **WSL 与 Windows 之间的网络**：WSL 处于 NAT 模式，从 WSL 访问 Windows 上的服务要用默认网关地址（当前 `172.28.192.1`，重启后可能变），`localhost` 不通。业务服务要监听这个地址，插件启动时从默认路由读取，不要写死。生产环境两者在同一台 Linux 上，没有这个问题。
+- 模型密钥通过环境变量 `DEEPSEEK_API_KEY` 提供，启动脚本从项目的 `.env` 读取，不打印。
 
 ### 3.2 提议类型
 
@@ -259,6 +278,6 @@ AI 调用 propose_* 工具
 | 编号 | 问题 | 当前处理 |
 |---|---|---|
 | H1 | DSH 是否有"工具调用挂起、等待外部审批"的原生能力？ | 不依赖；如果有，只用来改善交互 |
-| H2 | 提议确认后，用什么方式把事件注入 DSH 会话？ | **已设计**：见 3.4（数据库为准 + 每轮注入 + 会话留痕 + 按策略唤醒，由 nsched-bridge 插件实现）；实现前完成 3.4 列出的技术验证 |
+| H2 | 提议确认后，用什么方式把事件注入 DSH 会话？ | **已设计并验证**：见 3.4（数据库为准 + 每轮注入 + 按策略唤醒，由 nsched-bridge 插件实现）；会话留痕已取消 |
 | H3 | 多租户方案复用已有 DSH 多租户项目的哪些部分？ | 已评审 jingyun-dsh：可复用会话控制、连接器插件和 systemPrompt 注入的模式；服务端隔离建议每家医院一个 DSH 实例（见第 7 节） |
 | H4 | 对外接口（小程序调用 DSH） | 后续再定（已确认现在不必过多考虑） |
