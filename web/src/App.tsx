@@ -1,4 +1,5 @@
 import {
+  BarChartOutlined,
   CalendarOutlined,
   FileTextOutlined,
   LogoutOutlined,
@@ -19,6 +20,7 @@ import { Requests } from "./pages/Requests";
 import { Rules } from "./pages/Rules";
 import { ShiftTypes } from "./pages/ShiftTypes";
 import { StaffPage } from "./pages/StaffPage";
+import { Statistics } from "./pages/Statistics";
 import { Workbench } from "./pages/Workbench";
 
 const PAGES = [
@@ -27,6 +29,7 @@ const PAGES = [
   { key: "staff", label: "人员", icon: <TeamOutlined /> },
   { key: "shifts", label: "班种", icon: <UnorderedListOutlined /> },
   { key: "rules", label: "规则", icon: <FileTextOutlined /> },
+  { key: "statistics", label: "统计与台账", icon: <BarChartOutlined /> },
 ] as const;
 
 type PageKey = (typeof PAGES)[number]["key"];
@@ -193,6 +196,7 @@ export function App() {
             {page === "staff" && <StaffPage key={session.ward.id} />}
             {page === "shifts" && <ShiftTypes key={session.ward.id} />}
             {page === "rules" && <Rules key={session.ward.id} />}
+            {page === "statistics" && <Statistics key={session.ward.id} />}
           </Layout.Content>
         </Layout>
       </Layout>

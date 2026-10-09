@@ -19,6 +19,7 @@ from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
 
 from nsched_api.db import Conn
 from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
+from nsched_api.domain.ledgers import balances, definitions, engine_key
 from nsched_api.domain.rosters import cells_to_roster, load_head_cells
 from nsched_api.domain.rules import head_entries
 
@@ -178,6 +179,14 @@ def build(
             )
         },
     }
+    ledger_defs, _conflicts = definitions(rules)
+    if ledger_defs:
+        found = balances(conn, ward_id, period["start_date"], ledger_defs, codes)
+        problem["history"]["ledgers"] = {engine_key(k): v for k, v in found.items()}
+        for rule in rules:
+            params = rule.get("params") or {}
+            if rule.get("template") == "T10" and params.get("ledger_key") in ledger_defs:
+                params["ledger_key"] = engine_key(params["ledger_key"])
     if fixed:
         problem["fixed"] = fixed
     return Snapshot(problem, rule_set_version, ward["config_version"], period["requests_version"])

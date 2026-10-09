@@ -67,7 +67,19 @@ export function Workbench() {
   }, [period, session.periodId, setPeriodId]);
 
   const [versions, setVersions] = useState<VersionSummary[]>([]);
-  const [viewing, setViewing] = useState<number | null>(null);
+  // The viewed version belongs to a period: keyed by period so a switch never asks one
+  // period for another period's version number. Default: the period's current version.
+  const [viewingBy, setViewingBy] = useState<Record<string, number>>({});
+  const viewing = period
+    ? (viewingBy[period.id] ?? (period.roster_version > 0 ? period.roster_version : null))
+    : null;
+  const currentPeriodId = period?.id;
+  const setViewing = useCallback(
+    (version: number, periodId: string | undefined = currentPeriodId) => {
+      if (periodId) setViewingBy((m) => ({ ...m, [periodId]: version }));
+    },
+    [currentPeriodId],
+  );
   const [roster, setRoster] = useState<RosterVersion | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [validation, setValidation] = useState<Validation | null>(null);
@@ -112,7 +124,6 @@ export function Workbench() {
     setQuality(null);
     setJob(null);
     setVersions([]);
-    setViewing(period && period.roster_version > 0 ? period.roster_version : null);
     if (!pbase) return;
     void loadVersions();
     api
@@ -190,7 +201,7 @@ export function Workbench() {
             await reloadPeriods();
             await loadVersions();
             if (fresh.result?.adopted && fresh.result.roster_version !== null) {
-              setViewing(fresh.result.roster_version);
+              setViewing(fresh.result.roster_version, fresh.period_id);
             }
           }
         })

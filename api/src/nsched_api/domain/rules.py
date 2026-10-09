@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from nsched_api.db import Conn
 from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
 from nsched_api.domain.issue_text import translate
+from nsched_api.domain.ledgers import definitions
 from nsched_api.errors import ApiError
 
 WARNING_CODES = frozenset(
@@ -30,6 +31,7 @@ WARNING_CODES = frozenset(
         IssueCode.UNKNOWN_POOL,
         IssueCode.EMPTY_SELECTION,
         IssueCode.DATE_OUT_OF_HORIZON,
+        IssueCode.UNKNOWN_LEDGER,  # balances exist only once periods have rosters (S14)
     }
 )
 PLACEHOLDER_DAYS = 28
@@ -139,6 +141,20 @@ def validate_entries(
                     "rule_id": rule_id(i),
                 }
             )
+    _defs, conflicts = definitions(e.rule for e in entries)
+    for i, entry in enumerate(entries):
+        key = (entry.rule.get("params") or {}).get("ledger_key")
+        if entry.rule.get("template") == "T10" and key in conflicts:
+            errors.append(
+                {
+                    "path": f"rules[{i}].rule.params.ledger_key",
+                    "code": "LEDGER_KEY_CONFLICT",
+                    "message": f"台账“{key}”在多条规则中统计的班次或日期不同，"
+                    "请统一或改用不同的台账名称",
+                    "rule_id": rule_id(i),
+                }
+            )
+            conflicts = [k for k in conflicts if k != key]  # report each key once
     if not entries:
         return errors, warnings
     shifts = load_shift_types(conn, ward_id)

@@ -17,6 +17,7 @@ from nsched_api import errors
 from nsched_api.db import Database
 from nsched_api.routes import (
     jobs,
+    ledgers,
     me,
     periods,
     rosters,
@@ -83,6 +84,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         periods,
         jobs,
         rosters,
+        ledgers,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     if settings.web_dist:

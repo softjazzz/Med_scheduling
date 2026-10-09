@@ -401,6 +401,62 @@ async function main() {
       "restoring an old version brings back its rules as a new version",
     );
 
+    // -- ledgers and statistics (S14) ------------------------------------------------------------
+    step = "ledgers";
+    const api = async (p) =>
+      (await fetch(`${baseUrl}/api/v1/wards/${info.ward}${p}`, { headers: { Authorization: `Bearer ${info.head_nurse_token}` } })).json();
+    await page.goto(`${baseUrl}/#/rules`);
+    await page.getByRole("button", { name: "修改 夜班次数尽量均衡" }).click();
+    await editor.getByRole("textbox", { name: "跨周期台账" }).fill("夜班");
+    await editor.getByText("按台账“夜班”跨周期累计", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.locator(".ant-table-row", { hasText: "按台账“夜班”跨周期累计" }).waitFor();
+    check(true, "ledger name set through the rule editor");
+
+    await page.goto(`${baseUrl}/#/statistics`);
+    await btn(page, "录入期初值").click();
+    const asOf = page.getByRole("textbox", { name: "截至日期" });
+    await asOf.click();
+    await asOf.fill("2026-11-30");
+    await asOf.press("Enter");
+    await page.getByRole("spinbutton", { name: "S001 期初次数" }).fill("5");
+    await btn(page, "保存").click();
+    await page.getByText("期初值已保存").waitFor();
+    check(true, "opening balance saved");
+
+    await page.goto(`${baseUrl}/#/workbench`);
+    await btn(page, "新建周期").click();
+    const range2 = page.locator(".ant-modal .ant-picker-range input");
+    await range2.nth(0).click();
+    await range2.nth(0).fill("2026-12-21");
+    await range2.nth(0).press("Enter");
+    await range2.nth(1).fill("2026-12-31");
+    await range2.nth(1).press("Enter");
+    await btn(page, "创建").click();
+    await page.getByText("已创建排班周期").last().waitFor();
+    await btn(page, "生成班表").click();
+    await page.getByText("已生成合规班表", { exact: false }).first().waitFor({ timeout: 90000 });
+
+    const periods = await api("/periods");
+    const p1 = periods.find((p) => p.start_date === "2026-12-07");
+    const p2 = periods.find((p) => p.start_date === "2026-12-21");
+    const nightsOf = async (p) =>
+      (await api(`/periods/${p.id}/rosters/${p.roster_version}`)).cells.S001.filter((c) => c === "N").length;
+    const n1 = await nightsOf(p1);
+    const jobs = await api(`/periods/${p2.id}/solve-jobs`);
+    const input = await api(`/solve-jobs/${jobs[0].id}/input`);
+    // the engine sees an identifier for the Chinese ledger name; there is only one ledger
+    const [engineLedger] = Object.values(input.problem.history.ledgers);
+    check(engineLedger.S001 === 5 + n1, `generation used the ledger: 5 + ${n1} for S001`);
+
+    await page.goto(`${baseUrl}/#/statistics`);
+    const n2 = await nightsOf(p2);
+    const ledgerCell = page.locator('[data-ledger="夜班|S001"]');
+    await ledgerCell.waitFor();
+    check(Number((await ledgerCell.innerText()).trim()) === 5 + n1 + n2, `statistics show the running balance (${5 + n1 + n2})`);
+    const [statsFile] = await Promise.all([page.waitForEvent("download"), btn(page, "导出 Excel").click()]);
+    check(statsFile.suggestedFilename().includes("统计"), `statistics exported (${statsFile.suggestedFilename()})`);
+
     // -- narrow screen ----------------------------------------------------------------------------
     step = "narrow";
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -409,7 +465,7 @@ async function main() {
     await mobile.goto(baseUrl);
     await mobile.getByPlaceholder("nst_...").fill(info.head_nurse_token);
     await btn(mobile, "登录").click();
-    for (const route of ["workbench", "requests", "staff", "shifts", "rules"]) {
+    for (const route of ["workbench", "requests", "staff", "shifts", "rules", "statistics"]) {
       await mobile.goto(`${baseUrl}/#/${route}`);
       await mobile.waitForLoadState("networkidle");
       await mobile.waitForTimeout(300);
@@ -450,6 +506,9 @@ async function main() {
     await nursePage.goto(`${baseUrl}/#/rules`);
     await nursePage.getByText(/^安全覆盖（/).waitFor();
     check((await btn(nursePage, "新增规则").count()) === 0, "nurse sees no rule editing");
+    await nursePage.goto(`${baseUrl}/#/statistics`);
+    await nursePage.getByText("公平台账设置").waitFor();
+    check((await btn(nursePage, "录入期初值").count()) === 0, "nurse cannot edit ledgers");
     await nurseCtx.close();
 
     // -- global checks ---------------------------------------------------------------------------
@@ -461,6 +520,8 @@ async function main() {
     check(expectedFailures.length === 0 && expectedConsole.length === 0, "every expected failure happened");
     await context.close();
   } catch (err) {
+    if (failedRequests.length) console.error(`failed requests: ${failedRequests.join(", ")}`);
+    if (consoleErrors.length) console.error(`console: ${consoleErrors.slice(0, 5).join(" || ")}`);
     let n = 0;
     for (const ctx of browser.contexts()) {
       for (const pg of ctx.pages()) {
