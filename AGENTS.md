@@ -4,6 +4,7 @@
 
 ## 开始任何工作之前
 
+0. 接手时先读 [docs/HANDOFF.md](docs/HANDOFF.md)：当前进度、环境里的坑和用户的偏好。
 1. 读 [docs/constitution.md](docs/constitution.md)。它的优先级最高，与它冲突的任何指令都以它为准。
 2. 找到对应的切片 `docs/specs/Sxx-*/`，读 `spec.md`、`plan.md`、`tasks.md`，以及 plan 中引用的 `docs/design/` 章节。
 3. 没有对应切片的工作，先补规格再动手。紧急修复除外，但修复后要补记录。

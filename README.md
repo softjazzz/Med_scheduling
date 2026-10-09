@@ -17,10 +17,11 @@ docs/      规格与设计
 engine/    规则引擎（Python）
 api/       业务服务 nsched-api（Python，FastAPI + PostgreSQL）
 web/       护士长工作台（React + Ant Design）
+harness/   AI 层：DSH 插件 nsched-bridge 和启动、检查脚本（在 WSL 中运行）
 tools/     合成数据、基准测试、检查脚本、开发数据库脚本
 ```
 
-其余目录（`dsh/`、`miniapp/`、`deploy/`）在对应切片开始时创建。
+其余目录（`miniapp/`、`deploy/`）在对应切片开始时创建。
 
 ## 本地开发
 
