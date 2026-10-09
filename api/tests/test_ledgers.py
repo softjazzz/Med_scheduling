@@ -227,7 +227,7 @@ def test_statistics_and_export(app: FastAPI, head: Api, world: World) -> None:
     wb = load_workbook(io.BytesIO(export.content))
     assert wb.sheetnames == ["汇总", "各周期"]
     summary = wb["汇总"]
-    assert "尚未发布" in str(summary["A1"].value)
+    assert "未发布的周期按当前班表统计" in str(summary["A1"].value)
     names = [summary.cell(row=r, column=1).value for r in range(1, summary.max_row + 1)]
     assert "合成护士0" in names
     empty = head.get(f"{ward.base}/statistics", params={"from": "2030-01-01", "to": "2030-01-31"})

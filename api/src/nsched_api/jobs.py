@@ -21,7 +21,8 @@ from nsched_api.ids import uuid7
 
 JOB_COLUMNS = (
     "id, period_id, input_id, status, options, base_roster_version, attempts, max_attempts, "
-    "lease_until, worker_id, cancel_requested, error, created_at, started_at, finished_at"
+    "lease_until, worker_id, cancel_requested, error, created_at, started_at, finished_at, "
+    "kind, repair"
 )
 RESULT_COLUMNS = (
     "status, publishable, message, stages, measures, diagnosis, stats, roster_version, adopted"
@@ -50,6 +51,8 @@ def job_out(row: dict[str, Any], result: dict[str, Any] | None) -> dict[str, Any
     return {
         "id": str(row["id"]),
         "period_id": str(row["period_id"]),
+        "kind": row["kind"],
+        "repair": row["repair"],
         "status": row["status"],
         "attempts": row["attempts"],
         "cancel_requested": row["cancel_requested"],
@@ -160,16 +163,32 @@ def create_job(
     period: dict[str, Any],
     user_id: uuid.UUID,
     requested_time_limit: int | None,
+    kind: str = "generate",
+    fixed: list[dict[str, Any]] | None = None,
+    baseline: list[dict[str, Any]] | None = None,
+    extra_rules: list[dict[str, Any]] | None = None,
+    repair: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Snapshot, validate, store input and job (AC-03 .. AC-07). Period row is locked."""
+    """Snapshot, validate, store input and job (S07 AC-03 .. AC-07). Period row is locked.
+
+    Generation is refused once the period is published (S10-Q2); repairs pass their
+    own fixed cells, baseline and stability rule (S10-Q4)."""
+    if kind == "generate" and period.get("published_version") is not None:
+        raise ApiError(
+            409,
+            "PERIOD_PUBLISHED",
+            "这个周期已经发布，不能重新生成",
+            "已发布的班次只能通过缺岗修复、换班或手动解锁调整",
+        )
     active = conn.execute(
         "SELECT 1 FROM solve_job WHERE period_id = %s AND status IN ('queued', 'running')",
         (period["id"],),
     ).fetchone()
     if active:
         raise ApiError(409, "JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务")
-    fixed = locked_cells(conn, period)
-    snap = build(conn, ward_id, period, fixed)
+    if fixed is None:
+        fixed = locked_cells(conn, period)
+    snap = build(conn, ward_id, period, fixed, baseline=baseline, extra_rules=extra_rules)
     input_row = store_input(
         conn,
         tenant_id=tenant_id,
@@ -183,8 +202,8 @@ def create_job(
     row = conn.execute(
         f"""
         INSERT INTO solve_job (id, tenant_id, ward_id, period_id, input_id, options,
-                               base_roster_version, requested_by)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING {JOB_COLUMNS}
+                               base_roster_version, requested_by, kind, repair)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING {JOB_COLUMNS}
         """,
         (
             uuid7(),
@@ -195,10 +214,36 @@ def create_job(
             Jsonb(options),
             period["roster_version"],
             user_id,
+            kind,
+            Jsonb(repair) if repair is not None else None,
         ),
     ).fetchone()
     assert row is not None
     return row
+
+
+def repair_sources(
+    conn: Conn, job: dict[str, Any], cells: dict[str, list[str]], period: dict[str, Any]
+) -> dict[str, dict[str, str]]:
+    """Cells a repair changed relative to its published baseline are marked ``repair``."""
+    if job.get("kind") != "repair" or not job.get("repair"):
+        return {}
+    base = conn.execute(
+        "SELECT cells, cell_sources FROM roster_version WHERE period_id = %s AND version = %s",
+        (job["period_id"], job["repair"]["base_version"]),
+    ).fetchone()
+    if base is None:
+        return {}
+    dates = period_dates(period["start_date"], period["end_date"])
+    out: dict[str, dict[str, str]] = {
+        staff: dict(days) for staff, days in base["cell_sources"].items()
+    }
+    for staff, row in cells.items():
+        before = base["cells"].get(staff, [])
+        for i, code in enumerate(row):
+            if i >= len(before) or before[i] != code:
+                out.setdefault(staff, {})[dates[i].isoformat()] = "repair"
+    return out
 
 
 def write_result(
@@ -214,6 +259,7 @@ def write_result(
     """Persist one engine result; a feasible roster becomes a new version (AC-12 .. AC-15)."""
     version = None
     adopted = False
+    is_repair = job.get("kind") == "repair"
     if result.roster is not None and result.status in {"optimal", "feasible", "time_limit"}:
         period = conn.execute(
             "SELECT start_date, end_date FROM schedule_period WHERE id = %s FOR UPDATE",
@@ -228,18 +274,21 @@ def write_result(
             tenant_id=tenant_id,
             ward_id=ward_id,
             period_id=job["period_id"],
-            source="solve",
+            source="repair" if is_repair else "solve",
             cells=cells,
             input_row=input_row,
             hard_violations=len(result.violations),
             job_id=job["id"],
+            cell_sources=repair_sources(conn, job, cells, period),
             locks=[
                 {"staff": f.staff_id, "date": f.date.isoformat()}
                 for f in problem.fixed
                 if f.reason == "locked"
             ],
         )
-        adopted = move_head(conn, job["period_id"], job["base_roster_version"], version)
+        # repair results are candidates the head nurse confirms (S10 AC-08)
+        if not is_repair:
+            adopted = move_head(conn, job["period_id"], job["base_roster_version"], version)
     diagnosis = diagnosis_out(problem, result.diagnosis) if result.diagnosis is not None else None
     stages = [
         {

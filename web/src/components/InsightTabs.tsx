@@ -4,7 +4,7 @@
 import { Badge, Descriptions, Empty, List, Select, Spin, Table, Tabs, Tag, Typography } from "antd";
 
 import type { Diff, Explanation, Quality, Validation, VersionSummary } from "../api/types";
-import { CELL_SOURCE_TEXT, dayLabel, hours, PRIORITY_TEXT } from "../labels";
+import { CELL_SOURCE_TEXT, dayLabel, hours, PRIORITY_TEXT, VERSION_SOURCE_TEXT } from "../labels";
 
 export interface InsightProps {
   active: string;
@@ -121,11 +121,12 @@ export function InsightTabs(p: InsightProps) {
                 dataSource={p.versions}
                 columns={[
                   { title: "版本", render: (_, v) => `第 ${v.version} 版${v.is_head ? "（当前）" : ""}` },
-                  { title: "来源", render: (_, v) => (v.source === "solve" ? "自动生成" : "手工修改") },
+                  { title: "来源", render: (_, v) => VERSION_SOURCE_TEXT[v.source] ?? v.source },
                   {
                     title: "状态",
                     render: (_, v) => (
                       <>
+                        {v.published && <Tag color="blue">已发布</Tag>}
                         {v.publishable ? <Tag color="green">无违规</Tag> : <Tag color="red">有违规，不可发布</Tag>}
                         {v.stale && <Tag color="orange">需重新生成</Tag>}
                       </>

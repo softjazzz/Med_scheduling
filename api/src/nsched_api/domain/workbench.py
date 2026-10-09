@@ -100,7 +100,7 @@ def export_workbook(
     ws = wb.active
     assert ws is not None
     ws.title = (f"{ward_name}（草案）" if draft else ward_name)[:31]
-    status = "草案，未发布" if draft else "已发布"
+    status = "草案，未发布" if draft else "已发布"  # S10 AC-05
     if hard_violations:
         status += f"，有 {hard_violations} 处违规，不可发布"
     ws["A1"] = f"{ward_name} {dates[0].isoformat()} 至 {dates[-1].isoformat()} 排班表（{status}）"

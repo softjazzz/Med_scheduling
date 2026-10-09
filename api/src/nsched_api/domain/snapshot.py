@@ -112,15 +112,16 @@ def prune_selectors(rules: list[dict[str, Any]], labels: set[str], pools: set[st
 def history_tail(
     conn: Conn, ward_id: uuid.UUID, start: date, codes: set[str], shift_codes: set[str]
 ) -> list[dict[str, Any]]:
-    """Last days of the adjacent previous period's current roster (S07-Q5)."""
+    """Last days of the adjacent previous period: its published roster, or its current
+    one while unpublished (S07-Q5, S10-Q8)."""
     prev = conn.execute(
-        "SELECT id, start_date, roster_version FROM schedule_period "
-        "WHERE ward_id = %s AND end_date = %s",
+        "SELECT id, start_date, coalesce(published_version, roster_version) AS version "
+        "FROM schedule_period WHERE ward_id = %s AND end_date = %s",
         (ward_id, start - timedelta(days=1)),
     ).fetchone()
-    if prev is None or prev["roster_version"] == 0:
+    if prev is None or prev["version"] == 0:
         return []
-    cells = load_head_cells(conn, prev["id"], prev["roster_version"])
+    cells = load_head_cells(conn, prev["id"], prev["version"])
     roster = cells_to_roster(cells, prev["start_date"])
     first = start - timedelta(days=MAX_HISTORY_DAYS)
     return [
@@ -135,8 +136,12 @@ def build(
     ward_id: uuid.UUID,
     period: dict[str, Any],
     fixed: list[dict[str, Any]] | None = None,
+    baseline: list[dict[str, Any]] | None = None,
+    extra_rules: list[dict[str, Any]] | None = None,
 ) -> Snapshot:
-    """``fixed``: locked cells (S08), passed through as engine ``Fixed`` entries."""
+    """``fixed``: locked or published cells (S08, S10) as engine ``Fixed`` entries;
+    ``baseline`` and ``extra_rules`` serve gap repair (S10). Cells of people or shift
+    types no longer in the configuration are left out."""
     ward = conn.execute(
         "SELECT timezone, config_version FROM ward WHERE id = %s", (ward_id,)
     ).fetchone()
@@ -160,8 +165,13 @@ def build(
         {label for s in staff for label in s["labels"]},
         {pool for s in staff for pool in s["pools"]},
     )
-    rules += site_rules(staff, shifts) + request_rules(requests)
+    rules += site_rules(staff, shifts) + request_rules(requests) + list(extra_rules or [])
     codes = {s["code"] for s in staff}
+    shift_codes = {s["code"] for s in shifts}
+
+    def known(cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [c for c in cells if c["staff_id"] in codes and c["shift_code"] in shift_codes]
+
     problem: dict[str, Any] = {
         "schema_version": "nsched-problem/v1",
         "horizon": {
@@ -188,5 +198,7 @@ def build(
             if rule.get("template") == "T10" and params.get("ledger_key") in ledger_defs:
                 params["ledger_key"] = engine_key(params["ledger_key"])
     if fixed:
-        problem["fixed"] = fixed
+        problem["fixed"] = known(fixed)
+    if baseline:
+        problem["baseline"] = known(baseline)
     return Snapshot(problem, rule_set_version, ward["config_version"], period["requests_version"])

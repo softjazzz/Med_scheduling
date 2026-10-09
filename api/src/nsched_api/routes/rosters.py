@@ -17,6 +17,7 @@ from nsched_api import audit
 from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.explain import explain
+from nsched_api.domain.publishing import unlock_errors, unlocked_cells
 from nsched_api.domain.quality import quality_report
 from nsched_api.domain.rosters import (
     cells_to_roster,
@@ -57,6 +58,8 @@ class ManualVersion(BaseModel):
     cells: dict[str, list[str]]
     locks: list[Lock] = Field(default=[], max_length=5000)
     note: str | None = Field(default=None, max_length=200)
+    # required when published cells change (S10-Q3, constitution 2.4)
+    unlock_reason: str | None = Field(default=None, max_length=200)
 
 
 class Adopt(BaseModel):
@@ -83,6 +86,7 @@ def version_summary(row: dict, ward: dict, period: dict) -> dict[str, Any]:
         "publishable": row["publishable"],
         "stale": is_stale(row, ward, period),
         "is_head": period["roster_version"] == row["version"],
+        "published": period.get("published_version") == row["version"],
         "rule_set_version": row["rule_set_version"],
         "note": row["note"],
         "created_at": row["created_at"].isoformat(),
@@ -273,6 +277,18 @@ def save_manual_version(
                 "锁定的格子不在班表中",
                 errors=[{"path": "locks", "message": f"{b.staff} {b.date}"} for b in bad[:20]],
             )
+        unlocked = []
+        if period["published_version"] is not None:
+            published_cells = load_version(conn, period_id, period["published_version"])["cells"]
+            unlocked = unlocked_cells(period, published_cells, body.cells)
+            if unlocked and not (body.unlock_reason or "").strip():
+                raise ApiError(
+                    422,
+                    "UNLOCK_REASON_REQUIRED",
+                    "修改了已发布的班次，需要填写解锁理由",
+                    "已发布班次只能在注明理由后解锁修改，修改会记入审计",
+                    unlock_errors(period, unlocked),
+                )
         snap = build(conn, scope.ward_id, period)
         input_row = store_input(
             conn,
@@ -284,6 +300,21 @@ def save_manual_version(
         )
         problem = validated(snap, "请先修正配置")
         checked = validation(problem, cells_to_roster(body.cells, period["start_date"]))
+        if unlocked:
+            audit.record(
+                conn,
+                request,
+                scope,
+                "roster.unlock",
+                "period",
+                str(period_id),
+                {
+                    "reason": (body.unlock_reason or "").strip(),
+                    "cells": [
+                        {"staff": s, "date": dates[i].isoformat()} for s, i, _code in unlocked
+                    ],
+                },
+            )
         parent = (
             load_version(conn, period_id, body.expected_version) if body.expected_version else None
         )
@@ -365,7 +396,7 @@ def export_version(
     version: int,
     db: Annotated[Database, Depends(database)],
 ) -> Response:
-    """Excel export; nothing is published before S10, so every export is a draft (AC-05)."""
+    """Excel export; only the published version without violations has no draft mark."""
     with db.tx(scope.tenant_id) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         row = load_version(conn, period_id, version)
@@ -391,7 +422,7 @@ def export_version(
         names=names,
         shift_colors=colors,
         holidays=set(period["holidays"]),
-        draft=True,
+        draft=not (period["published_version"] == version and row["hard_violations"] == 0),
         hard_violations=row["hard_violations"],
     )
     filename = quote(f"{ward['name']}-{period['start_date']}-v{version}-草案.xlsx")

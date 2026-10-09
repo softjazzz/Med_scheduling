@@ -70,6 +70,47 @@ def test_end_to_end_generation_time(
     assert done["result"]["status"] in {"optimal", "feasible", "time_limit"}
     assert elapsed <= limit_s, elapsed  # AC-20
 
+    roster = head.get(f"{base}/periods/{period['id']}/rosters/1").json()
+    day = 14
+    absent = next(c for c, row in sorted(roster["cells"].items()) if row[day] == "A")
+    pbase = f"{base}/periods/{period['id']}"
+
+    if n_staff == 50:  # S10 AC-10: single-person single-day repair within 30 s
+        assert head.post(pbase + "/publish", {"expected_version": 1}).status_code == 200
+        staff = {s["code"]: s["id"] for s in head.get(base + "/staff").json()}
+        t5 = time.perf_counter()
+        job = head.post(
+            pbase + "/repairs",
+            {
+                "staff_id": staff[absent],
+                "start_date": roster["dates"][day],
+                "end_date": roster["dates"][day],
+                "expected_version": 1,
+            },
+        )
+        assert job.status_code == 202, job.text
+        Worker(app.state.db).run_once()
+        repaired = head.get(f"{base}/solve-jobs/{job.json()['id']}").json()
+        t6 = time.perf_counter()
+        print(
+            f"repair {t6 - t5:.1f}s, status {repaired['result']['status']}, "
+            f"changed {repaired['diff']['changed_cells']} cells / "
+            f"{repaired['diff']['changed_people']} people"
+        )
+        assert repaired["result"]["roster_version"] is not None
+        assert t6 - t5 <= 30.0, t6 - t5
+
+    if n_staff == 100:  # S10 AC-12: cover candidates within 2 s
+        t7 = time.perf_counter()
+        cover = head.get(
+            pbase + "/cover-candidates",
+            params={"date": roster["dates"][day], "shift_code": "A", "absent": absent},
+        )
+        t8 = time.perf_counter()
+        assert cover.status_code == 200, cover.text
+        print(f"cover candidates {t8 - t7:.2f}s: {len(cover.json()['candidates'])} suitable")
+        assert t8 - t7 <= 2.0, t8 - t7
+
     if n_staff == 100:  # AC-21
         roster = f"{base}/periods/{period['id']}/rosters/1"
         t1 = time.perf_counter()

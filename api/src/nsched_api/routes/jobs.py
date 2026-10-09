@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from nsched_api import audit
 from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
+from nsched_api.domain.publishing import changes_between
+from nsched_api.domain.rosters import load_version
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.jobs import JOB_COLUMNS, create_job, job_out, load_job, load_result
@@ -78,7 +80,26 @@ def get_job(
 ) -> dict[str, Any]:
     with db.tx(scope.tenant_id) as conn:
         row = load_job(conn, scope.ward_id, job_id)
-        return job_out(row, result_out(load_result(conn, job_id)))
+        result = load_result(conn, job_id)
+        out = job_out(row, result_out(result))
+        out["diff"] = None
+        if row["kind"] == "repair" and result and result["roster_version"]:
+            period = conn.execute(
+                "SELECT start_date FROM schedule_period WHERE id = %s", (row["period_id"],)
+            ).fetchone()
+            assert period is not None
+            base = row["repair"]["base_version"]
+            before = load_version(conn, row["period_id"], base)["cells"]
+            after = load_version(conn, row["period_id"], result["roster_version"])["cells"]
+            changes = changes_between(period["start_date"], before, after)
+            out["diff"] = {
+                "from": base,
+                "to": result["roster_version"],
+                "changed_cells": len(changes),
+                "changed_people": len({c["staff"] for c in changes}),
+                "changes": changes,
+            }
+        return out
 
 
 @router.get("/wards/{ward_id}/solve-jobs/{job_id}/input")

@@ -6,13 +6,14 @@ import {
   PrinterOutlined,
   RedoOutlined,
   SaveOutlined,
+  SendOutlined,
   ThunderboltOutlined,
   UndoOutlined,
 } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Segmented, Select, Space, Spin, Tag, Tooltip } from "antd";
+import { Alert, App, Button, Empty, Input, List, Segmented, Select, Space, Spin, Tag, Tooltip } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { api, download } from "../api/client";
+import { api, ApiError, download } from "../api/client";
 import type {
   Diff,
   Explanation,
@@ -29,6 +30,7 @@ import { InsightTabs } from "../components/InsightTabs";
 import { PeriodModal } from "../components/PeriodModal";
 import { JobProgress, JobResult } from "../components/ResultPanel";
 import { type GridRow, RosterGrid } from "../components/RosterGrid";
+import { VERSION_SOURCE_TEXT } from "../labels";
 import { useSession, wardPath } from "../context";
 import {
   canRedo,
@@ -245,7 +247,7 @@ export function Workbench() {
     }
   };
 
-  const save = async () => {
+  const save = async (unlockReason?: string) => {
     if (!pbase || !draft || !period) return;
     setSaving(true);
     try {
@@ -253,6 +255,7 @@ export function Workbench() {
         expected_version: period.roster_version,
         cells: draft.cells,
         locks: draft.locks,
+        ...(unlockReason ? { unlock_reason: unlockReason } : {}),
       });
       if (saved.hard_violations) {
         message.warning(`已保存为第 ${saved.version} 版：有 ${saved.hard_violations} 处违规，不可发布`);
@@ -263,9 +266,68 @@ export function Workbench() {
       await loadVersions();
       setViewing(saved.version);
     } catch (err) {
-      message.error(errorText(err));
+      if (err instanceof ApiError && err.code === "UNLOCK_REASON_REQUIRED") askUnlockReason(err);
+      else message.error(errorText(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // S10 AC-04: changing published shifts needs an explicit, audited reason
+  const askUnlockReason = (err: ApiError) => {
+    let reason = "";
+    modal.confirm({
+      title: "修改了已发布的班次",
+      content: (
+        <div>
+          <p>
+            共 {err.errors.length} 个已发布的班次被修改。请填写解锁理由（会记入审计），保存后需要重新发布才生效。
+          </p>
+          <Input.TextArea
+            autoFocus
+            maxLength={200}
+            aria-label="解锁理由"
+            onChange={(e) => {
+              reason = e.target.value;
+            }}
+          />
+        </div>
+      ),
+      okText: "保存",
+      cancelText: "取消",
+      onOk: () => {
+        if (!reason.trim()) {
+          message.warning("请填写解锁理由");
+          return Promise.reject(new Error("reason required"));
+        }
+        return save(reason.trim());
+      },
+    });
+  };
+
+  const publish = async () => {
+    if (!pbase || !period) return;
+    try {
+      const done = await api.post<{ published_version: number; notify: string[] }>(`${pbase}/publish`, {
+        expected_version: period.roster_version,
+      });
+      message.success(`已发布第 ${done.published_version} 版，需要通知 ${done.notify.length} 人`);
+      await periodsQ.reload();
+      await loadVersions();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "PUBLISH_BLOCKED") {
+        modal.error({
+          title: "不能发布",
+          content: (
+            <List
+              size="small"
+              header={err.detail}
+              dataSource={err.errors.slice(0, 10).map((e) => e.message)}
+              renderItem={(m) => <List.Item>{m}</List.Item>}
+            />
+          ),
+        });
+      } else message.error(errorText(err));
     }
   };
 
@@ -415,9 +477,16 @@ export function Workbench() {
           />
         )}
         {canWrite && period && (
-          <Button type="primary" icon={<ThunderboltOutlined />} onClick={generate} disabled={!!active}>
-            {period.roster_version ? "重新生成" : "生成班表"}
-          </Button>
+          <Tooltip title={period.published_version ? "已发布的周期不能重新生成；请使用缺岗修复、换班或手动解锁" : undefined}>
+            <Button
+              type="primary"
+              icon={<ThunderboltOutlined />}
+              onClick={generate}
+              disabled={!!active || period.published_version !== null}
+            >
+              {period.roster_version ? "重新生成" : "生成班表"}
+            </Button>
+          </Tooltip>
         )}
       </div>
 
@@ -452,10 +521,13 @@ export function Workbench() {
         <>
           <div className="status-line">
             <Tag color={viewed.source === "solve" ? "blue" : "purple"}>
-              {viewed.source === "solve" ? "自动生成" : "手工修改"}
+              {VERSION_SOURCE_TEXT[viewed.source] ?? viewed.source}
             </Tag>
             {viewed.publishable ? <Tag color="green">已保存版本无违规</Tag> : <Tag color="red">有违规，不可发布</Tag>}
-            <Tag>草案（未发布）</Tag>
+            {viewed.published ? <Tag color="blue">已发布</Tag> : <Tag>草案（未发布）</Tag>}
+            {period && period.published_version !== null && !viewed.published && (
+              <Tag color="orange">已发布的是第 {period.published_version} 版</Tag>
+            )}
             {draft.dirty && <Tag color="gold">有 {changedCells(draft).length} 格未保存</Tag>}
             {validation && (
               <Tag color={validation.hard_violations ? "red" : "green"}>
@@ -504,8 +576,23 @@ export function Workbench() {
                 <Tooltip title="重做">
                   <Button aria-label="重做" icon={<RedoOutlined />} disabled={!canRedo(draft)} onClick={() => setDraft(redo(draft))} />
                 </Tooltip>
-                <Button type="primary" icon={<SaveOutlined />} disabled={!draft.dirty} loading={saving} onClick={save}>
+                <Button type="primary" icon={<SaveOutlined />} disabled={!draft.dirty} loading={saving} onClick={() => void save()}>
                   保存
+                </Button>
+                <Button
+                  icon={<SendOutlined />}
+                  disabled={draft.dirty || viewed.published || !viewed.publishable}
+                  onClick={() =>
+                    modal.confirm({
+                      title: `发布第 ${roster.version} 版？`,
+                      content: "发布后班次视为确定；之后的改动需要通过缺岗修复、换班或解锁，并重新发布。",
+                      okText: "发布",
+                      cancelText: "取消",
+                      onOk: publish,
+                    })
+                  }
+                >
+                  发布
                 </Button>
                 <Button disabled={!draft.dirty} onClick={() => setDraft(load(draft.saved.cells, roster.locks, roster.dates))}>
                   放弃修改

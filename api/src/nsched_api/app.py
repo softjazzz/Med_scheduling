@@ -20,6 +20,7 @@ from nsched_api.routes import (
     ledgers,
     me,
     periods,
+    publishing,
     rosters,
     rule_sets,
     shift_types,
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         jobs,
         rosters,
         ledgers,
+        publishing,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     if settings.web_dist:

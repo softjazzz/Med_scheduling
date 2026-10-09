@@ -523,6 +523,29 @@ async function main() {
     const [statsFile] = await Promise.all([page.waitForEvent("download"), btn(page, "导出 Excel").click()]);
     check(statsFile.suggestedFilename().includes("统计"), `statistics exported (${statsFile.suggestedFilename()})`);
 
+    // -- publishing (S10) ---------------------------------------------------------------------------
+    step = "publish";
+    await page.goto(`${baseUrl}/#/workbench`);
+    await page.locator(".grid-cell").first().waitFor();
+    await btn(page, "发布").first().click();
+    await page.locator(".ant-modal-confirm").getByRole("button", { name: /发\s*布/ }).click();
+    await page.getByText(/已发布第 \d+ 版，需要通知 \d+ 人/).waitFor();
+    await page.locator(".status-line .ant-tag", { hasText: "已发布" }).first().waitFor();
+    check(await btn(page, "重新生成").isDisabled(), "a published period cannot be regenerated");
+    const firstCell = page.locator(".grid-cell").first();
+    await firstCell.click();
+    const current = (await firstCell.innerText()).trim();
+    await page.locator(".cell-editor .shift-option").filter({ hasNotText: new RegExp(`^${current} `) }).first().click();
+    expectedFailures.push("422 /api/v1/wards/");
+    expectedConsole.push("422");
+    await btn(page, "保存").click();
+    await page.locator(".ant-modal-confirm", { hasText: "修改了已发布的班次" }).waitFor();
+    await page.getByRole("textbox", { name: "解锁理由" }).fill("测试：临时调整");
+    await page.locator(".ant-modal-confirm").getByRole("button", { name: /保\s*存/ }).click();
+    await page.getByText(/已保存为第 \d+ 版/).first().waitFor();
+    await page.locator(".status-line .ant-tag", { hasText: /已发布的是第 \d+ 版/ }).waitFor();
+    check(true, "changing published shifts asks for an audited unlock reason");
+
     // -- narrow screen ----------------------------------------------------------------------------
     step = "narrow";
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

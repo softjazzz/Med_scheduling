@@ -92,7 +92,8 @@ class Worker:
     def _load(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> tuple[dict, dict]:
         with self.db.tx(tenant_id) as conn:
             job = conn.execute(
-                "SELECT id, ward_id, period_id, options, base_roster_version FROM solve_job "
+                "SELECT id, ward_id, period_id, options, base_roster_version, kind, repair "
+                "FROM solve_job "
                 "WHERE id = %s",
                 (job_id,),
             ).fetchone()

@@ -137,6 +137,7 @@ export interface Period {
   roster_version: number;
   requests_version: number;
   version: number;
+  published_version: number | null;
 }
 
 export interface PeriodRequest {
@@ -205,7 +206,8 @@ export interface Job {
 
 export interface VersionSummary {
   version: number;
-  source: "solve" | "manual";
+  source: "solve" | "manual" | "repair" | "swap";
+  published: boolean;
   parent_version: number | null;
   hard_violations: number;
   publishable: boolean;

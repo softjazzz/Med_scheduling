@@ -25,15 +25,17 @@ from nsched_api.domain.rosters import cells_to_roster
 from nsched_api.domain.rules import head_entries
 
 SUMMED = ("paid_minutes", "work_days", "rest_days", "nights", "weekends", "holidays")
-NOTE = "基于各周期当前班表（尚未发布）"
+NOTE = "已发布的周期按已发布班表统计，未发布的周期按当前班表统计"
 
 
 def statistics(conn: Conn, ward_id: uuid.UUID, first: date, last: date) -> dict[str, Any]:
     rows = conn.execute(
         """
-        SELECT p.id, p.start_date, p.end_date, p.roster_version, v.cells, i.problem
+        SELECT p.id, p.start_date, p.end_date, v.version AS roster_version,
+               p.published_version, v.cells, i.problem
         FROM schedule_period p
-        JOIN roster_version v ON v.period_id = p.id AND v.version = p.roster_version
+        JOIN roster_version v ON v.period_id = p.id
+             AND v.version = coalesce(p.published_version, p.roster_version)
         JOIN solve_input i ON i.id = v.input_id
         WHERE p.ward_id = %s AND p.start_date BETWEEN %s AND %s
         ORDER BY p.start_date
@@ -60,7 +62,7 @@ def statistics(conn: Conn, ward_id: uuid.UUID, first: date, last: date) -> dict[
                 "start_date": row["start_date"].isoformat(),
                 "end_date": row["end_date"].isoformat(),
                 "roster_version": row["roster_version"],
-                "published": False,  # publishing arrives with S10 (S14-Q2)
+                "published": row["published_version"] is not None,
                 "staff": per_staff,
             }
         )

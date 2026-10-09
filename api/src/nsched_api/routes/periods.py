@@ -20,7 +20,10 @@ from nsched_api.ids import uuid7
 router = APIRouter(tags=["periods"])
 
 MIN_DAYS, MAX_DAYS = 7, 62
-PERIOD_COLUMNS = "id, start_date, end_date, holidays, roster_version, requests_version, version"
+PERIOD_COLUMNS = (
+    "id, start_date, end_date, holidays, roster_version, requests_version, version, "
+    "published_version"
+)
 REQUEST_COLUMNS = (
     "r.id, r.staff_id, s.code AS staff_code, r.kind, r.start_date, r.end_date, r.wish_mode, "
     "r.wish_target, r.shift_codes, r.version, r.withdrawn_at, r.created_at"
@@ -72,6 +75,7 @@ def period_out(row: dict) -> dict[str, Any]:
         "roster_version": row["roster_version"],
         "requests_version": row["requests_version"],
         "version": row["version"],
+        "published_version": row["published_version"],
     }
 
 

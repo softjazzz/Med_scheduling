@@ -40,6 +40,15 @@ export const CELL_SOURCE_TEXT: Record<string, string> = {
   auto: "自动生成",
   manual: "手工修改",
   locked: "锁定",
+  repair: "缺岗修复",
+  swap: "换班",
+};
+
+export const VERSION_SOURCE_TEXT: Record<string, string> = {
+  solve: "自动生成",
+  manual: "手工修改",
+  repair: "缺岗修复",
+  swap: "换班",
 };
 
 export const POOL_TEXT: Record<string, string> = {

@@ -125,7 +125,8 @@ def balances(
         """
         SELECT p.start_date, v.cells, i.problem
         FROM schedule_period p
-        JOIN roster_version v ON v.period_id = p.id AND v.version = p.roster_version
+        JOIN roster_version v ON v.period_id = p.id
+             AND v.version = coalesce(p.published_version, p.roster_version)
         JOIN solve_input i ON i.id = v.input_id
         WHERE p.ward_id = %s AND p.start_date >= %s AND p.start_date < %s
         ORDER BY p.start_date
