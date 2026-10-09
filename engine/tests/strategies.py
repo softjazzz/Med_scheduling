@@ -136,7 +136,7 @@ def rule(
             }
         params["staff"] = draw(staff_selector(ids, labels))
     elif template == "T06":
-        basis = draw(st.sampled_from(["shifts", "work_days", "rest_days"]))
+        basis = draw(st.sampled_from(["shifts", "work_days", "rest_days", "minutes"]))
         window = draw(st.sampled_from(["rolling", "week", "month", "horizon"]))
         params = {
             "staff": draw(staff_selector(ids, labels)),
@@ -144,6 +144,11 @@ def rule(
             "window": window,
             **draw(bounds(0, 5)),
         }
+        if basis == "minutes":  # bounds in minutes, around whole and partial shifts
+            scale = draw(st.sampled_from([240, 480, 600]))
+            params |= {k: params[k] * scale for k in ("min", "max") if k in params}
+            if draw(st.booleans()):
+                params["shifts"] = draw(shift_selector())
         if basis == "shifts":
             params["shifts"] = draw(shift_selector())
         if window == "rolling":

@@ -421,6 +421,22 @@ async function main() {
     await page.locator(".ant-table-row", { hasText: "周末白班至少 2 人" }).waitFor();
     check(true, "coverage rule added through the form");
 
+    // Working-time limit in hours (rule coverage G1).
+    await btn(page, "新增规则").click();
+    await page.locator(".rule-type-card", { hasText: "次数与天数上下限" }).click();
+    await editor.getByRole("textbox", { name: "规则名称" }).fill("每周工时不超过 48 小时");
+    await editor.getByText("工时（小时）").click();
+    await editor.getByText("每周（周一至周日）").click();
+    await editor.getByRole("spinbutton", { name: "最多" }).fill("48");
+    await editor.getByText("所有人 每周工时最多 48 小时").waitFor();
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.locator(".ant-table-row", { hasText: "每周工时不超过 48 小时" }).waitFor();
+    const capRules = await (
+      await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, { headers: { Authorization: `Bearer ${info.head_nurse_token}` } })
+    ).json();
+    const cap = capRules.rules.find((r) => r.rule.business_label === "每周工时不超过 48 小时");
+    check(cap?.rule.params.basis === "minutes" && cap?.rule.params.max === 48 * 60, "weekly hours cap entered in hours, stored in minutes");
+
     await btn(page, "新增规则").click();
     await page.locator(".rule-type-card", { hasText: "能上 / 不能上的班" }).click();
     await editor.getByRole("textbox", { name: "规则名称" }).fill("合成护士05 暂不上夜班");

@@ -138,7 +138,9 @@ def selected_ids(value: Any) -> set[str]:
 FORMATS: dict[str, str] = {
     "rule": "{id: 小写字母数字和连字符, template: 规则类型的 template, "
     "priority: hard|high|normal|low, business_label: 护士长看得懂的名称, params: {...}}；"
-    "类型 T05.forbid 等写 template T05 并在 params.kind 填 forbid",
+    "类型 T05.forbid 等写 template T05 并在 params.kind 填 forbid。"
+    "某人固定在某些日子不上（或必须上）某班，用 T11 并把 priority 设为 hard；"
+    "工时上限用 T06，basis 填 minutes，min / max 以分钟计（40 小时 = 2400）",
     "staff": "人员条件，可组合：{ids: [S005]} 指定人员；{labels_any: [N3, N4]} 层级或技能；"
     "{pools_any: [rotating]} 人员池；不填表示所有人",
     "shifts": "班次条件：{codes: [N]} 指定班种代码；{tags_any: [night]} 班种标签；"

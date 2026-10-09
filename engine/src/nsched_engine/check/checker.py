@@ -363,14 +363,23 @@ def _counter(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
     assert isinstance(p, CounterParams)
     selected = resolve_shifts(p.shifts, ctx.problem) if p.shifts is not None else frozenset()
 
-    def counted(code: str | None) -> bool:
+    if p.basis == "minutes" and p.shifts is None:
+        selected = frozenset(ctx.index.shifts)
+
+    def amount(code: str | None) -> int:
+        """What one day contributes: 1 for counted days or shifts, else paid minutes."""
         if code is None:
-            return False
+            return 0
+        if p.basis == "minutes":
+            shift = ctx.index.shifts.get(code)
+            return shift.paid_minutes if shift is not None and code in selected else 0
         if p.basis == "shifts":
-            return code in selected
+            return int(code in selected)
         if p.basis == "work_days":
-            return ctx.index.counts_as_work_day(code)
-        return ctx.index.counts_as_rest_day(code)
+            return int(ctx.index.counts_as_work_day(code))
+        return int(ctx.index.counts_as_rest_day(code))
+
+    unit = "minutes" if p.basis == "minutes" else "count"
 
     axis = ctx.dates if p.window == "horizon" else ctx.index.ext_dates
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
@@ -378,10 +387,10 @@ def _counter(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
             if days[-1] < ctx.start:
                 continue  # entirely in history
             employed = [d for d in days if ctx.index.is_employed(staff_id, d)]
-            count = sum(1 for d in employed if counted(ctx.code(staff_id, d)))
+            count = sum(amount(ctx.code(staff_id, d)) for d in employed)
             span = (days[0], days[-1])
             if p.max is not None and count > p.max:
-                yield _v(rule, staff_id, span, (), f"count {count} exceeds {p.max}", count - p.max)
+                yield _v(rule, staff_id, span, (), f"{unit} {count} exceeds {p.max}", count - p.max)
             known = all(d >= ctx.start or ctx.index.tail_code(staff_id, d) for d in days)
             if (
                 p.min is not None
@@ -390,7 +399,7 @@ def _counter(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
                 and len(employed) == len(days)
                 and count < p.min
             ):
-                yield _v(rule, staff_id, span, (), f"count {count} below {p.min}", p.min - count)
+                yield _v(rule, staff_id, span, (), f"{unit} {count} below {p.min}", p.min - count)
 
 
 def _run_length(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:

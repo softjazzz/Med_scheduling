@@ -126,27 +126,36 @@ TransitionParams = Annotated[
 ]
 
 
+MAX_WINDOW_MINUTES = 62 * 24 * 60
+
+
 class CounterParams(EngineModel):
     """T06: count within windows and bound it.
 
     ``basis``: ``shifts`` counts shifts matched by ``shifts``; ``work_days`` /
-    ``rest_days`` count days whose shift counts as a work / rest day.
+    ``rest_days`` count days whose shift counts as a work / rest day; ``minutes``
+    sums the paid minutes of the shifts matched by ``shifts`` (all shifts when
+    omitted), for working-time limits such as 40 hours a week.
     """
 
     template: Literal["T06"] = "T06"
     staff: StaffSelector = StaffSelector()
-    basis: Literal["shifts", "work_days", "rest_days"] = "shifts"
+    basis: Literal["shifts", "work_days", "rest_days", "minutes"] = "shifts"
     shifts: ShiftSelector | None = None
     window: Literal["rolling", "week", "month", "horizon"]
     window_days: int | None = Field(default=None, ge=2, le=62)
-    min: int | None = Field(default=None, ge=0, le=62)
-    max: int | None = Field(default=None, ge=0, le=62)
+    min: int | None = Field(default=None, ge=0, le=MAX_WINDOW_MINUTES)
+    max: int | None = Field(default=None, ge=0, le=MAX_WINDOW_MINUTES)
 
     @model_validator(mode="after")
     def _consistency(self) -> Self:
         _check_bounds(self.min, self.max, "min", "max")
-        if (self.basis == "shifts") != (self.shifts is not None):
-            raise _out_of_range("shifts is required exactly when basis is 'shifts'")
+        if self.basis != "minutes" and any(v is not None and v > 62 for v in (self.min, self.max)):
+            raise _out_of_range("counts of days or shifts must be at most 62")
+        if self.basis == "shifts" and self.shifts is None:
+            raise _out_of_range("shifts is required when basis is 'shifts'")
+        if self.basis in ("work_days", "rest_days") and self.shifts is not None:
+            raise _out_of_range("shifts is only allowed when basis is 'shifts' or 'minutes'")
         if (self.window == "rolling") != (self.window_days is not None):
             raise _out_of_range("window_days is required exactly when window is 'rolling'")
         return self

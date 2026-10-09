@@ -344,8 +344,57 @@ def _counter_windows(
     return out
 
 
+def _minutes_terms(
+    b: ModelBuilder, s: str, pos: int, codes: frozenset[str]
+) -> list[cp_model.LinearExprT]:
+    """Paid minutes worked at an extended-axis position, as weighted terms."""
+    if pos < 0:
+        code = b.index.tail_code(s, b.index.ext_date(pos))
+        shift = b.index.shifts.get(code) if code in codes else None
+        return [shift.paid_minutes] if shift is not None and shift.paid_minutes else []
+    return [
+        b.index.shifts[code].paid_minutes * var
+        for code in b.codes
+        if code in codes
+        and b.index.shifts[code].paid_minutes
+        and (var := b.var(s, pos, code)) is not None
+    ]
+
+
+def _bound_minutes(
+    b: ModelBuilder,
+    rule: RuleInstance,
+    terms: list[cp_model.LinearExprT],
+    top: int,
+    low: int | None,
+    high: int | None,
+) -> None:
+    """low <= Σterms <= high for weighted terms whose sum is at most ``top``.
+    Soft: the penalty is the shortfall or excess in minutes (as T09)."""
+    expr = sum(terms)
+    for bound, over in ((high, True), (low, False)):
+        if bound is None:
+            continue
+        if isinstance(expr, int):
+            gap = expr - bound if over else bound - expr
+            if gap > 0:
+                b.broken(rule, gap)
+            continue
+        if (over and top <= bound) or (not over and bound <= 0):
+            continue  # can never be violated
+        if not b.soft(rule):
+            b.enforce(b.model.add(expr <= bound if over else expr >= bound), rule)
+            continue
+        slack = b.model.new_int_var(0, max(top, bound), "")
+        b.model.add_max_equality(slack, [expr - bound if over else bound - expr, 0])
+        b.penalize(rule, slack)
+
+
 def _counter(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(p, CounterParams)
+    if p.basis == "minutes":
+        _counter_minutes(b, rule, p)
+        return
     if p.basis == "shifts":
         assert p.shifts is not None
         counted = resolve_shifts(p.shifts, b.problem)
@@ -370,6 +419,26 @@ def _counter(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
             )
             if p.min is not None and p.min > 0 and full and known and len(employed) == len(members):
                 b.ge(terms, p.min, rule)
+
+
+def _counter_minutes(b: ModelBuilder, rule: RuleInstance, p: CounterParams) -> None:
+    codes = resolve_shifts(p.shifts, b.problem) if p.shifts is not None else frozenset(b.codes)
+    longest = max((b.index.shifts[c].paid_minutes for c in codes), default=0)
+    positions = list(range(b.n)) if p.window == "horizon" else list(range(-b.offset, b.n))
+    dates = [b.index.ext_date(pos) for pos in positions]
+    windows = _counter_windows(p.window, positions, dates, p.window_days)
+    for s in sorted(resolve_staff(p.staff, b.problem)):
+        for members, full in windows:
+            if members[-1] < 0:
+                continue  # entirely in history
+            employed = [pos for pos in members if b.index.is_employed(s, b.index.ext_date(pos))]
+            terms = [t for pos in employed for t in _minutes_terms(b, s, pos, codes)]
+            known = all(
+                pos >= 0 or b.index.tail_code(s, b.index.ext_date(pos)) is not None
+                for pos in members
+            )
+            low = p.min if p.min and full and known and len(employed) == len(members) else None
+            _bound_minutes(b, rule, terms, longest * len(employed), low, p.max)
 
 
 def _run_length(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:

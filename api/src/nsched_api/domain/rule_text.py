@@ -152,6 +152,13 @@ def _describe(rule: Mapping[str, Any], names: Mapping[str, str]) -> str:
             "horizon": "整个周期内",
         }[p["window"]]
         basis = p.get("basis", "shifts")
+        if basis == "minutes":
+            what = f"{shifts}的工时" if p.get("shifts") else "工时"
+            low, high = p.get("min"), p.get("max")
+            hours = _bounds(
+                None if low is None else _hours(low), None if high is None else _hours(high), "小时"
+            )
+            return f"{staff} {window}{what}{hours}"
         what, unit = {
             "work_days": ("上班天数", "天"),
             "rest_days": ("休息天数", "天"),
@@ -185,7 +192,11 @@ def _describe(rule: Mapping[str, Any], names: Mapping[str, str]) -> str:
             text += f"，按台账“{p['ledger_key']}”跨周期累计"
         return text
     if template == "T11":
-        wish = "希望" if p.get("kind") == "prefer" else "不希望"
+        must = rule.get("priority") == "hard"
+        if p.get("kind") == "prefer":
+            wish = "必须" if must else "希望"
+        else:
+            wish = "不能" if must else "不希望"
         rest_only = (p.get("shifts") or {}).get("states") == ["rest"]
         verb = "" if rest_only else "上"
         return f"{staff} {dates_text(p.get('dates'))}{wish}{verb}{shifts}"

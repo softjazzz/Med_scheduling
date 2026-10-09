@@ -248,8 +248,26 @@ export function RuleEditor(props: EditorProps) {
     }
   };
 
+  // T06 counting working time keeps its bounds in minutes; the form shows hours (G1).
+  const inHours = (f: FieldDef) =>
+    draft?.type.template === "T06" && draft.params.basis === "minutes" && (f.name === "min" || f.name === "max");
+
   const fieldEditor = (f: FieldDef) => {
     const value = draft?.params[f.name];
+    if (inHours(f)) {
+      return (
+        <InputNumber
+          min={0}
+          max={1488}
+          step={1}
+          value={typeof value === "number" ? value / 60 : undefined}
+          onChange={(v) => setParam(f.name, v === null || v === undefined ? undefined : Math.round(v * 60))}
+          placeholder="不限"
+          addonAfter="小时"
+          aria-label={f.label}
+        />
+      );
+    }
     switch (f.kind) {
       case "staff":
         return (
@@ -299,7 +317,19 @@ export function RuleEditor(props: EditorProps) {
         return (
           <Radio.Group
             value={value}
-            onChange={(e) => setParam(f.name, e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value as unknown;
+              // Days and hours are different units: drop bounds when switching between them.
+              if (draft?.type.template === "T06" && f.name === "basis" && (next === "minutes") !== (value === "minutes")) {
+                setParam("min", undefined);
+                setParam("max", undefined);
+              }
+              // "连续天数" only belongs to the rolling window.
+              if (draft?.type.template === "T06" && f.name === "window" && next !== "rolling") {
+                setParam("window_days", undefined);
+              }
+              setParam(f.name, next);
+            }}
             options={f.options}
             aria-label={f.label}
           />

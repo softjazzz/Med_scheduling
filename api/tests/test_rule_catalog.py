@@ -235,3 +235,67 @@ def test_a_read_rule_set_can_be_sent_back(head: Api, world: World, owner) -> Non
     assert saved.status_code == 201, saved.text
     stored = owner.execute("SELECT rules::text FROM rule_set_version WHERE version = 2").fetchone()
     assert stored is not None and "description" not in stored[0]
+
+
+def test_hours_caps_and_fixed_arrangements_read_naturally() -> None:
+    """Rule coverage G1 (working-time limits) and G4 (T11 can be a must)."""
+    names = {"A": "白班", "N": "大夜班"}
+    week = {"basis": "minutes", "window": "week", "max": 40 * 60}
+    cases = [
+        ({"template": "T06", "params": week}, "所有人 每周工时最多 40 小时"),
+        (
+            {
+                "template": "T06",
+                "params": {
+                    "basis": "minutes",
+                    "window": "month",
+                    "shifts": {"codes": ["N"]},
+                    "min": 16 * 60,
+                    "max": 64 * 60,
+                },
+            },
+            "所有人 每月大夜班的工时至少 16 小时、最多 64 小时",
+        ),
+        (
+            {
+                "template": "T06",
+                "params": week | {"window": "rolling", "window_days": 7, "max": 44 * 60 + 30},
+            },
+            "所有人 任意连续 7 天内工时最多 44.5 小时",
+        ),
+    ]
+    wednesday = {
+        "staff": {"ids": ["S005"]},
+        "dates": {"weekdays": [2]},
+        "shifts": {"codes": ["A"]},
+        "kind": "avoid",
+    }
+    cases += [
+        ({"template": "T11", "params": wednesday}, "S005 每周三不希望上白班"),
+        ({"template": "T11", "priority": "normal", "params": wednesday}, "S005 每周三不希望上白班"),
+        ({"template": "T11", "priority": "hard", "params": wednesday}, "S005 每周三不能上白班"),
+        (
+            {"template": "T11", "priority": "hard", "params": wednesday | {"kind": "prefer"}},
+            "S005 每周三必须上白班",
+        ),
+    ]
+    for rule, text in cases:
+        assert describe(rule, names) == text
+    t11 = CATALOG["T11"]
+    assert t11.name == "个人的固定安排或意愿" and "必须遵守" in t11.description
+    t06_basis = next(f for f in CATALOG["T06"].fields if f.name == "basis")
+    assert ("minutes", "工时（小时）") in t06_basis.options
+
+
+def test_hours_cap_rules_are_saved_and_validated(head: Api, world: World) -> None:
+    ward = small_ward(head, world)
+    base = f"{ward.base}/rule-set"
+    cap = entry("week-40h", "T06", {"basis": "minutes", "window": "week", "max": 40 * 60})
+    saved = head.put(base, {"expected_version": 1, "rules": [*BASE_RULES, cap]})
+    assert saved.status_code == 201, saved.text
+    stored = {e["rule"]["id"]: e for e in head.get(base).json()["rules"]}["week-40h"]
+    assert stored["description"] == "所有人 每周工时最多 40 小时"
+    days = entry("too-many", "T06", {"basis": "work_days", "window": "week", "max": 100})
+    body = head.post(f"{base}/validate", {"rules": [*BASE_RULES, days]}).json()
+    assert not body["valid"]
+    assert [e["rule_id"] for e in body["errors"]] == ["too-many"]
