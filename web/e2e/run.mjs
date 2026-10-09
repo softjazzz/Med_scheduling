@@ -123,6 +123,7 @@ async function main() {
   start(["uvicorn", "nsched_api.app:create_app", "--factory", "--host", "127.0.0.1", "--port", String(port)], {
     NSCHED_DATABASE_DSN: info.dsn,
     NSCHED_WEB_DIST: dist,
+    NSCHED_BRIDGE_URL: "fake", // scripted assistant, no model (S05-Q13)
   });
   start(["python", "-m", "nsched_api.worker"], { NSCHED_DATABASE_DSN: info.dsn });
   await waitFor(`${baseUrl}/api/v1/me`, 60000);
@@ -602,6 +603,78 @@ async function main() {
     const rulesAfter = await api("/rule-set");
     check(rulesAfter.rules.some((r) => r.rule.template === "T08" && r.rule.business_label.includes("S005")), "adopting saves the rule and retires the pattern");
 
+    // -- AI assistant with the fake bridge (S05 AC-21) ---------------------------------------------
+    step = "assistant";
+    await page.goto(`${baseUrl}/#/assistant`);
+    const chat = page.getByRole("textbox", { name: "消息" });
+    const say = async (text) => {
+      await chat.fill(text);
+      await btn(page, "发送").click();
+    };
+    const cardFor = (text) => page.locator(".proposal-card", { hasText: text });
+    await say("合成护士05 下个月起不上夜班");
+    await page.locator(".msg-user", { hasText: "合成护士05（S005）" }).waitFor();
+    await page.locator(".msg-assistant", { hasText: "我整理了一条规则提议" }).waitFor();
+    const aiFirst = cardFor("新增规则：合成护士05 不上夜班");
+    await aiFirst.waitFor();
+    check(true, "message sent, reply shown with names restored, proposal card shown");
+    await page.locator(".ant-menu-item", { hasText: "AI 助手" }).locator(".ant-badge").getByText("1").waitFor();
+    check(true, "pending proposals are counted on the menu");
+    await aiFirst.getByRole("button", { name: /^确\s*认$/ }).click();
+    await page.getByText(/已确认，规则集更新到第 \d+ 版/).waitFor();
+    await aiFirst.getByText("已确认").waitFor();
+    await page.locator(".msg-event", { hasText: "已确认" }).waitFor();
+    await page.locator(".msg-assistant", { hasText: "提议状态已更新为 accepted" }).waitFor();
+    const afterAccept = await api("/rule-set");
+    const aiRule = afterAccept.rules.find((r) => r.rule.id === "ai-no-nights-s005");
+    check(
+      aiRule?.meta.origin === "interview" && aiRule?.meta.quote?.includes("合成护士05") && aiRule?.confirmed_by_name === "演示护士长",
+      "confirming writes the rule with its quote, origin and confirmer, and wakes the assistant",
+    );
+
+    await say("合成护士06 下个月起不上夜班");
+    const aiSecond = cardFor("新增规则：合成护士06 不上夜班");
+    await aiSecond.waitFor();
+    await aiSecond.getByRole("button", { name: "修改后确认" }).click();
+    const modEditor = page.locator(".rule-editor");
+    await modEditor.getByRole("textbox", { name: "规则名称" }).fill("合成护士06 暂不上夜班（护士长改过）");
+    await page.getByRole("button", { name: "修改后确认" }).last().click();
+    await page.getByText(/已确认，规则集更新到第 \d+ 版/).last().waitFor();
+    await aiSecond.getByText("修改后确认").first().waitFor();
+    const afterModify = await api("/rule-set");
+    check(
+      afterModify.rules.some((r) => r.rule.business_label === "合成护士06 暂不上夜班（护士长改过）"),
+      "modify-then-confirm saves the head nurse's version",
+    );
+
+    await say("合成护士07 下个月起不上夜班");
+    const aiThird = cardFor("新增规则：合成护士07 不上夜班");
+    await aiThird.waitFor();
+    await aiThird.getByRole("button", { name: /^拒\s*绝$/ }).click();
+    await page.getByRole("textbox", { name: "拒绝理由" }).fill("本人已调岗");
+    await page.locator(".ant-modal").getByRole("button", { name: /^拒\s*绝$/ }).click();
+    await aiThird.getByText("已拒绝").waitFor();
+    await aiThird.getByText("理由：本人已调岗").waitFor();
+    check(true, "a proposal can be rejected with a reason");
+
+    await say("合成护士08 下个月起不上夜班");
+    const aiFourth = cardFor("新增规则：合成护士08 不上夜班");
+    await aiFourth.waitFor();
+    // Meanwhile the rule set gains a rule with the proposed id: the proposal goes stale.
+    const ruleHead = await api("/rule-set");
+    const clash = { rule: { id: "ai-no-nights-s008", template: "T02", business_label: "冲突规则", params: { shifts: { codes: ["A"] }, min: 1 } }, meta: {} };
+    const clashPut = await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${info.head_nurse_token}`, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ expected_version: ruleHead.version, rules: [...ruleHead.rules.map((r) => ({ rule: r.rule, meta: r.meta })), clash] }),
+    });
+    check(clashPut.status === 201, "rule set changed behind the proposal");
+    await aiFourth.getByRole("button", { name: /^确\s*认$/ }).click();
+    await page.getByText("提议已失效").waitFor();
+    await aiFourth.getByText("已失效").waitFor();
+    check(true, "a proposal whose basis changed becomes stale instead of being applied");
+    await page.screenshot({ path: path.join(out, "assistant.png"), fullPage: true });
+
     // -- narrow screen ----------------------------------------------------------------------------
     step = "narrow";
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -610,7 +683,7 @@ async function main() {
     await mobile.goto(baseUrl);
     await mobile.getByPlaceholder("nst_...").fill(info.head_nurse_token);
     await btn(mobile, "登录").click();
-    for (const route of ["workbench", "requests", "staff", "shifts", "rules", "statistics", "history"]) {
+    for (const route of ["workbench", "requests", "staff", "shifts", "rules", "statistics", "history", "assistant"]) {
       await mobile.goto(`${baseUrl}/#/${route}`);
       await mobile.waitForLoadState("networkidle");
       await mobile.waitForTimeout(300);
@@ -618,6 +691,13 @@ async function main() {
       check(overflow <= 1, `no horizontal page overflow on ${route} at 390px (${overflow}px)`);
       await mobile.screenshot({ path: path.join(out, `narrow-${route}.png`) });
     }
+    await mobile.goto(`${baseUrl}/#/assistant`);
+    await mobile.getByRole("combobox", { name: "选择对话" }).waitFor();
+    await mobile.getByRole("textbox", { name: "消息" }).fill("你好");
+    await btn(mobile, "发送").click();
+    await mobile.locator(".msg-assistant", { hasText: "收到：你好" }).waitFor();
+    const chatOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check(chatOverflow <= 1, `assistant chat works on a 390px screen (${chatOverflow}px)`);
     await mobile.goto(`${baseUrl}/#/rules`);
     await btn(mobile, "新增规则").click();
     await mobile.locator(".rule-type-card", { hasText: "每班人数" }).click();
@@ -666,6 +746,13 @@ async function main() {
     await nursePage.goto(`${baseUrl}/#/statistics`);
     await nursePage.getByText("公平台账设置").waitFor();
     check((await btn(nursePage, "录入期初值").count()) === 0, "nurse cannot edit ledgers");
+    await nursePage.goto(`${baseUrl}/#/assistant`);
+    await nursePage.locator(".proposal-card").first().waitFor();
+    check(
+      (await nursePage.getByRole("textbox", { name: "消息" }).count()) === 0 &&
+        (await nursePage.locator(".proposal-card").getByRole("button").count()) === 0,
+      "nurse can see proposals but cannot chat or decide",
+    );
     await nurseCtx.close();
 
     // -- global checks ---------------------------------------------------------------------------

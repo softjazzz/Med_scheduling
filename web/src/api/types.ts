@@ -339,3 +339,39 @@ export interface ImportPreview {
   changes: { row: number; employee_no: string; action: string; fields: string[] }[];
   config_version: number;
 }
+
+// -- AI assistant (S05) --------------------------------------------------------
+
+export interface AiSession {
+  id: string;
+  title: string | null;
+  created_at: string;
+  last_user_message_at: string | null;
+}
+
+export interface Proposal {
+  id: string;
+  ai_session_id: string;
+  kind: "rule.create" | "rule.update" | "rule.disable";
+  kind_text: string;
+  target_rule_id: string;
+  origin: string;
+  quote: string;
+  draft: RuleEntry | null;
+  preview: { readback: string; description: string; before: string | null; warnings: RuleIssue[] };
+  base_version: number;
+  status: "pending" | "accepted" | "accepted_modified" | "rejected" | "stale" | "expired";
+  status_text: string;
+  decision_reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  result_version: number | null;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface AiConversation {
+  busy: boolean;
+  messages: { role: "user" | "assistant" | "event"; text: string }[];
+  proposals: Proposal[];
+}

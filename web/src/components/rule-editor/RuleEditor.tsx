@@ -91,6 +91,12 @@ export interface EditorProps {
   base: string;
   onClose: () => void;
   onSaved: () => void;
+  /** Hand the edited rule to the caller instead of saving the rule set (AI proposal
+   * "修改后确认", S05-Q6). */
+  onSubmit?: (entry: RuleEntry) => Promise<void>;
+  /** Title and button text when onSubmit is used. */
+  submitTitle?: string;
+  submitText?: string;
 }
 
 const GROUPS: RuleType["group"][] = ["安全覆盖", "休息与工时", "公平与意愿", "变更稳定"];
@@ -222,6 +228,11 @@ export function RuleEditor(props: EditorProps) {
     }
     setSaving(true);
     try {
+      if (props.onSubmit) {
+        await props.onSubmit(toEntry(draft));
+        props.onSaved();
+        return;
+      }
       await api.put(`${props.base}/rule-set`, {
         expected_version: props.version,
         rules: entries,
@@ -348,10 +359,13 @@ export function RuleEditor(props: EditorProps) {
   return (
     <Modal
       open={props.open}
-      title={props.editing ? "修改规则" : draft ? `新增规则：${draft.type.name}` : "新增规则：选择规则类型"}
+      title={
+        props.submitTitle ??
+        (props.editing ? "修改规则" : draft ? `新增规则：${draft.type.name}` : "新增规则：选择规则类型")
+      }
       width={760}
       onCancel={props.onClose}
-      okText="保存为新版本"
+      okText={props.submitText ?? "保存为新版本"}
       cancelText="取消"
       onOk={save}
       okButtonProps={{ disabled: !draft, loading: saving }}

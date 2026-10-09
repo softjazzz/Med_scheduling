@@ -56,7 +56,12 @@ def no_nights(code: str, **meta: Any) -> dict[str, Any]:
 
 def setup_ward(head: Api, world: World) -> Ward:
     ward = small_ward(head, world)
-    rules = [*BASE_RULES, no_nights(ward.code_of(1))]
+    rules = [
+        *BASE_RULES,
+        no_nights(ward.code_of(1)),
+        # a rule-set warning unrelated to any proposal (nobody holds N4)
+        entry("n4", "T02", {"staff": {"labels_any": ["N4"]}, "shifts": {"codes": ["A"]}, "max": 3}),
+    ]
     saved = head.put(f"{ward.base}/rule-set", {"expected_version": 1, "rules": rules})
     assert saved.status_code == 201, saved.text
     return ward
@@ -383,6 +388,7 @@ def test_proposal_is_validated_and_needs_confirmation(
     assert card["quote"] == f"{name} 下个月起不上夜班"  # names restored for people
     assert card["draft"]["rule"]["business_label"] == f"{name} 不上夜班"
     assert card["preview"]["readback"] == f"新增规则：{name} 不上夜班"
+    assert card["preview"]["warnings"] == []  # setup_ward's own warnings are not repeated
 
     url = f"{ward.base}/ai/proposals/{card['id']}/accept"
     accepted = head.post(url, {}, key="acc-1")

@@ -191,7 +191,8 @@ def create(
         "before": describe(before.rule, names)
         if before is not None and kind != "rule.create"
         else None,
-        "warnings": warnings,
+        # only what concerns this rule, not the rest of the rule set
+        "warnings": [w for w in warnings if w.get("rule_id") == target],
     }
     row = conn.execute(
         """

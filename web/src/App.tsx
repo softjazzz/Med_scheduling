@@ -5,16 +5,18 @@ import {
   HistoryOutlined,
   LogoutOutlined,
   MenuOutlined,
+  RobotOutlined,
   ScheduleOutlined,
   TeamOutlined,
   UnorderedListOutlined,
 } from "@ant-design/icons";
-import { App as AntApp, Button, Drawer, Grid, Layout, Menu, Select, Spin, Typography } from "antd";
+import { App as AntApp, Badge, Button, Drawer, Grid, Layout, Menu, Select, Spin, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api, ApiError, getToken, setToken, setUnauthorizedHandler } from "./api/client";
-import type { Me } from "./api/types";
+import type { Me, Proposal } from "./api/types";
 import { type Session, SessionContext } from "./context";
+import { Assistant } from "./pages/Assistant";
 import { History } from "./pages/History";
 import { Login } from "./pages/Login";
 import { PrintView } from "./pages/PrintView";
@@ -33,6 +35,7 @@ const PAGES = [
   { key: "rules", label: "规则", icon: <FileTextOutlined /> },
   { key: "statistics", label: "统计与台账", icon: <BarChartOutlined /> },
   { key: "history", label: "历史与规律", icon: <HistoryOutlined /> },
+  { key: "assistant", label: "AI 助手", icon: <RobotOutlined /> },
 ] as const;
 
 type PageKey = (typeof PAGES)[number]["key"];
@@ -81,6 +84,27 @@ export function App() {
   }, [loadMe, message]);
 
   const ward = me?.wards.find((w) => w.id === wardId) ?? null;
+  const [pendingProposals, setPendingProposals] = useState(0);
+
+  // Number of AI proposals waiting for a head nurse, shown on the menu (S05 AC-20).
+  useEffect(() => {
+    if (!ward) return;
+    let alive = true;
+    const load = () => {
+      api
+        .get<Proposal[]>(`/wards/${ward.id}/ai/proposals?status=pending`)
+        .then((found) => alive && setPendingProposals(found.length))
+        .catch(() => alive && setPendingProposals(0));
+    };
+    load();
+    const timer = setInterval(load, 30_000);
+    window.addEventListener("nsched:proposals-changed", load);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("nsched:proposals-changed", load);
+    };
+  }, [ward]);
   const session = useMemo<Session | null>(
     () =>
       me && ward
@@ -128,7 +152,18 @@ export function App() {
     <Menu
       mode="inline"
       selectedKeys={[page]}
-      items={PAGES.map((p) => ({ key: p.key, label: p.label, icon: p.icon }))}
+      items={PAGES.map((p) => ({
+        key: p.key,
+        icon: p.icon,
+        label:
+          p.key === "assistant" && pendingProposals > 0 ? (
+            <span>
+              {p.label} <Badge count={pendingProposals} size="small" aria-label={`${pendingProposals} 条待确认提议`} />
+            </span>
+          ) : (
+            p.label
+          ),
+      }))}
       onClick={({ key }) => {
         window.location.hash = `#/${key}`;
         setMenuOpen(false);
@@ -201,6 +236,7 @@ export function App() {
             {page === "rules" && <Rules key={session.ward.id} />}
             {page === "statistics" && <Statistics key={session.ward.id} />}
             {page === "history" && <History key={session.ward.id} />}
+            {page === "assistant" && <Assistant key={session.ward.id} />}
           </Layout.Content>
         </Layout>
       </Layout>
