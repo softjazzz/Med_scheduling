@@ -65,8 +65,33 @@ export interface RuleEntry {
     business_label: string;
     params: Record<string, unknown>;
   };
-  meta: { source_level: "national" | "hospital" | "ward" | "personal"; reason: string | null };
+  meta: RuleMeta;
   description?: string;
+  confirmed_by_name?: string | null;
+}
+
+export type RuleOrigin = "manual" | "interview" | "history_pattern" | "change_followup" | "nurse_request" | "template";
+
+/** Rule memory (S05 AC-01). confirmed_* are written by the server. */
+export interface RuleMeta {
+  source_level: "national" | "hospital" | "ward" | "personal";
+  reason: string | null;
+  origin?: RuleOrigin;
+  quote?: string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
+  review_on?: string | null;
+  reason_sensitive?: boolean;
+  confirmed_by?: string | null;
+  confirmed_at?: string | null;
+}
+
+export interface RuleAttention {
+  rule_id: string;
+  kind: "expired" | "expiring" | "review_due";
+  date: string;
+  business_label: string;
+  description: string;
 }
 
 export interface FieldDef {

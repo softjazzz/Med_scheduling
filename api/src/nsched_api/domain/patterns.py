@@ -96,7 +96,7 @@ def _entry(
             "business_label": label[:80],
             "params": params,
         },
-        "meta": {"source_level": "ward", "reason": reason},
+        "meta": {"source_level": "ward", "reason": reason, "origin": "history_pattern"},
     }
 
 

@@ -434,10 +434,26 @@ async function main() {
     await page.getByText("规则需要补充理由", { exact: false }).first().waitFor();
     await editor.getByRole("textbox", { name: "理由" }).fill("本人申请，暂不上夜班");
     await editor.locator(".ant-form-item-explain-error", { hasText: "必须注明理由" }).waitFor({ state: "detached" });
+    // Rule memory (S05 AC-04): quote, privacy and an end date five days out.
+    await editor.getByText("来历和有效期").click();
+    await editor.getByRole("textbox", { name: "原话" }).fill("05 这个月先别排夜班");
+    await editor.getByText("理由涉及隐私").click();
+    const soon = new Date(Date.now() + 5 * 864e5);
+    const soonText = `${soon.getFullYear()}-${String(soon.getMonth() + 1).padStart(2, "0")}-${String(soon.getDate()).padStart(2, "0")}`;
+    const until = editor.getByRole("textbox", { name: "到期日" });
+    await until.click();
+    await until.fill(soonText);
+    await until.press("Enter");
     await page.getByRole("button", { name: "保存为新版本" }).click();
     await page.getByText("规则已保存为新版本").last().waitFor();
-    await page.locator(".ant-table-row", { hasText: "合成护士05 暂不上夜班" }).waitFor();
+    const memoRow = page.locator(".ant-table-row", { hasText: "合成护士05 暂不上夜班" });
+    await memoRow.waitFor();
     check(true, "individual rule saved once a reason is given");
+    await memoRow.getByText(`现在 至 ${soonText}`).waitFor();
+    await memoRow.getByText("即将到期").waitFor();
+    await memoRow.getByText("演示护士长").waitFor();
+    await page.getByText(/有 \d+ 项规则需要关注/).waitFor();
+    check(true, "rule memory: validity, confirmation and an expiry notice are shown");
 
     await page.getByRole("button", { name: "修改 周末白班至少 2 人" }).click();
     await editor.getByRole("spinbutton", { name: "至少" }).fill("3");
@@ -641,6 +657,9 @@ async function main() {
     await nursePage.goto(`${baseUrl}/#/rules`);
     await nursePage.getByText(/^安全覆盖（/).waitFor();
     check((await btn(nursePage, "新增规则").count()) === 0, "nurse sees no rule editing");
+    const nurseMemo = nursePage.locator(".ant-table-row", { hasText: "合成护士05 暂不上夜班" });
+    await nurseMemo.getByText("个人原因").waitFor();
+    check((await nurseMemo.getByText("本人申请").count()) === 0, "nurse sees a private reason as 个人原因");
     await nursePage.goto(`${baseUrl}/#/shifts`);
     await nursePage.locator(".ant-table-row").first().waitFor();
     check((await btn(nursePage, "新增班种").count()) === 0, "nurse cannot edit shift types");

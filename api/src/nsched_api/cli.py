@@ -27,6 +27,7 @@ from psycopg.types.json import Jsonb
 
 from nsched_api import admin, migrate
 from nsched_api.db import Conn, connect_dicts
+from nsched_api.domain.rule_memory import stamp
 from nsched_api.domain.rules import RuleEntry
 from nsched_api.domain.templates import TEMPLATES
 from nsched_api.routes.shift_types import insert_shift_type
@@ -81,7 +82,8 @@ def seed_demo(conn: Conn, n_staff: int, template: str, seed: int) -> dict:
     t = TEMPLATES[template]
     for i, shift in enumerate(t["shift_types"]):
         insert_shift_type(conn, tenant, ward, {"sort_order": i * 10} | shift)
-    entries = [RuleEntry.model_validate(e).model_dump(mode="json") for e in t["rules"]]
+    seeded = [RuleEntry.model_validate(e) for e in t["rules"]]
+    entries = [e.model_dump(mode="json") for e in stamp(seeded, [], str(head), datetime.now(UTC))]
     conn.execute(
         "INSERT INTO rule_set_version (tenant_id, ward_id, version, rules, note, created_by) "
         "VALUES (%s, %s, 1, %s, %s, %s)",

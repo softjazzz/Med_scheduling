@@ -36,6 +36,21 @@ export const SOURCE_LEVEL_TEXT: Record<string, string> = {
   personal: "个人",
 };
 
+export const ORIGIN_TEXT: Record<string, string> = {
+  manual: "手工录入",
+  interview: "访谈",
+  history_pattern: "历史规律",
+  change_followup: "修改追问",
+  nurse_request: "护士申请",
+  template: "模板",
+};
+
+export const ATTENTION_TEXT: Record<string, string> = {
+  expired: "已过期",
+  expiring: "即将到期",
+  review_due: "需要复核",
+};
+
 export const CELL_SOURCE_TEXT: Record<string, string> = {
   auto: "自动生成",
   manual: "手工修改",

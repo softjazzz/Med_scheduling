@@ -2,11 +2,12 @@
 // (S08 AC-17; S13 AC-06 .. AC-11).
 
 import { DeleteOutlined, EditOutlined, HistoryOutlined, PlusOutlined } from "@ant-design/icons";
-import { App, Button, Card, Collapse, Drawer, Empty, List, Space, Table, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Collapse, Drawer, Empty, List, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { useState } from "react";
 
 import { api } from "../api/client";
 import type {
+  RuleAttention,
   RuleEntry,
   RuleSet,
   RuleSetVersionSummary,
@@ -17,10 +18,23 @@ import type {
 } from "../api/types";
 import { RuleEditor } from "../components/rule-editor/RuleEditor";
 import { useSession, wardPath } from "../context";
-import { PRIORITY_TEXT, type RuleGroup, ruleGroup, SOURCE_LEVEL_TEXT } from "../labels";
+import {
+  ATTENTION_TEXT,
+  ORIGIN_TEXT,
+  PRIORITY_TEXT,
+  type RuleGroup,
+  ruleGroup,
+  SOURCE_LEVEL_TEXT,
+} from "../labels";
 import { errorText, useLoad } from "../useLoad";
 
 const GROUPS: RuleGroup[] = ["安全覆盖", "休息与工时", "公平与意愿", "变更稳定"];
+
+function validity(r: RuleEntry): string {
+  const { valid_from: from, valid_until: until } = r.meta;
+  if (!from && !until) return "长期";
+  return `${from ?? "现在"} 至 ${until ?? "长期"}`;
+}
 
 export function Rules() {
   const session = useSession();
@@ -31,6 +45,12 @@ export function Rules() {
   const staffQ = useLoad(() => api.get<Staff[]>(`${base}/staff`), [base]);
   const templatesQ = useLoad(() => api.get<WardTemplate[]>("/ward-templates"), []);
   const catalogQ = useLoad(() => api.get<RuleType[]>("/rule-types"), []);
+  const attentionQ = useLoad(
+    () => api.get<{ on: string; items: RuleAttention[] }>(`${base}/rule-set/attention`),
+    [base, ruleSetQ.data?.version],
+  );
+  const attention = attentionQ.data?.items ?? [];
+  const flags = (id: string) => attention.filter((a) => a.rule_id === id);
   const [busy, setBusy] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ open: boolean; editing: RuleEntry | null }>({ open: false, editing: null });
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -118,6 +138,24 @@ export function Rules() {
           </Space>
         </Card>
       )}
+      {attention.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          className="mb"
+          title={`有 ${attention.length} 项规则需要关注`}
+          description={
+            <ul className="attention-list">
+              {attention.map((a) => (
+                <li key={`${a.rule_id}-${a.kind}`}>
+                  <Tag color={a.kind === "review_due" ? "gold" : "red"}>{ATTENTION_TEXT[a.kind]}</Tag>
+                  {a.business_label}（{a.kind === "review_due" ? "复核日" : "到期日"} {a.date}）
+                </li>
+              ))}
+            </ul>
+          }
+        />
+      )}
       <div className="toolbar">
         {canEdit && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditor({ open: true, editing: null })}>
@@ -171,8 +209,55 @@ export function Rules() {
                         return <Tag color={p === "hard" ? "red" : "blue"}>{PRIORITY_TEXT[p]}</Tag>;
                       },
                     },
-                    { title: "来源", render: (_, r) => SOURCE_LEVEL_TEXT[r.meta.source_level] },
-                    { title: "理由", render: (_, r) => r.meta.reason ?? "—" },
+                    {
+                      title: "来源",
+                      render: (_, r) => (
+                        <div>
+                          <div>{SOURCE_LEVEL_TEXT[r.meta.source_level]}</div>
+                          <div className="muted">{ORIGIN_TEXT[r.meta.origin ?? "manual"]}</div>
+                        </div>
+                      ),
+                    },
+                    {
+                      title: "理由",
+                      render: (_, r) => (
+                        <span>
+                          {r.meta.reason ?? "—"}
+                          {r.meta.reason_sensitive && session.canWrite && <Tag className="ml">隐私</Tag>}
+                          {r.meta.quote && (
+                            <Tooltip title={`原话：${r.meta.quote}`}>
+                              <Tag className="ml">原话</Tag>
+                            </Tooltip>
+                          )}
+                        </span>
+                      ),
+                    },
+                    {
+                      title: "有效期",
+                      render: (_, r) => (
+                        <div>
+                          <div>{validity(r)}</div>
+                          {r.meta.review_on && <div className="muted">复核日 {r.meta.review_on}</div>}
+                          {flags(r.rule.id).map((a) => (
+                            <Tag key={a.kind} color={a.kind === "review_due" ? "gold" : "red"}>
+                              {ATTENTION_TEXT[a.kind]}
+                            </Tag>
+                          ))}
+                        </div>
+                      ),
+                    },
+                    {
+                      title: "确认",
+                      render: (_, r) =>
+                        r.meta.confirmed_at ? (
+                          <div>
+                            <div>{r.confirmed_by_name ?? "—"}</div>
+                            <div className="muted">{new Date(r.meta.confirmed_at).toLocaleDateString("zh-CN")}</div>
+                          </div>
+                        ) : (
+                          "—"
+                        ),
+                    },
                     ...(canEdit
                       ? [
                           {

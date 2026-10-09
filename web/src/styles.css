@@ -544,3 +544,9 @@ body {
 .ml {
   margin-left: 6px;
 }
+
+.attention-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

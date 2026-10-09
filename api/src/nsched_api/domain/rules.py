@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 from nsched_engine.problem.issues import IssueCode
@@ -36,6 +36,12 @@ WARNING_CODES = frozenset(
 )
 PLACEHOLDER_DAYS = 28
 SourceLevel = Literal["national", "hospital", "ward", "personal"]
+# How a rule came to be (S05-Q10): typed in, said in an interview, a confirmed history
+# pattern, an answer to "why was this changed", a nurse's request, or a template.
+Origin = Literal[
+    "manual", "interview", "history_pattern", "change_followup", "nurse_request", "template"
+]
+CONFIRM_FIELDS = frozenset({"confirmed_by", "confirmed_at"})
 
 
 class RuleMeta(BaseModel):
@@ -43,6 +49,15 @@ class RuleMeta(BaseModel):
 
     source_level: SourceLevel = "ward"
     reason: str | None = Field(default=None, max_length=200)
+    origin: Origin = "manual"
+    quote: str | None = Field(default=None, max_length=500)
+    valid_from: date | None = None
+    valid_until: date | None = None
+    review_on: date | None = None
+    reason_sensitive: bool = False
+    # Written by the server on save (AC-01); values sent by clients are ignored.
+    confirmed_by: str | None = Field(default=None, max_length=64)
+    confirmed_at: datetime | None = None
 
 
 class RuleEntry(BaseModel):
@@ -55,6 +70,12 @@ class RuleEntry(BaseModel):
     # Read-only text returned by rule-set reads; accepted so that a read can be sent
     # back unchanged, never stored.
     description: str | None = Field(default=None, exclude=True)
+    confirmed_by_name: str | None = Field(default=None, exclude=True)
+
+    def content(self) -> dict[str, Any]:
+        """Everything a confirmation vouches for: the rule and its metadata."""
+        meta = self.meta.model_dump(mode="json", exclude=set(CONFIRM_FIELDS))
+        return {"rule": self.rule, "meta": meta}
 
 
 def needs_reason(rule: dict[str, Any]) -> bool:
@@ -128,6 +149,17 @@ def validate_entries(
                     "path": f"rules[{i}].meta.reason",
                     "code": "RULE_REASON_REQUIRED",
                     "message": "配对类规则和针对个别人员的规则必须注明理由",
+                    "rule_id": rule_id(i),
+                }
+            )
+    for i, entry in enumerate(entries):
+        first, last = entry.meta.valid_from, entry.meta.valid_until
+        if first and last and last < first:
+            errors.append(
+                {
+                    "path": f"rules[{i}].meta.valid_until",
+                    "code": "RULE_VALIDITY_INVALID",
+                    "message": "到期日不能早于生效日",
                     "rule_id": rule_id(i),
                 }
             )

@@ -1,12 +1,39 @@
 // Add or edit one rule (S13 AC-07, AC-08). The form follows the server's rule type
 // catalog; validation errors and the plain-language description come from the server.
 
-import { Alert, App, Card, Col, Form, Input, InputNumber, Modal, Radio, Row, Select, Typography } from "antd";
+import {
+  Alert,
+  App,
+  Card,
+  Checkbox,
+  Col,
+  Collapse,
+  DatePicker,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Radio,
+  Row,
+  Select,
+  Typography,
+} from "antd";
+import dayjs from "dayjs";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError } from "../../api/client";
-import type { FieldDef, RuleCheck, RuleEntry, RuleIssue, RuleType, ShiftType, Site, Staff } from "../../api/types";
-import { PRIORITY_TEXT, SOURCE_LEVEL_TEXT } from "../../labels";
+import type {
+  FieldDef,
+  RuleCheck,
+  RuleEntry,
+  RuleIssue,
+  RuleOrigin,
+  RuleType,
+  ShiftType,
+  Site,
+  Staff,
+} from "../../api/types";
+import { ORIGIN_TEXT, PRIORITY_TEXT, SOURCE_LEVEL_TEXT } from "../../labels";
 import { errorText } from "../../useLoad";
 import {
   DateRangesEditor,
@@ -29,6 +56,24 @@ interface Draft {
   sourceLevel: RuleEntry["meta"]["source_level"];
   reason: string;
   params: Params;
+  origin: RuleOrigin;
+  quote: string;
+  validFrom: string | null;
+  validUntil: string | null;
+  reviewOn: string | null;
+  reasonSensitive: boolean;
+}
+
+/** Rule memory fields of a stored entry (S05 AC-04). */
+function memoOf(meta: RuleEntry["meta"] | undefined) {
+  return {
+    origin: meta?.origin ?? "manual",
+    quote: meta?.quote ?? "",
+    validFrom: meta?.valid_from ?? null,
+    validUntil: meta?.valid_until ?? null,
+    reviewOn: meta?.review_on ?? null,
+    reasonSensitive: meta?.reason_sensitive ?? false,
+  };
 }
 
 export interface EditorProps {
@@ -72,7 +117,16 @@ function toEntry(d: Draft): RuleEntry {
       business_label: d.label.trim() || "（未命名）",
       params,
     },
-    meta: { source_level: d.sourceLevel, reason: d.reason.trim() || null },
+    meta: {
+      source_level: d.sourceLevel,
+      reason: d.reason.trim() || null,
+      origin: d.origin,
+      quote: d.quote.trim() || null,
+      valid_from: d.validFrom,
+      valid_until: d.validUntil,
+      review_on: d.reviewOn,
+      reason_sensitive: d.reasonSensitive,
+    },
   };
 }
 
@@ -82,6 +136,7 @@ function issueField(issue: RuleIssue, index: number): string {
   if (!issue.path.startsWith(prefix)) return "";
   const rest = issue.path.slice(prefix.length);
   if (rest.startsWith("meta.reason")) return "reason";
+  if (rest.startsWith("meta.valid_until")) return "valid_until";
   if (rest.startsWith("rule.business_label")) return "label";
   const m = /^rule\.params\.([a-z_]+)/.exec(rest);
   return m?.[1] ?? "";
@@ -111,6 +166,7 @@ export function RuleEditor(props: EditorProps) {
         sourceLevel: source.meta.source_level,
         reason: source.meta.reason ?? "",
         params: structuredClone(source.rule.params),
+        ...memoOf(source.meta),
       });
     } else setDraft(null);
   }, [props.open, props.editing, props.initial, props.catalog]);
@@ -286,6 +342,7 @@ export function RuleEditor(props: EditorProps) {
       sourceLevel: "ward",
       reason: "",
       params: structuredClone(type.defaults),
+      ...memoOf(undefined),
     });
 
   return (
@@ -389,6 +446,82 @@ export function RuleEditor(props: EditorProps) {
               aria-label="理由"
             />
           </Form.Item>
+          <Collapse
+            size="small"
+            className="mb"
+            defaultActiveKey={draft.quote || draft.validFrom || draft.validUntil || draft.reviewOn ? ["memo"] : []}
+            items={[
+              {
+                key: "memo",
+                label: "来历和有效期（原话、生效日、到期日、复核日）",
+                children: (
+                  <Row gutter={12}>
+                    <Col xs={24} md={12}>
+                      <Form.Item label="规则从哪里来">
+                        <Select
+                          value={draft.origin}
+                          onChange={(v: RuleOrigin) => setDraft({ ...draft, origin: v })}
+                          options={Object.entries(ORIGIN_TEXT).map(([value, label]) => ({ value, label }))}
+                          aria-label="规则从哪里来"
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={12}>
+                      <Form.Item label="理由" extra="勾选后理由只对护士长可见，其他人看到“个人原因”">
+                        <Checkbox
+                          checked={draft.reasonSensitive}
+                          onChange={(e) => setDraft({ ...draft, reasonSensitive: e.target.checked })}
+                        >
+                          理由涉及隐私
+                        </Checkbox>
+                      </Form.Item>
+                    </Col>
+                    <Col span={24}>
+                      <Form.Item label="原话" extra="当时是怎么说的，便于以后核对">
+                        <Input.TextArea
+                          value={draft.quote}
+                          onChange={(e) => setDraft({ ...draft, quote: e.target.value })}
+                          maxLength={500}
+                          autoSize={{ minRows: 1, maxRows: 4 }}
+                          aria-label="原话"
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                      <Form.Item label="生效日">
+                        <DatePicker
+                          value={draft.validFrom ? dayjs(draft.validFrom) : null}
+                          onChange={(d) => setDraft({ ...draft, validFrom: d ? d.format("YYYY-MM-DD") : null })}
+                          placeholder="立即生效"
+                          aria-label="生效日"
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                      <Form.Item label="到期日" {...status("valid_until")}>
+                        <DatePicker
+                          value={draft.validUntil ? dayjs(draft.validUntil) : null}
+                          onChange={(d) => setDraft({ ...draft, validUntil: d ? d.format("YYYY-MM-DD") : null })}
+                          placeholder="长期有效"
+                          aria-label="到期日"
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                      <Form.Item label="复核日" extra="临时规则请设到期日或复核日">
+                        <DatePicker
+                          value={draft.reviewOn ? dayjs(draft.reviewOn) : null}
+                          onChange={(d) => setDraft({ ...draft, reviewOn: d ? d.format("YYYY-MM-DD") : null })}
+                          placeholder="不复核"
+                          aria-label="复核日"
+                        />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                ),
+              },
+            ]}
+          />
           {otherRules.length > 0 && (
             <Alert
               type="warning"

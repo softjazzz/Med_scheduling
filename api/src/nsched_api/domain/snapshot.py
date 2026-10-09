@@ -7,9 +7,8 @@ codes go in: no names, employee numbers or leave reasons (AC-04).
 
 from __future__ import annotations
 
-import copy
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
@@ -21,6 +20,7 @@ from nsched_api.db import Conn
 from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
 from nsched_api.domain.ledgers import balances, definitions, engine_key
 from nsched_api.domain.rosters import cells_to_roster, load_head_cells
+from nsched_api.domain.rule_memory import for_period
 from nsched_api.domain.rules import head_entries
 
 
@@ -30,6 +30,8 @@ class Snapshot:
     rule_set_version: int
     config_version: int
     requests_version: int
+    # Rules applied to the whole period although valid for part of it (S05-Q11).
+    notices: list[dict[str, Any]] = field(default_factory=list)
 
 
 def request_rules(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -159,7 +161,7 @@ def build(
         """,
         (period["id"],),
     ).fetchall()
-    rules = [copy.deepcopy(e.rule) for e in entries]
+    rules, notices = for_period(entries, period["start_date"], period["end_date"])
     prune_selectors(
         rules,
         {label for s in staff for label in s["labels"]},
@@ -201,4 +203,6 @@ def build(
         problem["fixed"] = known(fixed)
     if baseline:
         problem["baseline"] = known(baseline)
-    return Snapshot(problem, rule_set_version, ward["config_version"], period["requests_version"])
+    return Snapshot(
+        problem, rule_set_version, ward["config_version"], period["requests_version"], notices
+    )

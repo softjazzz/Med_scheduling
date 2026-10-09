@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import uuid
+from datetime import UTC, date, datetime
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -14,10 +17,12 @@ from nsched_api.auth import CurrentPrincipal, ReadScope, WardScope, WriteScope, 
 from nsched_api.db import Conn, Database
 from nsched_api.domain.config import load_shift_types
 from nsched_api.domain.rule_catalog import CATALOG
+from nsched_api.domain.rule_memory import attention, for_period, stamp
 from nsched_api.domain.rule_text import describe
-from nsched_api.domain.rules import RuleEntry, validate_entries
+from nsched_api.domain.rules import RuleEntry, head_entries, validate_entries
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
+from nsched_api.routes.periods import load_period
 
 router = APIRouter(tags=["rule-sets"])
 
@@ -42,8 +47,44 @@ def shift_names(conn: Conn, ward_id: Any) -> dict[str, str]:
     return {r["code"]: r["display_name"] for r in load_shift_types(conn, ward_id, True)}
 
 
-def with_descriptions(rules: list[dict[str, Any]], names: dict[str, str]) -> list[dict]:
-    return [e | {"description": describe(e["rule"], names)} for e in rules]
+def user_names(conn: Conn, rules: list[dict[str, Any]]) -> dict[str, str]:
+    ids = sorted(
+        {str(e["meta"].get("confirmed_by")) for e in rules if e["meta"].get("confirmed_by")}
+    )
+    if not ids:
+        return {}
+    rows = conn.execute(
+        "SELECT id::text AS id, display_name FROM app_user WHERE id::text = ANY(%s)", (ids,)
+    ).fetchall()
+    return {r["id"]: r["display_name"] for r in rows}
+
+
+SENSITIVE_REASON = "个人原因"
+
+
+def masked(entry: dict[str, Any], can_write: bool) -> dict[str, Any]:
+    """Sensitive reasons are for head nurses only; others see "个人原因" (PRD F14)."""
+    meta = entry["meta"]
+    if can_write or not meta.get("reason_sensitive") or not meta.get("reason"):
+        return entry
+    return entry | {"meta": meta | {"reason": SENSITIVE_REASON, "quote": None}}
+
+
+def with_descriptions(
+    rules: list[dict[str, Any]],
+    names: dict[str, str],
+    users: dict[str, str] | None = None,
+    can_write: bool = True,
+) -> list[dict]:
+    users = users or {}
+    return [
+        masked(e, can_write)
+        | {
+            "description": describe(e["rule"], names),
+            "confirmed_by_name": users.get(str(e["meta"].get("confirmed_by"))),
+        }
+        for e in rules
+    ]
 
 
 def version_out(row: dict, with_rules: bool = True) -> dict[str, Any]:
@@ -102,6 +143,13 @@ def save_rule_set(
             current_version=current["rule_set_version"] if current else None,
         )
     version = row["rule_set_version"]
+    # The CAS above guarantees expected_version was the head being replaced.
+    before = conn.execute(
+        "SELECT rules FROM rule_set_version WHERE ward_id = %s AND version = %s",
+        (scope.ward_id, expected_version),
+    ).fetchone()
+    previous = [RuleEntry.model_validate(e) for e in before["rules"]] if before else []
+    entries = stamp(entries, previous, str(scope.principal.user_id), datetime.now(UTC))
     conn.execute(
         "INSERT INTO rule_set_version (tenant_id, ward_id, version, rules, note, created_by) "
         "VALUES (%s, %s, %s, %s, %s, %s)",
@@ -135,6 +183,7 @@ def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> di
             (scope.ward_id,),
         ).fetchone()
         names = shift_names(conn, scope.ward_id)
+        users = user_names(conn, row["rules"]) if row else {}
     if row is None:
         return {
             "version": 0,
@@ -145,8 +194,43 @@ def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> di
             "rule_count": 0,
         }
     out = version_out(row)
-    out["rules"] = with_descriptions(out["rules"], names)
+    out["rules"] = with_descriptions(out["rules"], names, users, scope.principal.can_write)
     return out
+
+
+@router.get("/wards/{ward_id}/rule-set/attention")
+def get_attention(
+    scope: ReadScope, db: Annotated[Database, Depends(database)], on: date | None = None
+) -> dict[str, Any]:
+    """Rules expired, expiring within 14 days, or due for review (S05 AC-03)."""
+    with db.tx(scope.tenant_id) as conn:
+        _version, entries = head_entries(conn, scope.ward_id)
+        names = shift_names(conn, scope.ward_id)
+        tz = conn.execute("SELECT timezone FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
+    assert tz is not None
+    today = on or datetime.now(ZoneInfo(tz["timezone"])).date()
+    by_id = {e.rule.get("id"): e for e in entries}
+    items = [
+        a
+        | {
+            "business_label": by_id[a["rule_id"]].rule.get("business_label"),
+            "description": describe(by_id[a["rule_id"]].rule, names),
+        }
+        for a in attention(entries, today)
+    ]
+    return {"on": today.isoformat(), "items": items}
+
+
+@router.get("/wards/{ward_id}/periods/{period_id}/rule-notes")
+def get_rule_notes(
+    scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
+) -> dict[str, Any]:
+    """Rules applied to the whole period although valid for part of it (S05-Q11)."""
+    with db.tx(scope.tenant_id) as conn:
+        period = load_period(conn, scope.ward_id, period_id)
+        _version, entries = head_entries(conn, scope.ward_id)
+    _rules, notices = for_period(entries, period["start_date"], period["end_date"])
+    return {"notices": notices}
 
 
 @router.get("/wards/{ward_id}/rule-set/versions")
@@ -169,10 +253,11 @@ def get_version(
             _SELECT + " WHERE r.ward_id = %s AND r.version = %s", (scope.ward_id, version)
         ).fetchone()
         names = shift_names(conn, scope.ward_id)
+        users = user_names(conn, row["rules"]) if row else {}
     if row is None:
         raise ApiError(404, "RULE_SET_VERSION_NOT_FOUND", "没有这个规则集版本")
     out = version_out(row)
-    out["rules"] = with_descriptions(out["rules"], names)
+    out["rules"] = with_descriptions(out["rules"], names, users, scope.principal.can_write)
     return out
 
 

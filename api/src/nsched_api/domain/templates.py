@@ -37,7 +37,7 @@ OFF = {"code": "休", "display_name": "休息", "color": "#e8e8e8", "state": "re
 
 
 def _rule(rule_id: str, template: str, label: str, params: dict, **extra: Any) -> dict[str, Any]:
-    meta = {"source_level": extra.pop("source_level", "ward")}
+    meta = {"source_level": extra.pop("source_level", "ward"), "origin": "template"}
     if "reason" in extra:
         meta["reason"] = extra.pop("reason")
     return {

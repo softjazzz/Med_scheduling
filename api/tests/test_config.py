@@ -122,11 +122,23 @@ def test_rule_set_versions_are_immutable_and_need_the_current_version(
     head_rs = head.get(base).json()
     assert head_rs["version"] == 2 and len(head_rs["rules"]) == 2
     old = head.get(f"{base}/versions/1").json()
+    meta = old["rules"][0]["meta"]
+    assert meta.pop("confirmed_at") and meta.pop("confirmed_by") == str(world.head_nurse)
     assert old["rules"] == [
         {
             "rule": v1[0]["rule"],
-            "meta": {"source_level": "ward", "reason": None},
+            "meta": {
+                "source_level": "ward",
+                "reason": None,
+                "origin": "manual",
+                "quote": None,
+                "valid_from": None,
+                "valid_until": None,
+                "review_on": None,
+                "reason_sensitive": False,
+            },
             "description": "每天 白班 至少 1 人",
+            "confirmed_by_name": "护士长甲",
         }
     ]
     assert old["note"] == "初版" and old["created_by"] == "护士长甲"
