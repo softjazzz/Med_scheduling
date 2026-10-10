@@ -105,7 +105,7 @@ S02_SETTINGS = settings(
 
 
 @S02_SETTINGS
-@given(problems(max_rules=5, s02=True))
+@given(problems(max_rules=5, s02=True, t13=True))
 def test_s02_solver_output_passes_checker_and_measures_agree(payload: dict[str, Any]) -> None:
     """Property 1 with soft rules, history and baselines; property 3 (S02 AC-05)."""
     parsed = parse_problem(payload)
@@ -115,6 +115,8 @@ def test_s02_solver_output_passes_checker_and_measures_agree(payload: dict[str, 
     result = solve(parsed.problem, OPTS)
     event(f"status={result.status}")
     event(f"soft={len(result.solver_measures)}")
+    t13 = next(r for r in payload["rules"] if r["template"] == "T13")
+    event(f"t13_window={t13['params']['window']}")
 
     assert result.status in {"feasible", "optimal", "time_limit", "infeasible"}, (
         result.status,
@@ -131,7 +133,7 @@ def test_s02_solver_output_passes_checker_and_measures_agree(payload: dict[str, 
 
 
 @S02_SETTINGS
-@given(problems(max_rules=6, s02=True), st.data())
+@given(problems(max_rules=6, s02=True, t13=True), st.data())
 def test_s02_checker_valid_roster_is_accepted(payload: dict[str, Any], data: st.DataObject) -> None:
     """Property 2 with history (compilation not stricter than the checker) and
     property 4: soft measures are encoded exactly (maximising them cannot move them)."""

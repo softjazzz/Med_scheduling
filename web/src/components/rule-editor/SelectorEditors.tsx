@@ -347,6 +347,7 @@ export function ShiftStepsEditor({
   sites,
   min,
   max,
+  firstLabel = "上",
 }: {
   value: Selector[];
   onChange: (v: Selector[]) => void;
@@ -354,12 +355,13 @@ export function ShiftStepsEditor({
   sites: Site[];
   min: number;
   max: number;
+  firstLabel?: string;
 }) {
   return (
     <Space direction="vertical" className="full">
       {value.map((step, i) => (
         <div key={i} className="step-row">
-          <span className="step-index">{i === 0 ? "上" : `第 ${i + 1} 天`}</span>
+          <span className="step-index">{i === 0 ? firstLabel : `第 ${i + 1} 天`}</span>
           <ShiftSelectorEditor
             value={step}
             shifts={shifts}

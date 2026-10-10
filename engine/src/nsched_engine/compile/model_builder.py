@@ -27,7 +27,7 @@ from ortools.sat.python import cp_model
 from nsched_engine.index import ProblemIndex
 from nsched_engine.problem.models import RuleInstance
 from nsched_engine.problem.validate import ValidatedProblem
-from nsched_engine.selectors import resolve_dates, resolve_shifts, resolve_staff
+from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
     AvailabilityParams,
     CounterParams,
@@ -35,6 +35,7 @@ from nsched_engine.templates.params import (
     EligibilityParams,
     FairnessParams,
     PairingParams,
+    PatternOccurrenceParams,
     PreferenceParams,
     RunLengthParams,
     StabilityParams,
@@ -618,6 +619,52 @@ def _stability(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
             b.penalize(rule, p.person_weight * person)
 
 
+# -- T13 ---------------------------------------------------------------------------------------
+
+
+def _pattern_match(
+    b: ModelBuilder, staff_id: str, start: int, steps: Sequence[frozenset[str]]
+) -> Term:
+    """Exact 0/1 indicator that every consecutive pattern step matches."""
+    states = [sum(b.terms(staff_id, start + offset, codes)) for offset, codes in enumerate(steps)]
+    if any(isinstance(state, int) and state == 0 for state in states):
+        return 0
+    variable_states = [state for state in states if not isinstance(state, int)]
+    if not variable_states:
+        return 1
+    matched = b.model.new_bool_var("")
+    for state in variable_states:
+        b.model.add(matched <= state)
+    b.model.add(matched >= sum(states) - len(states) + 1)
+    return matched
+
+
+def _pattern_occurrence(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
+    assert isinstance(p, PatternOccurrenceParams)
+    positions = list(range(b.n)) if p.window == "horizon" else list(range(-b.offset, b.n))
+    dates = [b.index.ext_date(pos) for pos in positions]
+    windows = _counter_windows(p.window, positions, dates, p.window_days)
+    steps = [resolve_shifts(step, b.problem) for step in p.steps]
+    for staff_id in sorted(resolve_staff(p.staff, b.problem)):
+        for members, full in windows:
+            if not full or members[-1] < 0:
+                continue
+            if not all(b.index.is_employed(staff_id, b.index.ext_date(pos)) for pos in members):
+                continue
+            if not all(
+                pos >= 0 or b.index.tail_code(staff_id, b.index.ext_date(pos)) is not None
+                for pos in members
+            ):
+                continue
+            matches = [
+                _pattern_match(b, staff_id, start, steps)
+                for offset, start in enumerate(members)
+                if offset + len(steps) <= len(members)
+                and date_matches(p.dates, b.index.ext_date(start), b.problem.horizon)
+            ]
+            b.ge(matches, p.min_occurrences, rule)
+
+
 _COMPILERS = {
     "T02": _coverage,
     "T03": _filtered,
@@ -630,4 +677,5 @@ _COMPILERS = {
     "T10": _fairness,
     "T11": _preference,
     "T12": _stability,
+    "T13": _pattern_occurrence,
 }

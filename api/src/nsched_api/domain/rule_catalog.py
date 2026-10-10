@@ -294,6 +294,46 @@ _TYPES = [
         default_priority="high",
         soft_only=True,
     ),
+    RuleType(
+        "T13",
+        "T13",
+        "周期内至少出现一次连续模式",
+        "休息与工时",
+        "要求每人在每月、每周、任意连续若干天或整个周期内，至少出现若干次指定的连续排法，"
+        "如每月至少一个完整周末休息、每两周至少一次连续休息两天",
+        (
+            STAFF,
+            Field("steps", "shift_steps", "连续模式", required=True, min=2, max=7),
+            Field("dates", "dates", "模式起始日", help="不选表示可以从任意日期开始"),
+            Field(
+                "window",
+                "enum",
+                "统计范围",
+                required=True,
+                options=(
+                    ("rolling", "任意连续若干天"),
+                    ("week", "每周（周一至周日）"),
+                    ("month", "每个自然月"),
+                    ("horizon", "整个排班周期"),
+                ),
+            ),
+            Field(
+                "window_days",
+                "int",
+                "连续天数",
+                help="统计范围为“任意连续若干天”时填写，且不能短于连续模式",
+                min=2,
+                max=62,
+            ),
+            Field("min_occurrences", "int", "至少出现（次）", min=1, max=62),
+        ),
+        {
+            "steps": [{"tags_any": ["off"]}, {"tags_any": ["off"]}],
+            "dates": {"weekdays": [5]},
+            "window": "month",
+            "min_occurrences": 1,
+        },
+    ),
 ]
 
 CATALOG: dict[str, RuleType] = {t.id: t for t in _TYPES}

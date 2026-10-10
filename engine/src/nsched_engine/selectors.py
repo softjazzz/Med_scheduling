@@ -68,18 +68,21 @@ def resolve_shifts(selector: ShiftSelector, problem: HasEntities) -> frozenset[s
 
 
 def resolve_dates(selector: DateSelector, problem: HasEntities) -> tuple[date, ...]:
-    holidays = problem.horizon.holidays
-    selected: list[date] = []
-    for day in horizon_dates(problem.horizon):
-        if selector.range is not None and not selector.range.contains(day):
-            continue
-        if selector.dates is not None and day not in selector.dates:
-            continue
-        if selector.weekdays is not None and day.weekday() not in selector.weekdays:
-            continue
-        if selector.holidays is True and day not in holidays:
-            continue
-        if selector.holidays is False and day in holidays:
-            continue
-        selected.append(day)
-    return tuple(selected)
+    return tuple(
+        day
+        for day in horizon_dates(problem.horizon)
+        if date_matches(selector, day, problem.horizon)
+    )
+
+
+def date_matches(selector: DateSelector, day: date, horizon: Horizon) -> bool:
+    """Whether one day matches a selector, including days on the history axis."""
+    if selector.range is not None and not selector.range.contains(day):
+        return False
+    if selector.dates is not None and day not in selector.dates:
+        return False
+    if selector.weekdays is not None and day.weekday() not in selector.weekdays:
+        return False
+    if selector.holidays is True and day not in horizon.holidays:
+        return False
+    return not (selector.holidays is False and day in horizon.holidays)

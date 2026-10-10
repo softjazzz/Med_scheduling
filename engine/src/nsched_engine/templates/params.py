@@ -1,4 +1,4 @@
-"""Parameter schemas of the constraint templates (T02-T12).
+"""Parameter schemas of the constraint templates (T02-T13).
 
 T01 (one state per person per day), the employment window and long absences are
 structural and always enforced; they are not configurable rule templates.
@@ -269,6 +269,35 @@ class StabilityParams(EngineModel):
         yield "dates", self.dates
 
 
+class PatternOccurrenceParams(EngineModel):
+    """T13: a consecutive multi-day pattern occurs often enough in every window.
+
+    ``dates`` selects candidate start days, not every day in the pattern.
+    """
+
+    template: Literal["T13"] = "T13"
+    staff: StaffSelector = StaffSelector()
+    steps: tuple[ShiftSelector, ...] = Field(min_length=2, max_length=7)
+    dates: DateSelector = DateSelector()
+    window: Literal["rolling", "week", "month", "horizon"]
+    window_days: int | None = Field(default=None, ge=2, le=62)
+    min_occurrences: int = Field(default=1, ge=1, le=62)
+
+    @model_validator(mode="after")
+    def _consistency(self) -> Self:
+        if (self.window == "rolling") != (self.window_days is not None):
+            raise _out_of_range("window_days is required exactly when window is 'rolling'")
+        if self.window_days is not None and self.window_days < len(self.steps):
+            raise _out_of_range("window_days must not be shorter than steps")
+        return self
+
+    def selectors(self) -> Iterator[tuple[str, Selector]]:
+        yield "staff", self.staff
+        for i, step in enumerate(self.steps):
+            yield f"steps[{i}]", step
+        yield "dates", self.dates
+
+
 TemplateParams = (
     CoverageParams
     | EligibilityParams
@@ -283,6 +312,7 @@ TemplateParams = (
     | FairnessParams
     | PreferenceParams
     | StabilityParams
+    | PatternOccurrenceParams
 )
 
 PARAM_ADAPTERS: dict[str, TypeAdapter[TemplateParams]] = {
@@ -297,6 +327,7 @@ PARAM_ADAPTERS: dict[str, TypeAdapter[TemplateParams]] = {
     "T10": TypeAdapter(FairnessParams),
     "T11": TypeAdapter(PreferenceParams),
     "T12": TypeAdapter(StabilityParams),
+    "T13": TypeAdapter(PatternOccurrenceParams),
 }
 
 # Raw selector fields per template, used to keep checking references when the
@@ -318,6 +349,7 @@ RAW_SELECTOR_FIELDS: dict[str, dict[str, type[EngineModel]]] = {
     "T10": {"staff": StaffSelector, "shifts": ShiftSelector, "dates": DateSelector},
     "T11": {"staff": StaffSelector, "shifts": ShiftSelector, "dates": DateSelector},
     "T12": {"staff": StaffSelector, "dates": DateSelector},
+    "T13": {"staff": StaffSelector, "dates": DateSelector},
 }
 
 SUPPORTED_PRIORITIES = frozenset({"hard", "high", "normal", "low"})

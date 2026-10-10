@@ -205,4 +205,19 @@ def _describe(rule: Mapping[str, Any], names: Mapping[str, str]) -> str:
             f"{staff} 重排时尽量少改动已有班表（每改一格计 {p.get('cell_weight', 1)}，"
             f"每牵动一人计 {p.get('person_weight', 3)}）"
         )
+    if template == "T13":
+        steps = [shifts_text(step, names) for step in p.get("steps") or []]
+        if len(steps) < 2:
+            return INCOMPLETE
+        window = {
+            "rolling": f"任意连续 {p.get('window_days')} 天内",
+            "week": "每周",
+            "month": "每月",
+            "horizon": "整个周期内",
+        }[p["window"]]
+        start = f"（从{dates_text(p.get('dates'))}开始）" if p.get("dates") else ""
+        return (
+            f"{staff} {window}至少出现 {p.get('min_occurrences', 1)} 次："
+            f"{_join(steps, ' → ')}{start}"
+        )
     return INCOMPLETE

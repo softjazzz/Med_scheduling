@@ -325,7 +325,11 @@ export function RuleEditor(props: EditorProps) {
                 setParam("max", undefined);
               }
               // "连续天数" only belongs to the rolling window.
-              if (draft?.type.template === "T06" && f.name === "window" && next !== "rolling") {
+              if (
+                (draft?.type.template === "T06" || draft?.type.template === "T13") &&
+                f.name === "window" &&
+                next !== "rolling"
+              ) {
                 setParam("window_days", undefined);
               }
               setParam(f.name, next);
@@ -343,6 +347,7 @@ export function RuleEditor(props: EditorProps) {
             sites={props.sites}
             min={f.min ?? 2}
             max={f.max ?? 7}
+            firstLabel={draft?.type.template === "T13" ? "第 1 天" : undefined}
           />
         );
       case "date_ranges":

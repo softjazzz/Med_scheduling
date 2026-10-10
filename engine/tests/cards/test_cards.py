@@ -213,6 +213,21 @@ def r12(problem: ValidatedProblem, roster: Roster) -> None:
                 assert row[i - 1] == "P"
 
 
+def r13(problem: ValidatedProblem, roster: Roster) -> None:
+    dates = sorted({day for _, day in roster})
+    for staff_id, row in by_staff(roster).items():
+        assert any(
+            roster[(staff_id, day)] == "休" and roster[(staff_id, day + timedelta(days=1))] == "休"
+            for day in dates
+            if day.weekday() == 5 and day + timedelta(days=1) <= dates[-1]
+        )
+        for start in range(len(row) - 14 + 1):
+            window = row[start : start + 14]
+            assert any(window[i : i + 2] == ["休", "休"] for i in range(len(window) - 1))
+    for day in dates:
+        assert sum(roster[(staff.id, day)] == "A" for staff in problem.staff) == 1
+
+
 def night_spread(roster: Roster) -> int:
     n = nights(roster)
     return max(n.values()) - min(n.values())
@@ -236,6 +251,7 @@ SEMANTICS: dict[str, Callable[[ValidatedProblem, Roster], None]] = {
     "R10": r10,
     "R11": r11,
     "R12": r12,
+    "R13": r13,
     "R1S": r1s,
 }
 

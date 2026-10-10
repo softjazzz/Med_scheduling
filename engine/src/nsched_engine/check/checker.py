@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 from nsched_engine.index import ProblemIndex
 from nsched_engine.problem.models import RuleInstance, ShiftType
 from nsched_engine.problem.validate import ValidatedProblem
-from nsched_engine.selectors import resolve_dates, resolve_shifts, resolve_staff
+from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
     AvailabilityParams,
     CounterParams,
@@ -29,6 +29,7 @@ from nsched_engine.templates.params import (
     EligibilityParams,
     FairnessParams,
     PairingParams,
+    PatternOccurrenceParams,
     PreferenceParams,
     RunLengthParams,
     StabilityParams,
@@ -556,6 +557,45 @@ def _stability(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator
             )
 
 
+def _pattern_occurrence(
+    ctx: _Context, rule: RuleInstance, p: TemplateParams
+) -> Iterator[Violation]:
+    assert isinstance(p, PatternOccurrenceParams)
+    axis = ctx.dates if p.window == "horizon" else ctx.index.ext_dates
+    steps = [resolve_shifts(step, ctx.problem) for step in p.steps]
+    selected_codes = tuple(sorted(set().union(*steps)))
+    for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
+        for days, full in _windows(p.window, axis, p.window_days):
+            if not full or days[-1] < ctx.start:
+                continue
+            if not all(ctx.index.is_employed(staff_id, day) for day in days):
+                continue
+            if not all(
+                day >= ctx.start or ctx.index.tail_code(staff_id, day) is not None for day in days
+            ):
+                continue
+            occurrences = 0
+            for i, start in enumerate(days):
+                if i + len(steps) > len(days):
+                    break
+                if not date_matches(p.dates, start, ctx.problem.horizon):
+                    continue
+                if all(
+                    ctx.code(staff_id, days[i + k]) in choices for k, choices in enumerate(steps)
+                ):
+                    occurrences += 1
+            if occurrences < p.min_occurrences:
+                shortfall = p.min_occurrences - occurrences
+                yield _v(
+                    rule,
+                    staff_id,
+                    (days[0], days[-1]),
+                    selected_codes,
+                    f"pattern occurs {occurrences} times, at least {p.min_occurrences} required",
+                    shortfall,
+                )
+
+
 _TEMPLATE_CHECKS: dict[
     str, Callable[[_Context, RuleInstance, TemplateParams], Iterator[Violation]]
 ] = {
@@ -570,4 +610,5 @@ _TEMPLATE_CHECKS: dict[
     "T10": _fairness,
     "T11": _preference,
     "T12": _stability,
+    "T13": _pattern_occurrence,
 }

@@ -87,6 +87,31 @@ def bounds(draw: st.DrawFn, low: int, high: int) -> dict[str, int]:
 
 
 @st.composite
+def pattern_params(
+    draw: st.DrawFn,
+    ids: list[str],
+    labels: list[str],
+    days: int,
+    windows: tuple[str, ...] = ("rolling", "week", "month", "horizon"),
+) -> dict[str, Any]:
+    width = draw(st.integers(2, min(3, days)))
+    window = draw(st.sampled_from(windows))
+    params: dict[str, Any] = {
+        "staff": draw(staff_selector(ids, labels)),
+        "steps": [draw(shift_selector()) for _ in range(width)],
+        "window": window,
+        "min_occurrences": draw(st.integers(1, 2)),
+    }
+    if window == "rolling":
+        params["window_days"] = draw(st.integers(width, max(width, days)))
+    if draw(st.booleans()):
+        params["dates"] = {
+            "weekdays": draw(st.lists(st.integers(0, 6), min_size=1, max_size=3, unique=True))
+        }
+    return params
+
+
+@st.composite
 def rule(
     draw: st.DrawFn,
     idx: int,
@@ -97,7 +122,7 @@ def rule(
 ) -> dict[str, Any]:
     templates = ["T02", "T03", "T04", "T05", "T06", "T07"]
     if s02:
-        templates += ["T08", "T09", "T10", "T11"]
+        templates += ["T08", "T09", "T10", "T11", "T13"]
     template = draw(st.sampled_from(templates))
     params: dict[str, Any]
     if template == "T02":
@@ -180,6 +205,8 @@ def rule(
             "shifts": draw(shift_selector()),
             "kind": draw(st.sampled_from(["prefer", "avoid"])),
         }
+    elif template == "T13":
+        params = draw(pattern_params(ids, labels, days))
     else:
         run = draw(bounds(1, 4))
         params = {"staff": draw(staff_selector(ids, labels)), "shifts": draw(shift_selector())}
@@ -202,7 +229,9 @@ def rule(
 
 
 @st.composite
-def problems(draw: st.DrawFn, max_rules: int = 4, s02: bool = False) -> dict[str, Any]:
+def problems(
+    draw: st.DrawFn, max_rules: int = 4, s02: bool = False, t13: bool = False
+) -> dict[str, Any]:
     days = draw(st.integers(4, 10))
     n_staff = draw(st.integers(2, 5))
     ids = [f"S{i:02d}" for i in range(1, n_staff + 1)]
@@ -224,6 +253,18 @@ def problems(draw: st.DrawFn, max_rules: int = 4, s02: bool = False) -> dict[str
     labels = sorted({m["labels"][0] for m in staff})
     count = draw(st.integers(0, max_rules))
     rules = [draw(rule(i, ids, labels, days, s02)) for i in range(count)]
+    if t13:
+        rules.append(
+            {
+                "id": "pattern-required",
+                "template": "T13",
+                "business_label": "pattern-required",
+                "priority": draw(st.sampled_from(["hard", "high", "normal", "low"])),
+                "weight": draw(st.integers(1, 5)),
+                "allow_empty": True,
+                "params": draw(pattern_params(ids, labels, days, ("rolling", "week", "horizon"))),
+            }
+        )
     payload: dict[str, Any] = {
         "schema_version": "nsched-problem/v1",
         "horizon": {"start": day_str(0), "end": day_str(days - 1)},

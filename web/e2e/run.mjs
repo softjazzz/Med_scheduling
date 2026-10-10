@@ -437,6 +437,36 @@ async function main() {
     const cap = capRules.rules.find((r) => r.rule.business_label === "每周工时不超过 48 小时");
     check(cap?.rule.params.basis === "minutes" && cap?.rule.params.max === 48 * 60, "weekly hours cap entered in hours, stored in minutes");
 
+    // Pattern occurrence (rule coverage G2): a complete weekend every month.
+    await btn(page, "新增规则").click();
+    await page.locator(".rule-type-card", { hasText: "周期内至少出现一次连续模式" }).click();
+    await editor.getByRole("textbox", { name: "规则名称" }).fill("每月至少一个完整周末休息");
+    await editor.getByText("第 1 天", { exact: true }).waitFor();
+    await editor.getByText("第 2 天", { exact: true }).waitFor();
+    await editor.getByText("任意连续若干天", { exact: true }).click();
+    await editor.getByRole("spinbutton", { name: "连续天数" }).fill("14");
+    await editor.getByText(/任意连续 14 天内至少出现 1 次/).waitFor();
+    await editor.getByText("每个自然月", { exact: true }).click();
+    check(
+      (await editor.getByRole("spinbutton", { name: "连续天数" }).inputValue()) === "",
+      "pattern editor clears rolling days when switching to a calendar month",
+    );
+    await editor.getByText("所有人 每月至少出现 1 次：休息类班次 → 休息类班次（从每周六开始）").waitFor();
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.locator(".ant-table-row", { hasText: "每月至少一个完整周末休息" }).waitFor();
+    const patternRules = await (
+      await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, { headers: { Authorization: `Bearer ${info.head_nurse_token}` } })
+    ).json();
+    const pattern = patternRules.rules.find((r) => r.rule.business_label === "每月至少一个完整周末休息");
+    check(
+      pattern?.rule.template === "T13" &&
+        pattern?.rule.params.window === "month" &&
+        pattern?.rule.params.window_days === undefined &&
+        pattern?.rule.params.dates?.weekdays?.[0] === 5 &&
+        pattern?.rule.params.steps?.every((s) => s.tags_any?.[0] === "off"),
+      "complete-weekend pattern added through the form with structured parameters",
+    );
+
     await btn(page, "新增规则").click();
     await page.locator(".rule-type-card", { hasText: "能上 / 不能上的班" }).click();
     await editor.getByRole("textbox", { name: "规则名称" }).fill("合成护士05 暂不上夜班");
@@ -716,8 +746,9 @@ async function main() {
     check(chatOverflow <= 1, `assistant chat works on a 390px screen (${chatOverflow}px)`);
     await mobile.goto(`${baseUrl}/#/rules`);
     await btn(mobile, "新增规则").click();
-    await mobile.locator(".rule-type-card", { hasText: "每班人数" }).click();
+    await mobile.locator(".rule-type-card", { hasText: "周期内至少出现一次连续模式" }).click();
     await mobile.locator(".rule-editor").getByRole("textbox", { name: "规则名称" }).waitFor();
+    await mobile.locator(".rule-editor").getByText("第 1 天", { exact: true }).waitFor();
     const editorOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     check(editorOverflow <= 1, `rule editor fits a 390px screen (${editorOverflow}px)`);
     await mobile.screenshot({ path: path.join(out, "narrow-rule-editor.png") });

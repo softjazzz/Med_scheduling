@@ -66,6 +66,7 @@ MODELS = {
     "T10": params.FairnessParams,
     "T11": params.PreferenceParams,
     "T12": params.StabilityParams,
+    "T13": params.PatternOccurrenceParams,
 }
 
 
@@ -299,3 +300,47 @@ def test_hours_cap_rules_are_saved_and_validated(head: Api, world: World) -> Non
     body = head.post(f"{base}/validate", {"rules": [*BASE_RULES, days]}).json()
     assert not body["valid"]
     assert [e["rule_id"] for e in body["errors"]] == ["too-many"]
+
+
+def test_pattern_occurrence_catalog_text_and_save(head: Api, world: World) -> None:
+    names = {"休": "休息"}
+    full_weekend = {
+        "steps": [{"tags_any": ["off"]}, {"tags_any": ["off"]}],
+        "dates": {"weekdays": [5]},
+        "window": "month",
+        "min_occurrences": 1,
+    }
+    fortnight = {
+        "steps": [{"tags_any": ["off"]}, {"tags_any": ["off"]}],
+        "window": "rolling",
+        "window_days": 14,
+        "min_occurrences": 1,
+    }
+
+    rule_type = CATALOG["T13"]
+    assert rule_type.name == "周期内至少出现一次连续模式"
+    assert {field.name for field in rule_type.fields} == set(
+        params.PatternOccurrenceParams.model_fields
+    ) - {"template"}
+    assert describe({"template": "T13", "params": full_weekend}, names) == (
+        "所有人 每月至少出现 1 次：休息类班次 → 休息类班次（从每周六开始）"
+    )
+    assert describe({"template": "T13", "params": fortnight}, names) == (
+        "所有人 任意连续 14 天内至少出现 1 次：休息类班次 → 休息类班次"
+    )
+
+    ward = small_ward(head, world)
+    saved = head.put(
+        f"{ward.base}/rule-set",
+        {
+            "expected_version": 1,
+            "rules": [*BASE_RULES, entry("full-weekend", "T13", full_weekend)],
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    stored = {e["rule"]["id"]: e for e in head.get(f"{ward.base}/rule-set").json()["rules"]}[
+        "full-weekend"
+    ]
+    assert stored["description"] == (
+        "所有人 每月至少出现 1 次：休息类班次 → 休息类班次（从每周六开始）"
+    )

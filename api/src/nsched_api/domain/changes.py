@@ -29,7 +29,7 @@ Roster = dict[tuple[str, date], str]
 Key = tuple[str, str | None, tuple[date, ...]]
 
 # Templates whose violations depend only on one person's own cells.
-PERSONAL = frozenset({"T03", "T04", "T05", "T06", "T07"})
+PERSONAL = frozenset({"T03", "T04", "T05", "T06", "T07", "T13"})
 
 
 def hard_only(problem: ValidatedProblem) -> ValidatedProblem:

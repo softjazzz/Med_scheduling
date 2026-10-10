@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 写于 | 2026-10-09，最后一个提交 `eadbcb6`（已推送到 `origin/main`） |
-| 仓库 | `D:\LLM\nurse-scheduling`，远端 https://github.com/softjazzz/Med_scheduling （私有） |
+| 写于 | 2026-10-10；进入 S16 前的基线为 `73ac130`（已推送），S16 在本地分支提交后**未推送**；准确提交以 `git log -1` 为准 |
+| 仓库 | 主目录 `D:\LLM\nurse-scheduling`；S16 隔离 worktree `C:\Users\Coldplay\.codex\worktrees\s16-pattern-occurrence\nurse-scheduling`，分支 `codex/s16-pattern-occurrence`；远端为私有仓库 |
 | 读这份之后再读 | [AGENTS.md](../AGENTS.md)（开发方式）→ [constitution.md](constitution.md)（最高优先级）→ [specs/README.md](specs/README.md)（切片状态） |
 
 这份文档写的是**当前状态、环境里的坑和用户的偏好**。开发方式和项目原则不在这里重复，以 AGENTS.md 和 constitution.md 为准。
@@ -14,24 +14,23 @@
 
 | 组成 | 位置 | 技术 |
 |---|---|---|
-| 求解引擎 | `engine/` | Python 3.12，OR-Tools CP-SAT；规则模板 T02–T12 |
+| 求解引擎 | `engine/` | Python 3.12，OR-Tools CP-SAT；规则模板 T02–T13 |
 | 业务服务 | `api/` | FastAPI，psycopg3 原生 SQL，PostgreSQL 行级安全（`app.tenant_id`），Alembic 迁移 0001–0006 |
 | 护士长工作台 | `web/` | React 19，Ant Design 6，Vite，Vitest；浏览器验证 `web/e2e/run.mjs` |
 | AI 层 | `harness/`（在 WSL 里跑） | DeepSeek Harness（DSH）`0.2.0-rc.2`，插件 `harness/nsched-bridge`，模型 `deepseek-flash` |
 
 ## 2. 当前进度
 
-切片状态见 [specs/README.md](specs/README.md)。已完成：S01–S05、S07、S08、S10（后端）、S13–S15。
+切片状态见 [specs/README.md](specs/README.md)。已完成：S01–S05、S07、S08、S10（后端）、S13–S16。
 
 最近做完的：
-- **S05 AI 基础**：AI 助手页面、提议与确认、代号化、规则记忆库、真实模型验收（[报告](specs/S05-ai-foundation/report.md)）。
-- **规则覆盖排查**：[design/rule-coverage.md](design/rule-coverage.md)，52 条常见规矩逐条对照。其中 G1（每周工时上限，T06 `basis: minutes`）和 G4（T11 可以作为"必须遵守"的固定安排）已完成。
+- **S16 / G2**：新增 T13“周期内排法至少出现若干次”，支持每月完整周末、任意连续 14 天至少一次双连休；求解器和独立校验器分别实现，随机交叉验证、R13、API、编辑器和浏览器验收均已完成（[报告](specs/S16-pattern-occurrence/report.md)）。
+- **规则覆盖排查**：[design/rule-coverage.md](design/rule-coverage.md)，52 条常见规矩当前 43 条可直接表达、9 条表达不便、0 条不能表达；G1、G2、G4 已完成。
 
 ### 建议的下一步（用户已同意的方向）
 
-1. **G2："至少出现一次"的规则**（如"每月至少一个完整周末休息""每两周至少连休 2 天"）：需要一个新的规则模板，编译器和独立校验器各写一份，加规则卡和随机交叉验证。工作量中等。见 rule-coverage.md 第 3 节。
-2. **G3："每月第 N 个星期几"**：扩展日期条件。工作量小。
-3. 每个改动都按 AGENTS.md：先补文档，再写会失败的测试，再实现。
+1. **G3 / S17："每月第 N 个星期几"**：扩展日期条件，按规格先行、测试先行贯通解析、校验、求解、说明和编辑器。
+2. 每个改动都按 AGENTS.md：先补文档，再写会失败的测试，再实现。
 
 ### 用户明确说"先不做"的
 
@@ -96,8 +95,8 @@
 
 ## 5. 测试规模（最近一次完整检查）
 
-engine 155、api 287、web 6 个单元测试 + 浏览器验证 90 项、harness 8 项，全部通过。
+engine 172、api 293、web 6 个单元测试 + 浏览器验证 92 项、harness 8 项，全部通过。
 
-## 6. 跨会话记忆
+## 6. 交接边界
 
-上一个 agent 的记忆文件在 `C:\Users\Coldplay\.claude\projects\D--LLM-hospital-scheduling\memory\`（开发环境、DSH 验证结果、用户所在地等），会话记录在同目录的 `37deb35c-….jsonl`。如果和本文档冲突，以本文档和仓库里的文档为准。
+仓库文档已经包含继续工作需要的事实；不要重新读取旧 Claude 会话 JSONL。若交接快照、本文档和 Git 状态不一致，以实际仓库内容与 Git 状态为准。
