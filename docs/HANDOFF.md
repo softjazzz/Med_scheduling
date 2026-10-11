@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 写于 | 2026-10-10；进入 S16 前的基线为 `73ac130`（已推送），S16 在本地分支提交后**未推送**；准确提交以 `git log -1` 为准 |
-| 仓库 | 主目录 `D:\LLM\nurse-scheduling`；S16 隔离 worktree `C:\Users\Coldplay\.codex\worktrees\s16-pattern-occurrence\nurse-scheduling`，分支 `codex/s16-pattern-occurrence`；远端为私有仓库 |
+| 写于 | 2026-10-10；远端 `main` 的已知基线为 `73ac130`，S16、S17 均在本地分支提交后**未推送**；准确提交以各 worktree 的 `git log -1` 为准 |
+| 仓库 | 主目录 `D:\LLM\nurse-scheduling`；S16 worktree `C:\Users\Coldplay\.codex\worktrees\s16-pattern-occurrence\nurse-scheduling`（`codex/s16-pattern-occurrence`）；S17 worktree `C:\Users\Coldplay\.codex\worktrees\s17-nth-weekday\nurse-scheduling`（`codex/s17-nth-weekday`）；远端为私有仓库 |
 | 读这份之后再读 | [AGENTS.md](../AGENTS.md)（开发方式）→ [constitution.md](constitution.md)（最高优先级）→ [specs/README.md](specs/README.md)（切片状态） |
 
 这份文档写的是**当前状态、环境里的坑和用户的偏好**。开发方式和项目原则不在这里重复，以 AGENTS.md 和 constitution.md 为准。
@@ -21,16 +21,17 @@
 
 ## 2. 当前进度
 
-切片状态见 [specs/README.md](specs/README.md)。已完成：S01–S05、S07、S08、S10（后端）、S13–S16。
+切片状态见 [specs/README.md](specs/README.md)。已完成：S01–S05、S07、S08、S10（后端）、S13–S17。
 
 最近做完的：
+- **S17 / G3**：日期选择器新增“每月第 N 个星期几”，支持第 1–5 个星期一至星期日；模型、指纹、短周期边界、求解、独立校验、随机交叉验证、R14、API 护理语言和编辑器均已完成（[报告](specs/S17-monthly-nth-weekday/report.md)）。
 - **S16 / G2**：新增 T13“周期内排法至少出现若干次”，支持每月完整周末、任意连续 14 天至少一次双连休；求解器和独立校验器分别实现，随机交叉验证、R13、API、编辑器和浏览器验收均已完成（[报告](specs/S16-pattern-occurrence/report.md)）。
-- **规则覆盖排查**：[design/rule-coverage.md](design/rule-coverage.md)，52 条常见规矩当前 43 条可直接表达、9 条表达不便、0 条不能表达；G1、G2、G4 已完成。
+- **规则覆盖排查**：[design/rule-coverage.md](design/rule-coverage.md)，52 条常见规矩当前 45 条可直接表达、7 条表达不便、0 条不能表达；G1–G4 已完成。
 
-### 建议的下一步（用户已同意的方向）
+### 建议的下一步
 
-1. **G3 / S17："每月第 N 个星期几"**：扩展日期条件，按规格先行、测试先行贯通解析、校验、求解、说明和编辑器。
-2. 每个改动都按 AGENTS.md：先补文档，再写会失败的测试，再实现。
+1. G1–G4 已完成；下一项尚未获得用户授权。可先和用户确认，是处理剩余 7 条“表达不便”，还是单独优化 200 人排班质量。
+2. 无论选择哪项，都按 AGENTS.md 另开隔离 worktree，先补规格，再写会失败的测试。
 
 ### 用户明确说"先不做"的
 
@@ -95,7 +96,7 @@
 
 ## 5. 测试规模（最近一次完整检查）
 
-engine 172、api 293、web 6 个单元测试 + 浏览器验证 92 项、harness 8 项，全部通过。
+engine 189、api 296、web 6 个单元测试 + 浏览器验证 93 项、harness 8 项，全部通过。
 
 ## 6. 交接边界
 

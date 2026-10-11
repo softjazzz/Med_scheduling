@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 WEEKDAYS = "一二三四五六日"
+MONTH_ORDINALS = {1: "第一个", 2: "第二个", 3: "第三个", 4: "第四个", 5: "第五个"}
 TAG_NAMES = {
     "day": "白班类",
     "evening": "小夜（晚班）类",
@@ -72,6 +73,18 @@ def dates_text(sel: Mapping[str, Any] | None) -> str:
         parts.append(_join(sorted(sel["dates"])))
     if sel.get("weekdays"):
         parts.append("每周" + _join([WEEKDAYS[d] for d in sorted(sel["weekdays"])]))
+    if sel.get("monthly_nth_weekdays"):
+        items = sorted(
+            sel["monthly_nth_weekdays"],
+            key=lambda item: (item.get("ordinal", 0), item.get("weekday", 0)),
+        )
+        labels = []
+        for item in items:
+            ordinal, weekday = item.get("ordinal"), item.get("weekday")
+            if ordinal in MONTH_ORDINALS and isinstance(weekday, int) and 0 <= weekday <= 6:
+                labels.append(f"{MONTH_ORDINALS[ordinal]}周{WEEKDAYS[weekday]}")
+        if labels:
+            parts.append("每月" + _join(labels, "或"))
     if sel.get("holidays") is True:
         parts.append("节假日")
     elif sel.get("holidays") is False:

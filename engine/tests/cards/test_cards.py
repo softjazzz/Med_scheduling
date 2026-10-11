@@ -228,6 +228,12 @@ def r13(problem: ValidatedProblem, roster: Roster) -> None:
         assert sum(roster[(staff.id, day)] == "A" for staff in problem.staff) == 1
 
 
+def r14(problem: ValidatedProblem, roster: Roster) -> None:
+    for day in {day for _, day in roster}:
+        if day.weekday() == 0 and (day.day - 1) // 7 + 1 == 1:
+            assert roster[("S01", day)] == "A"
+
+
 def night_spread(roster: Roster) -> int:
     n = nights(roster)
     return max(n.values()) - min(n.values())
@@ -252,6 +258,7 @@ SEMANTICS: dict[str, Callable[[ValidatedProblem, Roster], None]] = {
     "R11": r11,
     "R12": r12,
     "R13": r13,
+    "R14": r14,
     "R1S": r1s,
 }
 

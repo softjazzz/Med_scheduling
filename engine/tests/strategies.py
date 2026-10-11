@@ -73,6 +73,25 @@ def staff_selector(draw: st.DrawFn, ids: list[str], labels: list[str]) -> dict[s
 
 
 @st.composite
+def date_selector(draw: st.DrawFn) -> dict[str, Any]:
+    if draw(st.booleans()):
+        return {"weekdays": draw(st.lists(st.integers(0, 6), min_size=1, max_size=3, unique=True))}
+    pairs = draw(
+        st.lists(
+            st.tuples(st.integers(1, 5), st.integers(0, 6)),
+            min_size=1,
+            max_size=3,
+            unique=True,
+        )
+    )
+    return {
+        "monthly_nth_weekdays": [
+            {"ordinal": ordinal, "weekday": weekday} for ordinal, weekday in pairs
+        ]
+    }
+
+
+@st.composite
 def bounds(draw: st.DrawFn, low: int, high: int) -> dict[str, int]:
     lo = draw(st.one_of(st.none(), st.integers(low, high)))
     hi = draw(st.one_of(st.none(), st.integers(lo if lo is not None else low, high)))
@@ -105,9 +124,7 @@ def pattern_params(
     if window == "rolling":
         params["window_days"] = draw(st.integers(width, max(width, days)))
     if draw(st.booleans()):
-        params["dates"] = {
-            "weekdays": draw(st.lists(st.integers(0, 6), min_size=1, max_size=3, unique=True))
-        }
+        params["dates"] = draw(date_selector())
     return params
 
 
@@ -131,6 +148,8 @@ def rule(
             "shifts": draw(shift_selector()),
             **draw(bounds(0, 3)),
         }
+        if draw(st.booleans()):
+            params["dates"] = draw(date_selector())
     elif template == "T03":
         params = {
             "staff": draw(staff_selector(ids, labels)),
@@ -185,6 +204,8 @@ def rule(
             "shifts": draw(shift_selector()),
             "mode": draw(st.sampled_from(["apart", "together", "mentor"])),
         }
+        if draw(st.booleans()):
+            params["dates"] = draw(date_selector())
     elif template == "T09":
         params = {
             "staff": draw(staff_selector(ids, labels)),
@@ -199,12 +220,16 @@ def rule(
         }
         if draw(st.booleans()):
             params["ledger_key"] = "L"
+        if draw(st.booleans()):
+            params["dates"] = draw(date_selector())
     elif template == "T11":
         params = {
             "staff": {"ids": [draw(st.sampled_from(ids))]},
             "shifts": draw(shift_selector()),
             "kind": draw(st.sampled_from(["prefer", "avoid"])),
         }
+        if draw(st.booleans()):
+            params["dates"] = draw(date_selector())
     elif template == "T13":
         params = draw(pattern_params(ids, labels, days))
     else:
@@ -230,7 +255,11 @@ def rule(
 
 @st.composite
 def problems(
-    draw: st.DrawFn, max_rules: int = 4, s02: bool = False, t13: bool = False
+    draw: st.DrawFn,
+    max_rules: int = 4,
+    s02: bool = False,
+    t13: bool = False,
+    monthly_nth_weekday: bool = False,
 ) -> dict[str, Any]:
     days = draw(st.integers(4, 10))
     n_staff = draw(st.integers(2, 5))
@@ -263,6 +292,29 @@ def problems(
                 "weight": draw(st.integers(1, 5)),
                 "allow_empty": True,
                 "params": draw(pattern_params(ids, labels, days, ("rolling", "week", "horizon"))),
+            }
+        )
+    if monthly_nth_weekday:
+        rules.append(
+            {
+                "id": "monthly-nth-required",
+                "template": "T11",
+                "business_label": "monthly-nth-required",
+                "priority": draw(st.sampled_from(["hard", "high", "normal", "low"])),
+                "weight": draw(st.integers(1, 5)),
+                "params": {
+                    "staff": {"ids": [draw(st.sampled_from(ids))]},
+                    "dates": {
+                        "monthly_nth_weekdays": [
+                            {
+                                "ordinal": 1,
+                                "weekday": draw(st.integers(0, min(6, days - 1))),
+                            }
+                        ]
+                    },
+                    "shifts": draw(shift_selector()),
+                    "kind": draw(st.sampled_from(["prefer", "avoid"])),
+                },
             }
         )
     payload: dict[str, Any] = {

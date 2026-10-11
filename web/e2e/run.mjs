@@ -421,6 +421,31 @@ async function main() {
     await page.locator(".ant-table-row", { hasText: "周末白班至少 2 人" }).waitFor();
     check(true, "coverage rule added through the form");
 
+    // Monthly nth weekday (rule coverage G3): the first Monday of every month.
+    await btn(page, "新增规则").click();
+    await page.locator(".rule-type-card", { hasText: "每班人数" }).click();
+    await editor.getByRole("textbox", { name: "规则名称" }).fill("每月第一个周一白班至少 1 人");
+    await pickOption(page, editor.getByRole("combobox", { name: "班种" }).first(), "A 白班");
+    await editor.getByText("每月第 N 个星期几", { exact: true }).click();
+    await pickOption(
+      page,
+      editor.getByRole("combobox", { name: "每月第 N 个星期几" }),
+      "第一个周一",
+    );
+    await editor.getByRole("spinbutton", { name: "至少" }).fill("1");
+    await editor.getByText("每月第一个周一 白班 至少 1 人").waitFor();
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.locator(".ant-table-row", { hasText: "每月第一个周一白班至少 1 人" }).waitFor();
+    const nthWeekdayRules = await (
+      await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, { headers: { Authorization: `Bearer ${info.head_nurse_token}` } })
+    ).json();
+    const nthWeekday = nthWeekdayRules.rules.find((r) => r.rule.business_label === "每月第一个周一白班至少 1 人");
+    check(
+      nthWeekday?.rule.params.dates?.monthly_nth_weekdays?.[0]?.ordinal === 1 &&
+        nthWeekday?.rule.params.dates?.monthly_nth_weekdays?.[0]?.weekday === 0,
+      "monthly first Monday rule added through the form with structured parameters",
+    );
+
     // Working-time limit in hours (rule coverage G1).
     await btn(page, "新增规则").click();
     await page.locator(".rule-type-card", { hasText: "次数与天数上下限" }).click();

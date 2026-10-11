@@ -1,0 +1,56 @@
+# S17 每月第 N 个星期几 — 实施计划
+
+引用：[S17 规格](spec.md)、[约束模型](../../design/constraint-model.md)第 3、4、6–8 节、[系统架构](../../design/architecture.md)第 5、8 节。本文只写本切片增量。
+
+## 1. 实现结构
+
+### 1.1 参数模型与解析
+
+- `engine/src/nsched_engine/problem/models.py`
+  - 新增不可变的 `MonthlyNthWeekday` 值对象，校验 `ordinal: 1..5`、`weekday: 0..6`。
+  - `DateSelector.monthly_nth_weekdays` 使用去重、稳定排序的集合语义，保持指纹规范化。
+- `engine/src/nsched_engine/selectors.py`
+  - 在 `date_matches` 中按自然月计算星期序号；既有条件继续逐项相交。
+
+### 1.2 求解、独立校验与规则卡
+
+- 先用选择器单元测试固定跨月、第五个不存在、组合条件和历史日期语义。
+- 分别用 T02/T11 的求解测试和纯 Python 校验测试固定目标日期，避免只验证共享解析函数。
+- `engine/tests/strategies.py` 的日期选择器生成加入 `monthly_nth_weekdays`；现有三类交叉性质继续验证编译器和校验器一致。
+- 新增 `engine/tests/cards/fixtures/R14.yaml`，用配置表达每月第一个周一固定安排；在 `test_cards.py` 增加独立语义断言。
+
+### 1.3 API 与护理语言
+
+- `api/src/nsched_api/domain/rule_catalog.py`：日期选择器键加入 `monthly_nth_weekdays`。
+- `api/src/nsched_api/domain/rule_text.py`：把序号和星期转换为护理语言；多个条目用“或”连接，继续与范围/节假日条件组合。
+- API 契约测试覆盖目录、说明、保存和结构化校验；规则存储沿用现有不可变规则集流程，无数据库迁移。
+
+### 1.4 通用规则编辑器
+
+- `web/src/components/rule-editor/SelectorEditors.tsx`：增加“每月第 N 个星期几”模式，用多选项覆盖 5 × 7 个组合，保存为对象数组。
+- `web/e2e/run.mjs`：新增 T02 规则，选择“每月第一个周一”，核对服务端说明和保存后的 JSON；沿用既有窄屏、控制台和网络检查。
+
+## 2. 文档与验收
+
+- 更新 `docs/design/constraint-model.md` 的选择器和规则卡目录。
+- 实现完成后把 `docs/design/rule-coverage.md` 的 G3 标为完成，更新 `tasks.md`、`README.md`、`HANDOFF.md` 并写 `report.md`。
+- 先运行聚焦测试，再运行完整检查；检查期间不修改仓库文件、不并行运行重任务。
+- 通过 `tools/commit-checked.sh -F <临时提交说明文件>` 提交；不推送。
+
+## 3. TDD 顺序
+
+1. 日期模型、规范化和精确解析失败测试 → 确认红灯 → 最小实现。
+2. 独立校验与求解失败测试 → 确认红灯 → 让现有独立模板路径消费新日期集合。
+3. 随机交叉验证与 R14 失败 → 扩展策略和规则卡 → 转绿。
+4. API 目录、护理语言、保存失败测试 → 实现 → 转绿。
+5. 浏览器流程失败 → 编辑器实现 → 转绿。
+6. 全量回归、文档、报告、提交。
+
+## 4. 风险与控制
+
+| 风险 | 控制 |
+|---|---|
+| “第 N 个星期几”与“第 N 周”被误解为同一概念 | 字段、说明和示例均写明是当月第 N 次出现的星期几 |
+| 多条件组合产生空集 | 沿用现有 `allow_empty` 校验，并为交集和第五个不存在写确定性测试 |
+| 前端对象数组在切换模式时残留旧字段 | 日期主模式互斥；仅保留既有 `holidays` 条件，E2E 核对最终 JSON |
+| 共用日期解析掩盖编译/校验偏差 | 除解析单测外，分别断言求解结果、校验违规日期和随机交叉性质 |

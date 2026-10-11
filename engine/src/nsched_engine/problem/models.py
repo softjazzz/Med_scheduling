@@ -119,6 +119,22 @@ class ShiftSelector(EngineModel):
     sites: StrSet | None = None
 
 
+class MonthlyNthWeekday(EngineModel):
+    """One ordinal weekday within each calendar month."""
+
+    ordinal: int = Field(ge=1, le=5)
+    weekday: int = Field(ge=0, le=6)
+
+
+def _sorted_monthly_nth_weekdays(
+    value: frozenset[MonthlyNthWeekday],
+) -> list[dict[str, int]]:
+    return [
+        {"ordinal": item.ordinal, "weekday": item.weekday}
+        for item in sorted(value, key=lambda item: (item.ordinal, item.weekday))
+    ]
+
+
 class DateSelector(EngineModel):
     """Criteria intersect; an empty selector selects every date in the horizon.
 
@@ -132,6 +148,16 @@ class DateSelector(EngineModel):
         Annotated[
             frozenset[Annotated[int, Field(ge=0, le=6)]],
             PlainSerializer(_sorted_ints, return_type=list[int]),
+        ]
+        | None
+    ) = None
+    monthly_nth_weekdays: (
+        Annotated[
+            frozenset[MonthlyNthWeekday],
+            PlainSerializer(
+                _sorted_monthly_nth_weekdays,
+                return_type=list[dict[str, int]],
+            ),
         ]
         | None
     ) = None

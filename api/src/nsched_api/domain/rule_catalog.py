@@ -19,7 +19,7 @@ Group = Literal["安全覆盖", "休息与工时", "公平与意愿", "变更稳
 SELECTOR_KEYS: dict[str, set[str]] = {
     "staff": {"ids", "labels_any", "labels_all", "pools_any", "exclude_ids"},
     "shifts": {"codes", "tags_any", "states", "sites"},
-    "dates": {"range", "dates", "weekdays", "holidays"},
+    "dates": {"range", "dates", "weekdays", "monthly_nth_weekdays", "holidays"},
 }
 
 

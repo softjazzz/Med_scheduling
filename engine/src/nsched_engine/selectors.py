@@ -83,6 +83,13 @@ def date_matches(selector: DateSelector, day: date, horizon: Horizon) -> bool:
         return False
     if selector.weekdays is not None and day.weekday() not in selector.weekdays:
         return False
+    if selector.monthly_nth_weekdays is not None:
+        ordinal = (day.day - 1) // 7 + 1
+        if not any(
+            item.ordinal == ordinal and item.weekday == day.weekday()
+            for item in selector.monthly_nth_weekdays
+        ):
+            return False
     if selector.holidays is True and day not in horizon.holidays:
         return False
     return not (selector.holidays is False and day in horizon.holidays)

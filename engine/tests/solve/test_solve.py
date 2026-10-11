@@ -162,6 +162,31 @@ def test_proven_infeasible_returns_no_roster() -> None:
     assert result.publishable is False
 
 
+def test_hard_fixed_arrangement_on_first_monday_is_compiled() -> None:
+    params = {
+        "staff": {"ids": ["S01"]},
+        "dates": {"monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}]},
+        "shifts": {"codes": ["A"]},
+        "kind": "prefer",
+    }
+    payload = base_problem(
+        staff=staff(1),
+        horizon={"start": "2026-11-02", "end": "2026-11-15"},
+        rules=[rule("first-monday-A", "T11", params)],
+    )
+
+    roster = assert_feasible(payload)
+
+    assert roster[("S01", date(2026, 11, 2))] == "A"
+
+    payload["fixed"] = [
+        {"staff_id": "S01", "date": "2026-11-02", "shift_code": "休", "reason": "locked"}
+    ]
+    _, result = solved(payload)
+    assert result.status == "infeasible"
+    assert result.roster is None and result.publishable is False
+
+
 def test_fixed_work_on_must_rest_day_is_infeasible() -> None:
     payload = base_problem()
     payload["staff"][0]["employment_start"] = "2026-11-05"

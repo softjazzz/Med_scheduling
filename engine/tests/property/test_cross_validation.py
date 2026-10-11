@@ -105,7 +105,7 @@ S02_SETTINGS = settings(
 
 
 @S02_SETTINGS
-@given(problems(max_rules=5, s02=True, t13=True))
+@given(problems(max_rules=5, s02=True, t13=True, monthly_nth_weekday=True))
 def test_s02_solver_output_passes_checker_and_measures_agree(payload: dict[str, Any]) -> None:
     """Property 1 with soft rules, history and baselines; property 3 (S02 AC-05)."""
     parsed = parse_problem(payload)
@@ -117,6 +117,7 @@ def test_s02_solver_output_passes_checker_and_measures_agree(payload: dict[str, 
     event(f"soft={len(result.solver_measures)}")
     t13 = next(r for r in payload["rules"] if r["template"] == "T13")
     event(f"t13_window={t13['params']['window']}")
+    event("monthly_nth_weekday=forced")
 
     assert result.status in {"feasible", "optimal", "time_limit", "infeasible"}, (
         result.status,
@@ -133,7 +134,10 @@ def test_s02_solver_output_passes_checker_and_measures_agree(payload: dict[str, 
 
 
 @S02_SETTINGS
-@given(problems(max_rules=6, s02=True, t13=True), st.data())
+@given(
+    problems(max_rules=6, s02=True, t13=True, monthly_nth_weekday=True),
+    st.data(),
+)
 def test_s02_checker_valid_roster_is_accepted(payload: dict[str, Any], data: st.DataObject) -> None:
     """Property 2 with history (compilation not stricter than the checker) and
     property 4: soft measures are encoded exactly (maximising them cannot move them)."""

@@ -1,0 +1,27 @@
+# R14：每月第一个周一的固定安排
+id: R14
+title: 每月第一个周一固定安排
+problem:
+  schema_version: nsched-problem/v1
+  horizon: {start: "2026-11-01", end: "2026-12-15"}
+  shift_types:
+    - {code: A, display_name: 白班, state: work, paid_minutes: 480, tags: [day], segments: [{start: "08:00", end: "16:00"}]}
+    - {code: 休, display_name: 休息, state: rest, tags: ["off"]}
+  staff:
+    - {id: S01, labels: [N4, head_nurse], pools: [fixed_admin]}
+  rules:
+    - id: first-monday-A
+      template: T02
+      business_label: 每月第一个周一白班至少一人
+      params:
+        shifts: {codes: [A]}
+        dates: {monthly_nth_weekdays: [{ordinal: 1, weekday: 0}]}
+        min: 1
+        max: 1
+infeasible:
+  description: 每月第一个周一要求两人上白班，但科室只有一人
+  rules_update:
+    first-monday-A: {min: 2, max: 2}
+  expect:
+    gap_rule: first-monday-A
+    gap_reasons: []

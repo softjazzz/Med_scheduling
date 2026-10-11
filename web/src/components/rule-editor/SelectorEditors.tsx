@@ -25,6 +25,13 @@ const STATES = [
   { value: "leave", label: "假" },
 ];
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"].map((label, value) => ({ value, label: `周${label}` }));
+const MONTH_ORDINALS = ["第一个", "第二个", "第三个", "第四个", "第五个"];
+const MONTHLY_NTH_WEEKDAYS = MONTH_ORDINALS.flatMap((ordinalLabel, ordinalIndex) =>
+  WEEKDAYS.map((weekday) => ({
+    value: `${ordinalIndex + 1}:${weekday.value}`,
+    label: `${ordinalLabel}${weekday.label}`,
+  })),
+);
 
 const arr = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : []);
 
@@ -245,11 +252,14 @@ export function ShiftSelectorEditor({
 
 // -- dates ----------------------------------------------------------------------------
 
-type DateMode = "all" | "weekdays" | "range" | "dates";
+type DateMode = "all" | "weekdays" | "monthly_nth_weekdays" | "range" | "dates";
+
+type MonthlyNthWeekday = { ordinal: number; weekday: number };
 
 function dateMode(v: Selector | undefined): DateMode {
   if (!v) return "all";
   if ("weekdays" in v) return "weekdays";
+  if ("monthly_nth_weekdays" in v) return "monthly_nth_weekdays";
   if ("range" in v) return "range";
   if ("dates" in v) return "dates";
   return "all";
@@ -277,12 +287,14 @@ export function DateSelectorEditor({
           const next = e.target.value as DateMode;
           if (next === "all") onChange(withHolidays({}));
           else if (next === "weekdays") onChange(withHolidays({ weekdays: [] }));
+          else if (next === "monthly_nth_weekdays") onChange(withHolidays({ monthly_nth_weekdays: [] }));
           else if (next === "range") onChange(withHolidays({ range: undefined }));
           else onChange(withHolidays({ dates: [] }));
         }}
         options={[
           { value: "all", label: "每天" },
           { value: "weekdays", label: "每周几" },
+          { value: "monthly_nth_weekdays", label: "每月第 N 个星期几" },
           { value: "range", label: "日期区间" },
           { value: "dates", label: "指定日期" },
         ]}
@@ -292,6 +304,27 @@ export function DateSelectorEditor({
           value={(value?.weekdays as number[] | undefined) ?? []}
           options={WEEKDAYS}
           onChange={(v) => onChange(withHolidays({ weekdays: (v as number[]).sort() }))}
+        />
+      )}
+      {mode === "monthly_nth_weekdays" && (
+        <Select
+          mode="multiple"
+          className="selector-input"
+          placeholder="选择一个或多个固定日期"
+          value={((value?.monthly_nth_weekdays as MonthlyNthWeekday[] | undefined) ?? []).map(
+            (item) => `${item.ordinal}:${item.weekday}`,
+          )}
+          options={MONTHLY_NTH_WEEKDAYS}
+          onChange={(selected: string[]) => {
+            const monthly_nth_weekdays = selected
+              .map((item) => {
+                const [ordinal, weekday] = item.split(":");
+                return { ordinal: Number(ordinal), weekday: Number(weekday) };
+              })
+              .sort((a, b) => a.ordinal - b.ordinal || a.weekday - b.weekday);
+            onChange(withHolidays({ monthly_nth_weekdays }));
+          }}
+          aria-label="每月第 N 个星期几"
         />
       )}
       {mode === "range" && (

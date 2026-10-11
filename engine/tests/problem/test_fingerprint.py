@@ -50,6 +50,26 @@ def test_fingerprint_ignores_order_of_set_like_collections() -> None:
     assert fp(a) == fp(b)
 
 
+def test_fingerprint_normalizes_monthly_nth_weekdays() -> None:
+    a = base_problem()
+    b = base_problem()
+    a["rules"][0]["params"]["dates"] = {
+        "monthly_nth_weekdays": [
+            {"ordinal": 3, "weekday": 4},
+            {"ordinal": 1, "weekday": 0},
+        ]
+    }
+    b["rules"][0]["params"]["dates"] = {
+        "monthly_nth_weekdays": [
+            {"ordinal": 1, "weekday": 0},
+            {"ordinal": 3, "weekday": 4},
+            {"ordinal": 1, "weekday": 0},
+        ]
+    }
+
+    assert fp(a) == fp(b)
+
+
 def test_fingerprint_fills_param_defaults() -> None:
     explicit = base_problem()
     explicit["rules"][0]["params"]["staff"] = {}

@@ -39,6 +39,34 @@ def test_soft_coverage_minimises_shortfall_instead_of_failing() -> None:
     assert result.stages[0].objective == 7 and result.stages[0].optimal
 
 
+def test_monthly_nth_weekday_soft_measure_matches_checker() -> None:
+    payload = base_problem(
+        staff=staff(1),
+        horizon={"start": "2026-11-02", "end": "2026-11-15"},
+        rules=[
+            rule(
+                "avoid-first-monday-A",
+                "T11",
+                {
+                    "staff": {"ids": ["S01"]},
+                    "dates": {"monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}]},
+                    "shifts": {"codes": ["A"]},
+                    "kind": "avoid",
+                },
+                priority="normal",
+            )
+        ],
+    )
+    payload["fixed"] = [
+        {"staff_id": "S01", "date": "2026-11-02", "shift_code": "A", "reason": "locked"}
+    ]
+
+    result = solved(payload)
+
+    assert result.measures["avoid-first-monday-A"] == 1
+    assert result.solver_measures["avoid-first-monday-A"] == 1
+
+
 def test_higher_tier_is_never_traded_for_lower_tier_gains() -> None:
     payload = base_problem(
         staff=staff(2),

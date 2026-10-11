@@ -344,3 +344,47 @@ def test_pattern_occurrence_catalog_text_and_save(head: Api, world: World) -> No
     assert stored["description"] == (
         "所有人 每月至少出现 1 次：休息类班次 → 休息类班次（从每周六开始）"
     )
+
+
+def test_monthly_nth_weekday_catalog_text_and_save(head: Api, world: World) -> None:
+    assert "monthly_nth_weekdays" in SELECTOR_KEYS["dates"]
+    names = {"A": "白班"}
+    first_monday = {
+        "shifts": {"codes": ["A"]},
+        "dates": {"monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}]},
+        "min": 1,
+    }
+    multiple = {
+        "staff": {"ids": ["S005"]},
+        "shifts": {"codes": ["A"]},
+        "dates": {
+            "monthly_nth_weekdays": [
+                {"ordinal": 4, "weekday": 4},
+                {"ordinal": 2, "weekday": 1},
+            ]
+        },
+        "kind": "prefer",
+    }
+
+    assert describe({"template": "T02", "params": first_monday}, names) == (
+        "每月第一个周一 白班 至少 1 人"
+    )
+    assert describe({"template": "T11", "priority": "hard", "params": multiple}, names) == (
+        "S005 每月第二个周二或第四个周五必须上白班"
+    )
+
+    ward = small_ward(head, world)
+    base = f"{ward.base}/rule-set"
+    saved = head.put(
+        base,
+        {
+            "expected_version": 1,
+            "rules": [*BASE_RULES, entry("first-monday-A", "T02", first_monday)],
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    stored = {e["rule"]["id"]: e for e in head.get(base).json()["rules"]}["first-monday-A"]
+    assert stored["rule"]["params"]["dates"] == {
+        "monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}]
+    }
+    assert stored["description"] == "每月第一个周一 白班 至少 1 人"

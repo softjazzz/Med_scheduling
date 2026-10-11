@@ -50,6 +50,33 @@ def test_hard_rules_have_measures_too() -> None:
     assert [v.rule_id for v in result.violations] == ["cov-A"]
 
 
+def test_monthly_nth_weekday_checker_only_reports_target_date() -> None:
+    rules = [
+        rule(
+            "first-monday-A",
+            "T02",
+            {
+                "shifts": {"codes": ["A"]},
+                "dates": {"monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}]},
+                "min": 1,
+            },
+        )
+    ]
+    ward = problem(
+        rules,
+        n=1,
+        horizon={"start": "2026-11-02", "end": "2026-11-15"},
+    )
+    cells = roster("2026-11-02", {"S01": "休 休 休 休 休 休 休 休 休 休 休 休 休 休"})
+
+    result = evaluate(ward, cells)
+
+    assert result.measures["first-monday-A"] == 1
+    assert [(v.rule_id, v.dates) for v in result.violations] == [
+        ("first-monday-A", (date(2026, 11, 2),))
+    ]
+
+
 def test_sequence_counts_every_failed_step() -> None:
     rules = [
         rule(
