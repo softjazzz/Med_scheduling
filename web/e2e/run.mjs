@@ -445,8 +445,9 @@ async function main() {
         nthWeekday?.rule.params.dates?.monthly_nth_weekdays?.[0]?.weekday === 0,
       "monthly first Monday rule added through the form with structured parameters",
     );
+    const originalNthWeekday = structuredClone(nthWeekday);
 
-    // Preserve a compound selector when the visible monthly condition is edited.
+    // Preserve a compound selector even when weekdays would otherwise become the visible mode.
     const rangeStart = new Date();
     const rangeEnd = new Date(rangeStart);
     rangeEnd.setDate(rangeEnd.getDate() + 27);
@@ -474,7 +475,11 @@ async function main() {
                   ...entry.rule,
                   params: {
                     ...entry.rule.params,
-                    dates: { ...entry.rule.params.dates, range: preservedRange },
+                    dates: {
+                      ...entry.rule.params.dates,
+                      weekdays: [0],
+                      range: preservedRange,
+                    },
                   },
                 }
               : entry.rule,
@@ -504,10 +509,12 @@ async function main() {
     check(
       editedNthWeekday?.rule.params.dates?.range?.start === preservedRange.start &&
         editedNthWeekday?.rule.params.dates?.range?.end === preservedRange.end &&
+        editedNthWeekday?.rule.params.dates?.weekdays?.length === 1 &&
+        editedNthWeekday?.rule.params.dates?.weekdays?.[0] === 0 &&
         editedNthWeekday?.rule.params.dates?.monthly_nth_weekdays?.some(
           (item) => item.ordinal === 2 && item.weekday === 1,
         ),
-      "editing a monthly condition preserves its compound date range",
+      "editing a monthly condition preserves compound weekdays and date range",
     );
     const cleanupPut = await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, {
       method: "PUT",
@@ -518,19 +525,28 @@ async function main() {
       },
       body: JSON.stringify({
         expected_version: editedNthWeekdayRules.version,
-        rules: editedNthWeekdayRules.rules.map((entry) => {
-          if (entry.rule.id !== nthWeekday.rule.id) return { rule: entry.rule, meta: entry.meta };
-          const dates = { ...entry.rule.params.dates };
-          delete dates.range;
-          return {
-            rule: { ...entry.rule, params: { ...entry.rule.params, dates } },
-            meta: entry.meta,
-          };
-        }),
+        rules: editedNthWeekdayRules.rules.map((entry) =>
+          entry.rule.id === nthWeekday.rule.id
+            ? { rule: originalNthWeekday.rule, meta: originalNthWeekday.meta }
+            : { rule: entry.rule, meta: entry.meta },
+        ),
         note: "浏览器复合日期选择器测试清理",
       }),
     });
     check(cleanupPut.status === 201, "compound selector test fixture cleaned up");
+    const cleanedNthWeekdayRules = await (
+      await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, {
+        headers: { Authorization: `Bearer ${info.head_nurse_token}` },
+      })
+    ).json();
+    const cleanedNthWeekday = cleanedNthWeekdayRules.rules.find(
+      (r) => r.rule.id === nthWeekday.rule.id,
+    );
+    check(
+      JSON.stringify(cleanedNthWeekday?.rule.params.dates) ===
+        JSON.stringify(originalNthWeekday.rule.params.dates),
+      "compound selector fixture restored to its original rule",
+    );
     await page.reload();
     await page.getByText(/^安全覆盖（/).waitFor();
 

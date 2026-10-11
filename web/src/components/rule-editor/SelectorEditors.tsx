@@ -258,8 +258,8 @@ type MonthlyNthWeekday = { ordinal: number; weekday: number };
 
 function dateMode(v: Selector | undefined): DateMode {
   if (!v) return "all";
-  if ("weekdays" in v) return "weekdays";
   if ("monthly_nth_weekdays" in v) return "monthly_nth_weekdays";
+  if ("weekdays" in v) return "weekdays";
   if ("range" in v) return "range";
   if ("dates" in v) return "dates";
   return "all";
@@ -303,7 +303,7 @@ export function DateSelectorEditor({
         <Checkbox.Group
           value={(value?.weekdays as number[] | undefined) ?? []}
           options={WEEKDAYS}
-          onChange={(v) => onChange(withHolidays({ weekdays: (v as number[]).sort() }))}
+          onChange={(v) => onChange({ ...(value ?? {}), weekdays: (v as number[]).sort() })}
         />
       )}
       {mode === "monthly_nth_weekdays" && (
@@ -331,13 +331,13 @@ export function DateSelectorEditor({
         <DatePicker.RangePicker
           value={range ? [dayjs(range.start), dayjs(range.end)] : null}
           onChange={(v) =>
-            onChange(
-              withHolidays(
+            onChange({
+              ...(value ?? {}),
+              range:
                 v && v[0] && v[1]
-                  ? { range: { start: v[0].format("YYYY-MM-DD"), end: v[1].format("YYYY-MM-DD") } }
-                  : { range: undefined },
-              ),
-            )
+                  ? { start: v[0].format("YYYY-MM-DD"), end: v[1].format("YYYY-MM-DD") }
+                  : undefined,
+            })
           }
           aria-label="日期区间"
         />
@@ -347,7 +347,12 @@ export function DateSelectorEditor({
           multiple
           className="selector-input"
           value={arr(value?.dates).map((d) => dayjs(d))}
-          onChange={(v) => onChange(withHolidays({ dates: (v ?? []).map((d) => d.format("YYYY-MM-DD")).sort() }))}
+          onChange={(v) =>
+            onChange({
+              ...(value ?? {}),
+              dates: (v ?? []).map((d) => d.format("YYYY-MM-DD")).sort(),
+            })
+          }
           aria-label="指定日期"
         />
       )}

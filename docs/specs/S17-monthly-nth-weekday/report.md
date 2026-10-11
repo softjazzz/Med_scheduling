@@ -2,8 +2,8 @@
 
 | 项目 | 结果 |
 |---|---|
-| 日期 | 2026-10-10 |
-| 状态 | **完成；本地提交，未推送** |
+| 日期 | 2026-10-11 |
+| 状态 | **两轮只读审核整改完成；完整检查通过；受控提交以 `git log -1` 为准** |
 | 数据 | 仅使用仓库合成数据；未读取真实个人信息、`.env` 或密钥目录 |
 | 数据库 | API 与浏览器测试使用项目自动创建的临时 PostgreSQL 实例；未连接或修改本机 5432 服务 |
 
@@ -102,3 +102,44 @@ GPT Pro 对 `73ac130..3388f37` 的只读增量审核建议“修复后合并”�
 - 第一次 `./tools/check.ps1` 在新统计测试处为 `194 passed, 1 failed`：不同计时源的严格大小断言不成立；修正测试口径后 `test_solve.py` 13 项通过。
 - 第二次完整检查从头通过：engine 195、API 296、Web 单元 6 + 浏览器 96、harness 8；Ruff、Pyright、TypeScript 和 Vite 构建均通过。
 - 完整检查期间没有修改文件或并行运行重任务。临时数据库、API、worker 和浏览器由脚本清理；提交脚本会再次完整检查后才创建提交。
+
+## 8. 2026-10-11 GPT Pro 二次复审整改
+
+GPT Pro 对已推送分支 `3388f37..a4feeff` 的二次只读增量审核结论为“修复后合并”，确认 T13 匹配量复用、历史指纹修正和主求解统计方向正确，同时确认 2 项 P1、1 项 P2 运行时缺口。本轮按实际调用链逐项复现并修正，没有把 200 人质量问题混入本提交。
+
+### 8.1 修正内容
+
+- **T13 激活分类**：编译器和独立校验器不再用完整复合选择器的空交集决定月度规则不激活，只在 `monthly_nth_weekdays` 自身于当前 horizon 自然无日期时返回。月度条件有日期、但与 `weekdays` 等附加条件交集为空且 `allow_empty:true` 时，hard 规则仍不可行，soft 规则短缺仍为 1。
+- **复合日期编辑**：日期编辑器优先显示已经存在的月度条件；月度、普通星期、范围和具体日期的同模式回调都在完整选择器上合并。真实浏览器从 API 预置 `monthly_nth_weekdays + weekdays + range`，不切换模式修改月度条件，保存回读三个字段，并在清理阶段完整恢复原规则。
+- **API 月度空数组**：`monthly_nth_weekdays: []` 纳入显式空集合检查。验证返回 `SELECTOR_EMPTY`，保存返回 422，规则集版本不增加。
+- **指纹证据**：补充“缺省 = 显式 null”“允许的显式空列表 ≠ 缺省”“实际月度条件改变必须改变指纹”三组回归。
+- **统计口径**：新增 `stats_schema_version=nsched-solve-stats/v2`、`model_size_phase=compiled_before_tier_bounds`、`solver_wall_time_scope=main_schedule_solves`。受控两次求解用 0.25 秒和 0.75 秒验证精确累计为 1.0，并分别保留首次和末次状态。
+
+### 8.2 测试先行和实际结果
+
+| 场景 | 红灯 | 修正后证据 |
+|---|---|---|
+| 月度条件有日期、复合交集为空 | `3 failed, 18 passed`：校验器漏报、hard 错误可行、soft measure 错为 0 | T13 文件 `22 passed`，含新增随机 hard/soft 交叉验证 |
+| API 清空月度多选 | 验证接口错误返回 `valid:true` | 指定接口测试通过；`test_rule_catalog.py` 共 `153 passed` |
+| 含 `weekdays` 的复合编辑 | 浏览器在月度组合框等待 30 秒超时，证明模式不可达 | 生产构建通过；`E2E PASSED (97 checks)`，控制台和非预期网络失败均为零 |
+| 统计 schema 口径 | 新断言缺少 `stats_schema_version` 等字段，`1 failed, 10 passed` | 指纹与统计聚焦 `11 passed`；多次 solve 精确累计断言通过 |
+| 聚焦联合回归 | — | 引擎 `111 passed in 41.94s`；API `153 passed`；Web 单元 `6 passed` |
+
+浏览器测试另有两次临时 E2E PostgreSQL 环境以退出码 2 提前结束，未到达业务断言，不计为通过；开启详细日志后的业务红灯和最终完整绿灯均已记录。所有数据均为合成数据。
+
+### 8.3 S18 规格修订
+
+- 下界改为按每条 T09 人员范围 `I` 认证 `D_I`，覆盖总量与资质子集不得重复相加；无法安全证明时返回“不支持”，不猜值。
+- witness 必须绑定同一输入 fingerprint 和完整规则集，由同一班表给出联合质量向量；平衡案例不能替代压力案例。
+- 预算/hint 属于同问题策略实验；T13 属于声明的规则集变体，各自固化 fingerprint、评分规则和 witness。
+- 状态保留 `infeasible / unknown / error / feasible / time_limit / optimal` 的真实语义；只有已有合法班表但质量层未全部证优才是 `time_limit`。
+- 先做固定基准单变量筛选，再对少数入选策略执行 `5 × 5` 数据/搜索 seed，不机械展开 1,800 组笛卡尔积。
+
+S18 仍是“规格已修订、尚未实施”；本轮没有运行新的 200 人性能或质量实验，也没有改变生产默认搜索策略。
+
+### 8.4 完整检查与环境清理
+
+- 第一次 `./tools/check.ps1` 在 engine Pyright 阶段停止：受控 solver 测试通过被测模块访问私有 `cp_model`，得到 2 个 `reportPrivateImportUsage`；改为直接导入 OR-Tools 公共模块后，指定测试 `1 passed`，engine 目录 Pyright 为 0 错误。
+- 第二次从头运行 `./tools/check.ps1` 全部通过：engine **203**、API **297**、Web 单元 **6**、浏览器 **97**、harness **8**；Ruff、格式、Pyright、TypeScript 和 Vite 构建全部通过。
+- 完整检查期间没有修改仓库文件，也没有并行运行其他测试或求解任务。浏览器脚本启动的临时 PostgreSQL、API、worker 和 Chrome 已清理；未连接本机 5432，未启动容器。
+- 提交只通过 `tools/commit-checked.sh`，由它再次执行完整检查后 `git add -A`；本轮不自行推送。

@@ -25,7 +25,7 @@ from datetime import date
 from ortools.sat.python import cp_model
 
 from nsched_engine.index import ProblemIndex
-from nsched_engine.problem.models import RuleInstance
+from nsched_engine.problem.models import DateSelector, RuleInstance
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
@@ -641,8 +641,10 @@ def _pattern_match(
 
 def _pattern_occurrence(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(p, PatternOccurrenceParams)
-    if p.dates.monthly_nth_weekdays and not resolve_dates(p.dates, b.problem):
-        return
+    if p.dates.monthly_nth_weekdays:
+        monthly_only = DateSelector(monthly_nth_weekdays=p.dates.monthly_nth_weekdays)
+        if not resolve_dates(monthly_only, b.problem):
+            return
     positions = list(range(b.n)) if p.window == "horizon" else list(range(-b.offset, b.n))
     dates = [b.index.ext_date(pos) for pos in positions]
     windows = _counter_windows(p.window, positions, dates, p.window_days)

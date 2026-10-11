@@ -209,6 +209,44 @@ def test_explicit_empty_lists_are_errors(head: Api, world: World) -> None:
     assert body["errors"][0]["code"] == "SELECTOR_EMPTY"
 
 
+def test_empty_monthly_nth_weekdays_is_rejected_without_creating_a_rule_set_version(
+    head: Api, world: World
+) -> None:
+    ward = small_ward(head, world)
+    before = head.get(f"{ward.base}/rule-set").json()
+    bad = [
+        entry(
+            "empty-monthly",
+            "T02",
+            {
+                "shifts": {"codes": ["A"]},
+                "dates": {"monthly_nth_weekdays": []},
+                "min": 1,
+            },
+        )
+    ]
+
+    dry = head.post(f"{ward.base}/rule-set/validate", {"rules": bad}).json()
+
+    assert dry["valid"] is False
+    assert [(error["code"], error["path"]) for error in dry["errors"]] == [
+        (
+            "SELECTOR_EMPTY",
+            "rules[0].rule.params.dates.monthly_nth_weekdays",
+        )
+    ]
+    assert_problem(
+        head.put(
+            f"{ward.base}/rule-set",
+            {"expected_version": before["version"], "rules": bad},
+        ),
+        422,
+        "RULE_INVALID",
+    )
+    after = head.get(f"{ward.base}/rule-set").json()
+    assert after["version"] == before["version"]
+
+
 def test_engine_issues_are_reported_in_chinese(head: Api, world: World) -> None:
     """Engine validation messages are translated; values such as codes are kept."""
     ward = small_ward(head, world)

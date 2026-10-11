@@ -107,6 +107,7 @@ _LIST_CONDITIONS = frozenset(
         "sites",
         "dates",
         "weekdays",
+        "monthly_nth_weekdays",
     }
 )
 

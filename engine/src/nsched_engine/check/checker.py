@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from nsched_engine.index import ProblemIndex
-from nsched_engine.problem.models import RuleInstance, ShiftType
+from nsched_engine.problem.models import DateSelector, RuleInstance, ShiftType
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
@@ -561,8 +561,10 @@ def _pattern_occurrence(
     ctx: _Context, rule: RuleInstance, p: TemplateParams
 ) -> Iterator[Violation]:
     assert isinstance(p, PatternOccurrenceParams)
-    if p.dates.monthly_nth_weekdays and not resolve_dates(p.dates, ctx.problem):
-        return
+    if p.dates.monthly_nth_weekdays:
+        monthly_only = DateSelector(monthly_nth_weekdays=p.dates.monthly_nth_weekdays)
+        if not resolve_dates(monthly_only, ctx.problem):
+            return
     axis = ctx.dates if p.window == "horizon" else ctx.index.ext_dates
     steps = [resolve_shifts(step, ctx.problem) for step in p.steps]
     selected_codes = tuple(sorted(set().union(*steps)))

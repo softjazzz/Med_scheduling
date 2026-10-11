@@ -76,6 +76,37 @@ def test_fingerprint_normalizes_monthly_nth_weekdays() -> None:
     assert fp(a) == fp(b)
 
 
+def test_absent_and_explicit_null_monthly_nth_weekdays_have_the_same_fingerprint() -> None:
+    absent = base_problem()
+    explicit_null = base_problem()
+    explicit_null["rules"][0]["params"]["dates"] = {"monthly_nth_weekdays": None}
+
+    assert fp(absent) == fp(explicit_null)
+
+
+def test_empty_monthly_nth_weekdays_remains_distinct_when_explicitly_allowed() -> None:
+    absent = base_problem()
+    explicit_empty = base_problem()
+    absent["rules"][0]["allow_empty"] = True
+    explicit_empty["rules"][0]["allow_empty"] = True
+    explicit_empty["rules"][0]["params"]["dates"] = {"monthly_nth_weekdays": []}
+
+    assert fp(absent) != fp(explicit_empty)
+
+
+def test_actual_monthly_nth_weekday_changes_the_fingerprint() -> None:
+    first_monday = base_problem()
+    second_monday = base_problem()
+    first_monday["rules"][0]["params"]["dates"] = {
+        "monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}]
+    }
+    second_monday["rules"][0]["params"]["dates"] = {
+        "monthly_nth_weekdays": [{"ordinal": 2, "weekday": 0}]
+    }
+
+    assert fp(first_monday) != fp(second_monday)
+
+
 def test_fingerprint_fills_param_defaults() -> None:
     explicit = base_problem()
     explicit["rules"][0]["params"]["staff"] = {}

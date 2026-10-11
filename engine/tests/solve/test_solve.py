@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from factories import base_problem, rule, staff, validated
+from ortools.sat.python import cp_model
 
 import nsched_engine.solve as solve_module
 from nsched_engine.check import Evaluation, Violation, check
@@ -248,6 +249,9 @@ def test_stats_describe_the_run() -> None:
         "model_variables_total",
         "num_variables",
         "num_constraints",
+        "stats_schema_version",
+        "model_size_phase",
+        "solver_wall_time_scope",
         "build_time_s",
         "solver_wall_time_s",
         "check_time_s",
@@ -264,10 +268,56 @@ def test_stats_describe_the_run() -> None:
     assert result.stats["model_variables_total"] == len(expected_model.model.proto.variables)
     assert result.stats["num_variables"] == result.stats["model_variables_total"]
     assert result.stats["num_constraints"] == len(expected_model.model.proto.constraints)
+    assert result.stats["stats_schema_version"] == "nsched-solve-stats/v2"
+    assert result.stats["model_size_phase"] == "compiled_before_tier_bounds"
+    assert result.stats["solver_wall_time_scope"] == "main_schedule_solves"
     assert result.stats["wall_time_s"] == result.stats["engine_wall_time_s"]
     assert result.stats["engine_wall_time_s"] >= result.stats["build_time_s"]
     assert result.stats["engine_wall_time_s"] >= result.stats["check_time_s"]
     assert result.stats["solver_wall_time_s"] >= 0
+
+
+def test_stats_sum_each_main_solver_call_and_keep_first_and_last_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_solver = cp_model.CpSolver
+
+    class MeteredSolver:
+        def __init__(self) -> None:
+            self.inner = real_solver()
+            self.solve_count = 0
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.inner, name)
+
+        def solve(self, model: Any) -> Any:
+            self.solve_count += 1
+            return self.inner.solve(model)
+
+        def status_name(self, status: Any) -> str:
+            return f"solve-{self.solve_count}-{self.inner.status_name(status)}"
+
+        @property
+        def wall_time(self) -> float:
+            return {1: 0.25, 2: 0.75}[self.solve_count]
+
+    monkeypatch.setattr(cp_model, "CpSolver", MeteredSolver)
+    payload = base_problem(
+        rules=[
+            rule(
+                "soft-A",
+                "T02",
+                {"shifts": {"codes": ["A"]}, "min": 1},
+                priority="high",
+            )
+        ]
+    )
+
+    _, result = solved(payload)
+
+    assert result.stats["solver_wall_time_s"] == 1.0
+    assert result.stats["feasibility_cp_sat_status"].startswith("solve-1-")
+    assert result.stats["cp_sat_status"].startswith("solve-2-")
 
 
 def test_min_run_exemptions_match_the_checker() -> None:

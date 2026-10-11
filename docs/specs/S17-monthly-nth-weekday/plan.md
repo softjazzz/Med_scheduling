@@ -20,6 +20,7 @@
 - `engine/tests/strategies.py` 的日期选择器生成加入 `monthly_nth_weekdays`；现有三类交叉性质继续验证编译器和校验器一致。
 - 新增 `engine/tests/cards/fixtures/R14.yaml`，用配置表达每月第一个周一固定安排；在 `test_cards.py` 增加独立语义断言。
 - T13 是唯一会在窗口内逐个测试历史/当前起始日的模板；编译器和独立校验器分别判断“当前周期没有月度目标日期时整条规则不生效”，不能简单跳过所有空匹配窗口。
+- 上述不激活判断只解析 `monthly_nth_weekdays` 自身；不得用完整复合日期选择器的空交集替代。月度条件自身有日期但附加条件交集为空时，仍建立窗口下限/短缺。编译器与校验器各自完成分类，不能共享 T13 约束计算。
 - 日期选择器语义校验先识别显式空集合；只有非空月度重复条件自身在本期自然无日期时豁免空选择错误。
 
 ### 1.3 API 与护理语言
@@ -27,16 +28,19 @@
 - `api/src/nsched_api/domain/rule_catalog.py`：日期选择器键加入 `monthly_nth_weekdays`。
 - `api/src/nsched_api/domain/rule_text.py`：把序号和星期转换为护理语言；多个条目用“或”连接，继续与范围/节假日条件组合。
 - API 契约测试覆盖目录、说明、保存和结构化校验；规则存储沿用现有不可变规则集流程，无数据库迁移。
+- API 的显式空集合检查纳入 `monthly_nth_weekdays: []`；验证接口和保存接口都必须拒绝，失败时规则集版本不变。
 
 ### 1.4 通用规则编辑器
 
 - `web/src/components/rule-editor/SelectorEditors.tsx`：增加“每月第 N 个星期几”模式，用多选项覆盖 5 × 7 个组合，保存为对象数组。
 - `web/e2e/run.mjs`：新增 T02 规则，选择“每月第一个周一”，核对服务端说明和保存后的 JSON；沿用既有窄屏、控制台和网络检查。
 - 同一模式内编辑时合并当前字段，保留复合日期条件；只有用户显式切换主模式时才替换其他主条件。浏览器测试从 API 预置复合选择器并核对保存请求无损。
+- 日期主模式判定优先识别 `monthly_nth_weekdays`，使同时含 `weekdays`、`range` 等字段的合法复合输入可达月度编辑控件；浏览器回归预置 `monthly_nth_weekdays + weekdays + range`，不切换模式修改、保存并从 API 回读全部字段。
 
 ### 1.5 求解观测
 
 - `engine/src/nsched_engine/solve.py`：区分 assignment / total variables，记录完整约束数、首次可行阶段状态、累计 CP-SAT 时间和真实端到端时间。
+- 新写统计使用 `nsched-solve-stats/v2`，并显式记录模型规模采样于“首次编译完成、分层边界尚未追加”，累计 solver 时间只含主排班 solve、不含诊断子求解；历史字段不按新口径重释。
 - `tools/bench/bench.py`：输出对应的新字段；历史结果文件保留不改，并在报告中注明旧 `num_variables` 仅统计 assignment。
 
 ## 2. 文档与验收
@@ -54,6 +58,7 @@
 4. API 目录、护理语言、保存失败测试 → 实现 → 转绿。
 5. 浏览器流程失败 → 编辑器实现 → 转绿。
 6. 全量回归、文档、报告、提交。
+7. 二次复审整改按引擎激活语义 → API 空数组 → 浏览器复合编辑三个垂直切片分别执行红灯、最小实现和聚焦绿灯，再更新完成报告。
 
 ## 4. 风险与控制
 

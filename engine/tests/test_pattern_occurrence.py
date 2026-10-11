@@ -6,6 +6,8 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
 
 from nsched_engine.check import check, evaluate
 from nsched_engine.compile import ModelBuilder
@@ -315,6 +317,108 @@ def test_soft_t13_has_no_penalty_when_monthly_condition_is_inactive() -> None:
     assert result.status in {"feasible", "optimal"}, result.message
     assert result.solver_measures == {"quality-rest": 0}
     assert result.measures == {"quality-rest": 0}
+
+
+def test_checker_enforces_t13_when_monthly_condition_exists_but_intersection_is_empty() -> None:
+    rule = _rule(
+        dates={
+            "monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}],
+            "weekdays": [1],
+        }
+    )
+    rule["allow_empty"] = True
+    payload = _payload("2026-11-01", "2026-11-07", rule=rule)
+    problem = _parsed(payload)
+
+    found = check(problem, _roster(payload, set()))
+
+    assert [(violation.rule_id, violation.amount) for violation in found] == [("quality-rest", 1)]
+
+
+@pytest.mark.parametrize("priority", ["hard", "high"])
+def test_solver_enforces_t13_when_monthly_condition_exists_but_intersection_is_empty(
+    priority: str,
+) -> None:
+    rule = _rule(
+        dates={
+            "monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}],
+            "weekdays": [1],
+        }
+    )
+    rule["allow_empty"] = True
+    rule["priority"] = priority
+    payload = _payload("2026-11-01", "2026-11-07", rule=rule)
+    payload["fixed"] = [
+        {
+            "staff_id": "S01",
+            "date": (date(2026, 11, 1) + timedelta(days=offset)).isoformat(),
+            "shift_code": "A",
+            "reason": "locked",
+        }
+        for offset in range(7)
+    ]
+    problem = _parsed(payload)
+
+    result = solve(problem, OPTIONS)
+
+    if priority == "hard":
+        assert result.status == "infeasible"
+        assert result.roster is None
+    else:
+        assert result.status in {"optimal", "time_limit"}, result.message
+        assert result.roster is not None
+        assert result.solver_measures == {"quality-rest": 1}
+        assert result.measures == result.solver_measures
+
+
+@settings(max_examples=28, deadline=None)
+@given(
+    monthly_weekday=st.integers(0, 6),
+    intersecting_weekday=st.integers(0, 6),
+    priority=st.sampled_from(["hard", "high"]),
+)
+def test_monthly_compound_empty_intersection_solver_and_checker_cross_validate(
+    monthly_weekday: int,
+    intersecting_weekday: int,
+    priority: str,
+) -> None:
+    assume(monthly_weekday != intersecting_weekday)
+    rule = _rule(
+        dates={
+            "monthly_nth_weekdays": [{"ordinal": 1, "weekday": monthly_weekday}],
+            "weekdays": [intersecting_weekday],
+        }
+    )
+    rule["allow_empty"] = True
+    rule["priority"] = priority
+    payload = _payload("2026-11-01", "2026-11-07", rule=rule)
+    payload["fixed"] = [
+        {
+            "staff_id": "S01",
+            "date": (date(2026, 11, 1) + timedelta(days=offset)).isoformat(),
+            "shift_code": "A",
+            "reason": "locked",
+        }
+        for offset in range(7)
+    ]
+    problem = _parsed(payload)
+    expected = evaluate(problem, _roster(payload, set()))
+
+    result = solve(problem, OPTIONS)
+
+    if priority == "hard":
+        assert [(item.rule_id, item.amount) for item in expected.violations] == [
+            ("quality-rest", 1)
+        ]
+        assert result.status == "infeasible"
+        assert result.roster is None
+    else:
+        assert expected.violations == ()
+        assert expected.measures == {"quality-rest": 1}
+        assert result.status in {"optimal", "time_limit"}, result.message
+        assert result.roster is not None
+        assert result.solver_measures == expected.measures
+        assert result.measures == expected.measures
 
 
 def test_hard_t13_is_infeasible_when_every_day_is_fixed_to_work() -> None:

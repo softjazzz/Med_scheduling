@@ -109,13 +109,16 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     status = solver.solve(model)
     feasibility_status = solver.status_name(status)
     stats: dict[str, Any] = {
+        "stats_schema_version": "nsched-solve-stats/v2",
         "assignment_variables": len(builder.x),
         "model_variables_total": len(model.proto.variables),
         "num_variables": len(model.proto.variables),
         "model_constraints_total": len(model.proto.constraints),
         "num_constraints": len(model.proto.constraints),
+        "model_size_phase": "compiled_before_tier_bounds",
         "build_time_s": build_time_s,
         "solver_wall_time_s": solver.wall_time,
+        "solver_wall_time_scope": "main_schedule_solves",
         "check_time_s": 0.0,
         "ortools_version": ortools.__version__,
         "workers": options.workers,
