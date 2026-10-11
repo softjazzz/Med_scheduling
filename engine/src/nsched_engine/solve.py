@@ -86,10 +86,19 @@ class _Clock:
         return max(0.0, self.deadline - time.monotonic())
 
 
+def _finish_stats(stats: dict[str, Any], started: float) -> None:
+    elapsed = time.monotonic() - started
+    stats["engine_wall_time_s"] = elapsed
+    stats["wall_time_s"] = elapsed  # backwards-compatible name for end-to-end time
+
+
 def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> SolveResult:
     options = options or SolveOptions()
+    run_started = time.monotonic()
     clock = _Clock(options.time_limit_s)
+    build_started = time.monotonic()
     builder = ModelBuilder(problem).build()
+    build_time_s = time.monotonic() - build_started
     model = builder.model
     tiers = [(t, obj) for t in TIERS if (obj := builder.tier_objective(t)) is not None]
     soft_rules = [r.id for r in builder.rules if r.priority != "hard"]
@@ -98,15 +107,22 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     feasibility_budget = clock.remaining() / 2 if tiers else clock.remaining()
     configure(solver, feasibility_budget, options.workers, options.seed)
     status = solver.solve(model)
+    feasibility_status = solver.status_name(status)
     stats: dict[str, Any] = {
-        "num_variables": len(builder.x),
+        "assignment_variables": len(builder.x),
+        "model_variables_total": len(model.proto.variables),
+        "num_variables": len(model.proto.variables),
+        "model_constraints_total": len(model.proto.constraints),
         "num_constraints": len(model.proto.constraints),
-        "wall_time_s": solver.wall_time,
+        "build_time_s": build_time_s,
+        "solver_wall_time_s": solver.wall_time,
+        "check_time_s": 0.0,
         "ortools_version": ortools.__version__,
         "workers": options.workers,
         "seed": options.seed,
         "time_limit_s": options.time_limit_s,
-        "cp_sat_status": solver.status_name(status),
+        "feasibility_cp_sat_status": feasibility_status,
+        "cp_sat_status": feasibility_status,
     }
 
     if status == cp_model.INFEASIBLE:
@@ -115,6 +131,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
             from nsched_engine.diagnose import diagnose
 
             diagnosis = diagnose(problem, options, known_infeasible=True)
+        _finish_stats(stats, run_started)
         return SolveResult(
             "infeasible",
             None,
@@ -124,6 +141,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
             stats=stats,
         )
     if status == cp_model.UNKNOWN:
+        _finish_stats(stats, run_started)
         return SolveResult(
             "unknown",
             None,
@@ -132,6 +150,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
             stats=stats,
         )
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        _finish_stats(stats, run_started)
         return SolveResult(
             "error", None, False, f"solver returned {solver.status_name(status)}", stats=stats
         )
@@ -148,6 +167,8 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         budget = clock.remaining() / (len(tiers) - position)
         configure(solver, budget, options.workers, options.seed)
         tier_status = solver.solve(model)
+        stats["solver_wall_time_s"] += solver.wall_time
+        stats["cp_sat_status"] = solver.status_name(tier_status)
         if tier_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             values = _snapshot(builder, solver, soft_rules)
             achieved = round(solver.objective_value)
@@ -164,8 +185,10 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     model.clear_objective()
 
     roster = {(s, builder.index.dates[i]): code for (s, i, code), on in values.cells.items() if on}
+    check_started = time.monotonic()
     evaluation = evaluate(problem, roster)
-    stats["wall_time_s"] = options.time_limit_s - clock.remaining()
+    stats["check_time_s"] = time.monotonic() - check_started
+    _finish_stats(stats, run_started)
     if evaluation.violations:
         return SolveResult(
             "error",

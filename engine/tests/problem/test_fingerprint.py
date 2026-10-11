@@ -21,6 +21,12 @@ def test_fingerprint_format() -> None:
     assert value.startswith("sha256:") and len(value) == len("sha256:") + 64
 
 
+def test_absent_monthly_nth_weekdays_preserves_the_legacy_v1_fingerprint() -> None:
+    assert fp(base_problem()) == (
+        "sha256:6430e72819b02680df82e3d60b550c26e8bba19cfd76b62fb654d0ffdebb32cd"
+    )
+
+
 def test_fingerprint_ignores_order_of_set_like_collections() -> None:
     a = base_problem()
     b = base_problem()

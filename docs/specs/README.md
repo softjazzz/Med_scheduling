@@ -27,8 +27,9 @@
 | S13 | 规则编辑界面：规则类型目录、护理语言说明、新增 / 修改 / 删除 / 恢复版本 | F2 | S08 | M2 | **已完成**（[报告](S13-rule-editor/report.md)） |
 | S14 | 统计与公平台账：跨周期台账（年度 / 滚动 12 个月）、期初值、多周期统计与导出 | F9 | S13 | M2 | **已完成**（[报告](S14-ledgers-statistics/report.md)） |
 | S15 | 班种编辑界面 | F2 | S13 | M2 | **已完成**（[报告](S15-shift-editor/report.md)） |
-| S16 | 周期内排法至少出现若干次（G2） | F2 休息与工时规则表达 | S02、S13 | M2 | **已完成**（[报告](S16-pattern-occurrence/report.md)） |
-| S17 | 每月第 N 个星期几（G3） | F2 日期规则表达 | S13、S16 | M2 | **已完成**（[报告](S17-monthly-nth-weekday/report.md)） |
+| S16 | 周期内排法至少出现若干次（G2） | F2 休息与工时规则表达 | S02、S13 | M2 | **已完成（含审核修正）**（[报告](S16-pattern-occurrence/report.md)） |
+| S17 | 每月第 N 个星期几（G3） | F2 日期规则表达 | S13、S16 | M2 | **已完成（含审核修正）**（[报告](S17-monthly-nth-weekday/report.md)） |
+| S18 | 200 人求解质量可信基线 | F3 求解质量、性能与解释 | S02、S16、S17 | M2 | **已写规格，待实施**（[规格](S18-solver-quality-baseline/spec.md)） |
 
 **M1 完成标志**（PRD 第 12 节）：用真实科室的历史班表跑规律挖掘，护士长认可的规则假设 ≥ 50%；生成的班表获得护士长认可。
 

@@ -9,6 +9,7 @@
 - `engine/src/nsched_engine/problem/models.py`
   - 新增不可变的 `MonthlyNthWeekday` 值对象，校验 `ordinal: 1..5`、`weekday: 0..6`。
   - `DateSelector.monthly_nth_weekdays` 使用去重、稳定排序的集合语义，保持指纹规范化。
+  - 指纹规范化兼容既有 `nsched-problem/v1`：新字段未出现时不写入 canonical form，避免无语义变化的历史指纹漂移。
 - `engine/src/nsched_engine/selectors.py`
   - 在 `date_matches` 中按自然月计算星期序号；既有条件继续逐项相交。
 
@@ -18,6 +19,8 @@
 - 分别用 T02/T11 的求解测试和纯 Python 校验测试固定目标日期，避免只验证共享解析函数。
 - `engine/tests/strategies.py` 的日期选择器生成加入 `monthly_nth_weekdays`；现有三类交叉性质继续验证编译器和校验器一致。
 - 新增 `engine/tests/cards/fixtures/R14.yaml`，用配置表达每月第一个周一固定安排；在 `test_cards.py` 增加独立语义断言。
+- T13 是唯一会在窗口内逐个测试历史/当前起始日的模板；编译器和独立校验器分别判断“当前周期没有月度目标日期时整条规则不生效”，不能简单跳过所有空匹配窗口。
+- 日期选择器语义校验先识别显式空集合；只有非空月度重复条件自身在本期自然无日期时豁免空选择错误。
 
 ### 1.3 API 与护理语言
 
@@ -29,6 +32,12 @@
 
 - `web/src/components/rule-editor/SelectorEditors.tsx`：增加“每月第 N 个星期几”模式，用多选项覆盖 5 × 7 个组合，保存为对象数组。
 - `web/e2e/run.mjs`：新增 T02 规则，选择“每月第一个周一”，核对服务端说明和保存后的 JSON；沿用既有窄屏、控制台和网络检查。
+- 同一模式内编辑时合并当前字段，保留复合日期条件；只有用户显式切换主模式时才替换其他主条件。浏览器测试从 API 预置复合选择器并核对保存请求无损。
+
+### 1.5 求解观测
+
+- `engine/src/nsched_engine/solve.py`：区分 assignment / total variables，记录完整约束数、首次可行阶段状态、累计 CP-SAT 时间和真实端到端时间。
+- `tools/bench/bench.py`：输出对应的新字段；历史结果文件保留不改，并在报告中注明旧 `num_variables` 仅统计 assignment。
 
 ## 2. 文档与验收
 
@@ -54,3 +63,5 @@
 | 多条件组合产生空集 | 沿用现有 `allow_empty` 校验，并为交集和第五个不存在写确定性测试 |
 | 前端对象数组在切换模式时残留旧字段 | 日期主模式互斥；仅保留既有 `holidays` 条件，E2E 核对最终 JSON |
 | 共用日期解析掩盖编译/校验偏差 | 除解析单测外，分别断言求解结果、校验违规日期和随机交叉性质 |
+| 模型新增可选字段改变旧输入指纹 | 固定一个 S16 既有输入的历史指纹；新字段缺省时保持 canonical form 不变（AC-17） |
+| 统计字段同名异义妨碍性能诊断 | 新字段明确 assignment/total、solver/end-to-end 与阶段状态；历史 JSON 不改写（AC-18） |

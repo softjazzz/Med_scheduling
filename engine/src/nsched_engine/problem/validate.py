@@ -349,11 +349,25 @@ class _SemanticChecker:
         elif isinstance(selector, ShiftSelector):
             empty = not resolve_shifts(selector, self.model)
         elif isinstance(selector, DateSelector):
-            # A recurring monthly condition can legitimately have no occurrence
-            # in a short schedule horizon. An explicit empty set remains invalid.
-            if selector.monthly_nth_weekdays:
-                return
-            empty = not resolve_dates(selector, self.model)
+            set_conditions = (
+                selector.dates,
+                selector.weekdays,
+                selector.monthly_nth_weekdays,
+            )
+            if any(condition is not None and not condition for condition in set_conditions):
+                empty = True
+            elif selector.monthly_nth_weekdays:
+                # A valid recurrence can legitimately have no occurrence in a
+                # short horizon. Other intersecting criteria must not hide an
+                # otherwise empty selector.
+                monthly_only = DateSelector(
+                    monthly_nth_weekdays=selector.monthly_nth_weekdays,
+                )
+                if not resolve_dates(monthly_only, self.model):
+                    return
+                empty = not resolve_dates(selector, self.model)
+            else:
+                empty = not resolve_dates(selector, self.model)
         else:  # pragma: no cover - exhaustive over selector types
             return
         if empty:

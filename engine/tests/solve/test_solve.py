@@ -10,6 +10,7 @@ from factories import base_problem, rule, staff, validated
 
 import nsched_engine.solve as solve_module
 from nsched_engine.check import Evaluation, Violation, check
+from nsched_engine.compile import ModelBuilder
 from nsched_engine.solve import SolveOptions, solve
 
 DET = SolveOptions(workers=1, seed=7, time_limit_s=20, diagnose=False)  # diagnosis: phase 5
@@ -239,17 +240,34 @@ def test_post_solve_check_failure_is_an_error(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_stats_describe_the_run() -> None:
-    _, result = solved(base_problem())
+    problem, result = solved(base_problem())
+    expected_model = ModelBuilder(problem).build()
 
     for key in (
+        "assignment_variables",
+        "model_variables_total",
         "num_variables",
         "num_constraints",
+        "build_time_s",
+        "solver_wall_time_s",
+        "check_time_s",
+        "engine_wall_time_s",
         "wall_time_s",
         "ortools_version",
         "workers",
         "seed",
+        "feasibility_cp_sat_status",
+        "cp_sat_status",
     ):
         assert key in result.stats
+    assert result.stats["assignment_variables"] == len(expected_model.x)
+    assert result.stats["model_variables_total"] == len(expected_model.model.proto.variables)
+    assert result.stats["num_variables"] == result.stats["model_variables_total"]
+    assert result.stats["num_constraints"] == len(expected_model.model.proto.constraints)
+    assert result.stats["wall_time_s"] == result.stats["engine_wall_time_s"]
+    assert result.stats["engine_wall_time_s"] >= result.stats["build_time_s"]
+    assert result.stats["engine_wall_time_s"] >= result.stats["check_time_s"]
+    assert result.stats["solver_wall_time_s"] >= 0
 
 
 def test_min_run_exemptions_match_the_checker() -> None:

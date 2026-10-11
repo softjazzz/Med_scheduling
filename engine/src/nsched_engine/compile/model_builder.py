@@ -641,11 +641,14 @@ def _pattern_match(
 
 def _pattern_occurrence(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(p, PatternOccurrenceParams)
+    if p.dates.monthly_nth_weekdays and not resolve_dates(p.dates, b.problem):
+        return
     positions = list(range(b.n)) if p.window == "horizon" else list(range(-b.offset, b.n))
     dates = [b.index.ext_date(pos) for pos in positions]
     windows = _counter_windows(p.window, positions, dates, p.window_days)
     steps = [resolve_shifts(step, b.problem) for step in p.steps]
     for staff_id in sorted(resolve_staff(p.staff, b.problem)):
+        matches_by_start: dict[int, Term] = {}
         for members, full in windows:
             if not full or members[-1] < 0:
                 continue
@@ -656,12 +659,17 @@ def _pattern_occurrence(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) 
                 for pos in members
             ):
                 continue
-            matches = [
-                _pattern_match(b, staff_id, start, steps)
-                for offset, start in enumerate(members)
-                if offset + len(steps) <= len(members)
-                and date_matches(p.dates, b.index.ext_date(start), b.problem.horizon)
-            ]
+            matches: list[Term] = []
+            for offset, start in enumerate(members):
+                if offset + len(steps) > len(members) or not date_matches(
+                    p.dates,
+                    b.index.ext_date(start),
+                    b.problem.horizon,
+                ):
+                    continue
+                if start not in matches_by_start:
+                    matches_by_start[start] = _pattern_match(b, staff_id, start, steps)
+                matches.append(matches_by_start[start])
             b.ge(matches, p.min_occurrences, rule)
 
 

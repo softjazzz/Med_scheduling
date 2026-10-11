@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from nsched_engine.check import check, evaluate
+from nsched_engine.compile import ModelBuilder
 from nsched_engine.problem import IssueCode, fingerprint, parse_problem
 from nsched_engine.solve import SolveOptions, solve
 
@@ -166,6 +167,21 @@ def test_rolling_checker_checks_each_complete_window() -> None:
     assert [(v.dates, v.amount) for v in found] == [((date(2026, 11, 2), date(2026, 11, 15)), 1)]
 
 
+def test_overlapping_rolling_windows_reuse_each_pattern_start_variable() -> None:
+    problem = _parsed(
+        _payload(
+            "2026-11-01",
+            "2026-11-15",
+            rule=_rule(window="rolling", window_days=14),
+        )
+    )
+
+    builder = ModelBuilder(problem).build()
+
+    assert len(builder.x) == 30
+    assert len(builder.model.proto.variables) == 44
+
+
 def test_checker_counts_a_pattern_across_known_history() -> None:
     payload = _payload(
         "2026-11-02",
@@ -256,6 +272,49 @@ def test_solver_can_create_a_complete_weekend() -> None:
     assert result.status in {"feasible", "optimal"}, result.message
     assert result.roster is not None
     assert check(problem, result.roster) == ()
+
+
+def test_hard_t13_is_inactive_when_monthly_condition_has_no_date_in_horizon() -> None:
+    payload = _payload(
+        "2026-11-03",
+        "2026-11-08",
+        rule=_rule(
+            dates={"monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}]},
+        ),
+    )
+    payload["fixed"] = [
+        {
+            "staff_id": "S01",
+            "date": (date(2026, 11, 3) + timedelta(days=offset)).isoformat(),
+            "shift_code": "A",
+            "reason": "locked",
+        }
+        for offset in range(6)
+    ]
+    problem = _parsed(payload)
+
+    result = solve(problem, OPTIONS)
+
+    assert result.status in {"feasible", "optimal"}, result.message
+    assert result.roster is not None
+    assert check(problem, result.roster) == ()
+
+
+def test_soft_t13_has_no_penalty_when_monthly_condition_is_inactive() -> None:
+    soft = _rule(dates={"monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}]})
+    soft["priority"] = "high"
+    payload = _payload("2026-11-03", "2026-11-08", rule=soft)
+    roster = _roster(payload, set())
+    problem = _parsed(payload)
+
+    evaluated = evaluate(problem, roster)
+    result = solve(problem, OPTIONS)
+
+    assert evaluated.violations == ()
+    assert evaluated.measures == {"quality-rest": 0}
+    assert result.status in {"feasible", "optimal"}, result.message
+    assert result.solver_measures == {"quality-rest": 0}
+    assert result.measures == {"quality-rest": 0}
 
 
 def test_hard_t13_is_infeasible_when_every_day_is_fixed_to_work() -> None:

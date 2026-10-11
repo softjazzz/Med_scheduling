@@ -177,6 +177,24 @@ def test_empty_monthly_nth_weekday_selection_uses_allow_empty_validation() -> No
     ]
 
 
+@pytest.mark.parametrize("empty_field", ["dates", "weekdays"])
+def test_explicit_empty_date_condition_is_not_hidden_by_monthly_recurrence(
+    empty_field: str,
+) -> None:
+    payload = base_problem()
+    payload["rules"][0]["params"]["dates"] = {
+        "monthly_nth_weekdays": [{"ordinal": 1, "weekday": 0}],
+        empty_field: [],
+    }
+
+    parsed = parse_problem(payload)
+
+    assert parsed.problem is None
+    assert [(issue.code.value, issue.path) for issue in parsed.issues] == [
+        ("EMPTY_SELECTION", "rules[0].params.dates")
+    ]
+
+
 def test_nonempty_monthly_rule_may_be_inactive_in_a_short_horizon() -> None:
     payload = base_problem(horizon={"start": "2026-11-03", "end": "2026-11-08"})
     payload["rules"][0]["params"]["dates"] = {

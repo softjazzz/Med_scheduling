@@ -322,7 +322,7 @@ export function DateSelectorEditor({
                 return { ordinal: Number(ordinal), weekday: Number(weekday) };
               })
               .sort((a, b) => a.ordinal - b.ordinal || a.weekday - b.weekday);
-            onChange(withHolidays({ monthly_nth_weekdays }));
+            onChange({ ...(value ?? {}), monthly_nth_weekdays });
           }}
           aria-label="每月第 N 个星期几"
         />

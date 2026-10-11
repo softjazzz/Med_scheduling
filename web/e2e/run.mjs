@@ -446,6 +446,94 @@ async function main() {
       "monthly first Monday rule added through the form with structured parameters",
     );
 
+    // Preserve a compound selector when the visible monthly condition is edited.
+    const rangeStart = new Date();
+    const rangeEnd = new Date(rangeStart);
+    rangeEnd.setDate(rangeEnd.getDate() + 27);
+    const localIso = (value) =>
+      [value.getFullYear(), value.getMonth() + 1, value.getDate()]
+        .map((part, index) => String(part).padStart(index ? 2 : 4, "0"))
+        .join("-");
+    const preservedRange = {
+      start: localIso(rangeStart),
+      end: localIso(rangeEnd),
+    };
+    const compoundPut = await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${info.head_nurse_token}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({
+        expected_version: nthWeekdayRules.version,
+        rules: nthWeekdayRules.rules.map((entry) => ({
+          rule:
+            entry.rule.id === nthWeekday.rule.id
+              ? {
+                  ...entry.rule,
+                  params: {
+                    ...entry.rule.params,
+                    dates: { ...entry.rule.params.dates, range: preservedRange },
+                  },
+                }
+              : entry.rule,
+          meta: entry.meta,
+        })),
+        note: "浏览器复合日期选择器测试准备",
+      }),
+    });
+    check(compoundPut.status === 201, "compound monthly date selector prepared through the API");
+    await page.reload();
+    await page.getByRole("button", { name: "修改 每月第一个周一白班至少 1 人" }).click();
+    await pickOption(
+      page,
+      editor.getByRole("combobox", { name: "每月第 N 个星期几" }),
+      "第二个周二",
+    );
+    await page.getByRole("button", { name: "保存为新版本" }).click();
+    await page.getByText("规则已保存为新版本").waitFor();
+    const editedNthWeekdayRules = await (
+      await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, {
+        headers: { Authorization: `Bearer ${info.head_nurse_token}` },
+      })
+    ).json();
+    const editedNthWeekday = editedNthWeekdayRules.rules.find(
+      (r) => r.rule.id === nthWeekday.rule.id,
+    );
+    check(
+      editedNthWeekday?.rule.params.dates?.range?.start === preservedRange.start &&
+        editedNthWeekday?.rule.params.dates?.range?.end === preservedRange.end &&
+        editedNthWeekday?.rule.params.dates?.monthly_nth_weekdays?.some(
+          (item) => item.ordinal === 2 && item.weekday === 1,
+        ),
+      "editing a monthly condition preserves its compound date range",
+    );
+    const cleanupPut = await fetch(`${baseUrl}/api/v1/wards/${info.ward}/rule-set`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${info.head_nurse_token}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({
+        expected_version: editedNthWeekdayRules.version,
+        rules: editedNthWeekdayRules.rules.map((entry) => {
+          if (entry.rule.id !== nthWeekday.rule.id) return { rule: entry.rule, meta: entry.meta };
+          const dates = { ...entry.rule.params.dates };
+          delete dates.range;
+          return {
+            rule: { ...entry.rule, params: { ...entry.rule.params, dates } },
+            meta: entry.meta,
+          };
+        }),
+        note: "浏览器复合日期选择器测试清理",
+      }),
+    });
+    check(cleanupPut.status === 201, "compound selector test fixture cleaned up");
+    await page.reload();
+    await page.getByText(/^安全覆盖（/).waitFor();
+
     // Working-time limit in hours (rule coverage G1).
     await btn(page, "新增规则").click();
     await page.locator(".rule-type-card", { hasText: "次数与天数上下限" }).click();

@@ -16,6 +16,19 @@ if TYPE_CHECKING:
     from nsched_engine.problem.validate import ValidatedProblem
 
 
+def _without_absent_monthly_nth_weekdays(value: Any) -> Any:
+    """Keep v1 fingerprints stable when the S17 selector field is unused."""
+    if isinstance(value, dict):
+        return {
+            key: _without_absent_monthly_nth_weekdays(item)
+            for key, item in value.items()
+            if not (key == "monthly_nth_weekdays" and item is None)
+        }
+    if isinstance(value, list):
+        return [_without_absent_monthly_nth_weekdays(item) for item in value]
+    return value
+
+
 def canonical(problem: ValidatedProblem) -> dict[str, Any]:
     model = problem.model
     shift_types = []
@@ -34,7 +47,9 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
     for rule in sorted(model.rules, key=lambda r: r.id):
         dumped = rule.model_dump(mode="json")
         params = problem.params[rule.id]
-        dumped["params"] = PARAM_ADAPTERS[rule.template].dump_python(params, mode="json")
+        dumped["params"] = _without_absent_monthly_nth_weekdays(
+            PARAM_ADAPTERS[rule.template].dump_python(params, mode="json")
+        )
         rules.append(dumped)
     fixed = sorted(
         (cell.model_dump(mode="json") for cell in model.fixed),

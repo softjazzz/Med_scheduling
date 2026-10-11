@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 写于 | 2026-10-10；远端 `main` 的已知基线为 `73ac130`，S16、S17 均在本地分支提交后**未推送**；准确提交以各 worktree 的 `git log -1` 为准 |
-| 仓库 | 主目录 `D:\LLM\nurse-scheduling`；S16 worktree `C:\Users\Coldplay\.codex\worktrees\s16-pattern-occurrence\nurse-scheduling`（`codex/s16-pattern-occurrence`）；S17 worktree `C:\Users\Coldplay\.codex\worktrees\s17-nth-weekday\nurse-scheduling`（`codex/s17-nth-weekday`）；远端为私有仓库 |
+| 写于 | 2026-10-11；远端 `main` 基线为 `73ac130`；`origin/codex/s17-nth-weekday` 为 GPT Pro 审核基线 `3388f37`；审核修正在本地 `codex/s17-review-fixes`，准确提交以 `git log -1` 为准 |
+| 仓库 | 当前工作目录和开发目录均为 `D:\LLM\nurse-scheduling`；旧 S16/S17 worktree 仍存在但本轮没有在其中开发；远端为私有仓库 |
 | 读这份之后再读 | [AGENTS.md](../AGENTS.md)（开发方式）→ [constitution.md](constitution.md)（最高优先级）→ [specs/README.md](specs/README.md)（切片状态） |
 
 这份文档写的是**当前状态、环境里的坑和用户的偏好**。开发方式和项目原则不在这里重复，以 AGENTS.md 和 constitution.md 为准。
@@ -21,17 +21,19 @@
 
 ## 2. 当前进度
 
-切片状态见 [specs/README.md](specs/README.md)。已完成：S01–S05、S07、S08、S10（后端）、S13–S17。
+切片状态见 [specs/README.md](specs/README.md)。已完成：S01–S05、S07、S08、S10（后端）、S13–S17；S16/S17 的 GPT Pro 审核修正已在 `codex/s17-review-fixes` 完成并通过完整检查。S18 已写规格但尚未实施。
 
 最近做完的：
+- **S16/S17 审核修正**：修复 T13 月度条件本期无日期导致的假性无解、显式空集合校验绕过、复合日期编辑丢字段和历史指纹漂移；T13 重叠窗口匹配量按人员/起点复用；求解统计区分 assignment/总变量与各类耗时。聚焦引擎回归 91 项、浏览器 96 项以及全仓检查均通过。
+- **S18 规格**：已建立 [200 人求解质量可信基线规格](specs/S18-solver-quality-baseline/spec.md)，要求同时给出供需解析下界与合法 witness 上界，再做预算、hint 和 T13 的受控实验；实现任务均未开始。
 - **S17 / G3**：日期选择器新增“每月第 N 个星期几”，支持第 1–5 个星期一至星期日；模型、指纹、短周期边界、求解、独立校验、随机交叉验证、R14、API 护理语言和编辑器均已完成（[报告](specs/S17-monthly-nth-weekday/report.md)）。
 - **S16 / G2**：新增 T13“周期内排法至少出现若干次”，支持每月完整周末、任意连续 14 天至少一次双连休；求解器和独立校验器分别实现，随机交叉验证、R13、API、编辑器和浏览器验收均已完成（[报告](specs/S16-pattern-occurrence/report.md)）。
 - **规则覆盖排查**：[design/rule-coverage.md](design/rule-coverage.md)，52 条常见规矩当前 45 条可直接表达、7 条表达不便、0 条不能表达；G1–G4 已完成。
 
 ### 建议的下一步
 
-1. G1–G4 已完成；下一项尚未获得用户授权。可先和用户确认，是处理剩余 7 条“表达不便”，还是单独优化 200 人排班质量。
-2. 无论选择哪项，都按 AGENTS.md 另开隔离 worktree，先补规格，再写会失败的测试。
+1. 若用户继续处理 200 人质量，严格按 S18 的 `spec.md`、`plan.md`、`tasks.md` 实施：先固化输入和独立供需审计，再做 witness 与受控实验。不要直接上 LNS、分解或放宽规则。
+2. 剩余 7 条“表达不便”尚未排入新切片；不要自行启动。
 
 ### 用户明确说"先不做"的
 
@@ -41,7 +43,7 @@
 
 ### 已知的未解决问题
 
-- 200 人规模的排班质量明显变差（S02 报告），没有优化。
+- 200 人规模的历史质量明显变差，但当前证据不支持归因于 OR-Tools 缺陷。对生成器 seed 0 的独立算术重建表明工时罚分至少有 `21,321` 分钟供需下界；历史 `25,316` 中最多 `3,995` 分钟可能仍可改善，且其中还可能包含其他硬约束造成的不可避免部分。S18 负责把该推导变成仓库内可复算基线。
 - 100 人一个月在 60 秒内能排出，但通常是"到时限"而非证明最优。
 - AI 层：DeepSeek 偶尔返回格式错误的工具调用，这一轮会失败（页面已提示重试）；代号化只覆盖本科室人员，提到病人或外科室人员会原样发给模型。
 
@@ -94,9 +96,10 @@
 - 对外操作（推送、发布、发消息）先征得同意。
 - 旧工作区 `D:\LLM\hospital-scheduling` 只作参考，不要在里面开发；它的 AGENTS.md 讲的是另一套多 agent 协作流程，不适用于本仓库。
 
-## 5. 测试规模（最近一次完整检查）
+## 5. 测试规模
 
-engine 189、api 296、web 6 个单元测试 + 浏览器验证 93 项、harness 8 项，全部通过。
+- 上一提交 `3388f37` 的完整检查：engine 189、api 296、web 6 个单元测试 + 浏览器 93 项、harness 8 项。
+- 本轮完整检查：engine 195、API 296、Web 单元 6 + 浏览器 96、harness 8；格式、类型和构建均通过。提交脚本会再次运行同一套检查。
 
 ## 6. 交接边界
 
