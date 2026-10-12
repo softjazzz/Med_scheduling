@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 |---|---|
 | 日期 | 2026-10-12 |
-| 状态 | **阶段 1–3 完成；阶段 4 机制验收与首轮筛选已执行，5×5 矩阵暂停** |
-| 范围 | T1.1–T3.3；阶段 4 工具链、30 人机制验收、200 人 24 次单变量筛选及停止门槛 |
+| 状态 | **阶段 1–3、阶段 4A 建模恢复完成；新提交单变量筛选与 5×5 矩阵待执行** |
+| 范围 | T1.1–T4.0；阶段 4 工具链、30 人机制验收、旧 200 人筛选、建模恢复及预算口径决策 |
 | 分支 | `codex/s18-quality-baseline` |
 
 ## 1. 交付物
@@ -31,6 +31,7 @@
 | 绑定 `c2dd7d3` 的 30 人机制验收 | `docs/results/s18-stage4-ci-mechanism.json` |
 | 200 人 24 次筛选 trial、哈希清单和状态汇总 | `docs/results/s18-stage4-screening/`、`docs/results/s18-stage4-screening-manifest.json` |
 | 200 人矩阵候选 data seed 1–4 冻结输入 | `docs/results/s18-pressure-200-seed-1.json` 至 `s18-pressure-200-seed-4.json` |
+| 绑定 `96fc52e` 的 200 人建模恢复产物 | `docs/results/s18-stage4-build-recovery-200-seed-0.json` |
 
 ## 2. 验收对照
 
@@ -51,6 +52,7 @@
 | AC-12 | 四组 T13 身份、规则集、witness 缺失和真实初始模型规模已记录；因零搜索预算，没有首次可行或最终质量，故未完成 | baseline `32,078/47,797` 变量/约束；monthly `32,846/50,293`；rolling `37,881/68,669`；combined `38,649/71,165` |
 | AC-13 | 30 人 8 个返回班表均硬违规 0、solver/checker 一致；200 人 24 次如实保留为 `unknown`，没有伪造 roster/quality 或改标 `time_limit` | 冻结产物 validator 回归 |
 | AC-15 | 单变量 arm、三次重复和晋级门槛均按运行前声明执行；当前 `selected_for_matrix=[]`。5×5 因预算口径失效暂停，不能机械运行后制造分布结论 | 筛选 manifest、阶段 4 计划的停止门槛 |
+| AC-16 | **完成。** 初始编译逐规则统计只扫描新增 proto 项，trace 不改变模型；阶段 objective/上界绑定返回解整数 measures；200 人建模恢复到 `1.703` 秒且 solver 获得正预算 | 3 项结构/目标回归；`96fc52e` 恢复产物及严格 validator |
 
 审计器对同日同班的总覆盖与资质子集覆盖取安全最大值，并在结果中保留参与去重的规则 ID。多班种集合无法安全归属时返回“不支持”；已知硬覆盖在结构容量上不可行时也不输出伪下界。
 
@@ -218,6 +220,41 @@ uv run --project engine python tools/bench/s18_experiment.py screening --source-
 - 200 人 certified witness 按计划记录为 unavailable；没有借用 30 人 witness。
 - `selected_for_matrix=[]` 是正确筛选结果。直接运行 baseline 5×5 只会重复零预算，故矩阵暂停；恢复前必须先通过规格变更选择“优化建模至预算内”或“分离/扩大建模与搜索预算”，并使用新 source commit 和新目录。
 
+### 6.1 阶段 4A 建模恢复与预算决策
+
+先用同一份 30 人、31 天、72 条规则的合成输入只切换 `collect_model_stats`：旧实现关闭统计为 `0.278` 秒，开启统计为 `15.731` 秒，最终模型均为 `4,738` 变量、`7,176` 约束。结构性失败测试进一步确认 3 条规则会触发 7 次完整 proto 扫描，即结构基线 1 次、每条规则前后各 1 次。根因是 benchmark-only 模型增量统计近似按“规则数 × 不断增长的完整模型”工作，不是 OR-Tools 添加同一批约束本身需要数分钟。
+
+提交 `ec38c02` 将统计改为：结构基线完整计数一次，每条规则只扫描本次追加变量的 domain，并用变量/约束长度差形成模板增量。30 人机制复测关闭/开启统计分别为 `0.373`/`0.505` 秒，模型规模不变；有外部负载时的 200 人预检也仅需 `3.122` 秒。结构测试保证 `base + template deltas == final full counts`，并比较开启/关闭 trace 的完整 proto 内容。
+
+第一次绑定 `ec38c02` 的正式 200 人恢复运行没有写产物：求解进入质量层后，严格 validator 发现 CP-SAT response 的 high objective 元数据与同一次返回 roster 的 solver/checker integers 不一致并拒绝。诊断运行实际观察到阶段记录 `95,772`，而同一 high 阶段 roster 的 solver/checker 重算为 `92,892`；若沿用旧值，下一 normal 层会固定错误的宽松上界。没有删除断言或绕过 validator。新增失败测试注入 response objective 偏差，随后提交 `96fc52e` 改为从返回解的精确整数 measures 计算 `StageResult.objective`、solver-call objective 和下一层词典序上界；response bound、状态和搜索统计仍照实保留。
+
+安静机器上的最终恢复命令：
+
+```text
+uv run --project engine python tools/bench/s18_observe.py --input docs/results/s18-pressure-200-seed-0.json --source-commit 96fc52e559d1495a1c349703f586603dbd532c8d --search-seed 0 --workers 8 --time-limit 60 --out docs/results/s18-stage4-build-recovery-200-seed-0.json
+```
+
+严格 validator 通过，结果如下：
+
+| 指标 | 结果 |
+|---|---:|
+| 建模 | `1.703s` |
+| 首次 feasibility 预算 / 状态 | `28.625s` / `OPTIMAL` |
+| CP-SAT 累计 | `56.020s` |
+| 引擎端到端 | `61.141s` |
+| 最终状态 | `time_limit`，有可发布班表 |
+| 模型规模 | `32,078` 变量 / `47,797` 约束 |
+| 完整目标向量 | high `46,415` / normal `91` / low `0` |
+| 工时罚分 / 安全下界 / 差距 | `45,755` / `21,321` / `24,434` 分钟 |
+| 夜班公平实际极差 / 罚分 | `7` / `7` |
+| 周末公平实际极差 / 阈值 / 罚分 | `5` / `1` / `4` |
+
+该单次结果只证明建模和预算通路恢复，不证明 200 人质量问题已解决。工时和公平仍明显不理想，而且只有一个 data/search seed；不能据此判断 current、high-first、hint 或目标范围谁更好。旧 24 次筛选绑定旧实现且 solver 预算为零，继续原样保留；下一步必须在新 source commit、新目录中按原注册顺序重跑三次单变量筛选，再由原门槛选择矩阵 arm。
+
+预算口径结论：本轮不改 `time_limit_s` 语义，也不扩大预算。它继续表示端到端总墙钟目标，`build_time_s`、`solver_wall_time_s`、`engine_wall_time_s` 分列；若以后需要纯搜索研究预算，应新增明确命名、仅供离线实验的字段，不能静默改写生产选项。此次端到端实测比 60 秒目标多 `1.141` 秒，说明它是目标而非硬实时截止；是否增加守卫余量属于后续独立决策，不影响本轮“solver 获得正预算”的验收。
+
+两个实现提交均通过规定脚本的完整检查：`ec38c02` 为 engine 286、API 298、Web 单元 6 + 浏览器 97、harness 8；`96fc52e` 为 engine 287、API 298、Web 单元 6 + 浏览器 97、harness 8。运行完整门禁和正式性能验收前均等待其他项目测试自然结束，没有终止外部任务或并发抢占 CPU。
+
 冻结结果回归实际通过：
 
 ```text
@@ -239,7 +276,7 @@ Ruff、格式、Pyright 通过；46 passed in 26.02s
 
 ## 7. 未完成项与边界
 
-- S18 阶段 4 的 data/search seed 5×5 矩阵尚未运行；阶段 4 AC-10 至 AC-12、AC-15 仍未完成。矩阵不是等待执行，而是被上述预算口径失效明确暂停。
+- S18 阶段 4 的新提交三次单变量筛选和 data/search seed 5×5 矩阵尚未运行；阶段 4 AC-10 至 AC-12、AC-15 仍未完成。预算通路已经恢复，但旧零预算筛选不能用于新实现的矩阵选择。
 - `21,321` 是已认证的工时罚分安全下界，不是最优排班质量，也不证明剩余 `3,995` 分钟一定可消除。
 - 30 人 witness 只证明自身 fingerprint 对应的可达上界，不是 200 人压力案例的 hint 或上界。原 200 人案例仍明确没有同输入合法 witness。
 - 第一版对跨多个班种的覆盖下限返回“不支持”，不会用不安全的拆分或简单相加制造下界。
@@ -247,4 +284,4 @@ Ruff、格式、Pyright 通过；46 passed in 26.02s
 
 ## 8. 数据与环境
 
-所有内容由 `tools/synth/ward.py` 或 `tools/bench/s18_cases.py` 生成，只含人员代号；未读取 `.env`，未访问本机 PostgreSQL 5432，未启动服务或容器。完整检查期间 F:\ 曾短暂不可见，导致第一次 harness 挂载失败；F:\ 恢复后 harness 分项和受控提交脚本中的完整检查均通过。阶段 4 实验开始前等待另一项目的 `pytest -n 8` 自然结束；24 次筛选全程只运行一个本项目实验进程。聚焦求解、完整检查和实验均前台结束，无后台任务。
+所有内容由 `tools/synth/ward.py` 或 `tools/bench/s18_cases.py` 生成，只含人员代号；未读取 `.env`，未访问本机 PostgreSQL 5432，未启动服务或容器。完整检查期间 F:\ 曾短暂不可见，导致第一次 harness 挂载失败；F:\ 恢复后 harness 分项和受控提交脚本中的完整检查均通过。阶段 4 与阶段 4A 的实验、完整门禁开始前都等待另一项目的 pytest 自然结束；没有终止外部任务，也没有并发运行性能测试。所有本项目进程均以前台方式结束。

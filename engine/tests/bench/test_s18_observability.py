@@ -463,3 +463,29 @@ def test_frozen_ci_observability_artifact_is_bound_and_meets_quality_gate() -> N
     assert quality["fairness"]["fair-shifts"]["penalty"] == 0
     assert quality["fairness"]["fair-weekends"]["penalty"] == 0
     assert quality["soft_consistency"]["matches"] is True
+
+
+def test_frozen_200_person_build_recovery_has_positive_solver_budget() -> None:
+    input_bundle = json.loads(
+        (ROOT / "docs" / "results" / "s18-pressure-200-seed-0.json").read_text(encoding="utf-8")
+    )
+    bundle = json.loads(
+        (ROOT / "docs" / "results" / "s18-stage4-build-recovery-200-seed-0.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    validate_run_bundle(input_bundle, bundle)
+
+    assert bundle["run"]["source_commit"] == ("96fc52e559d1495a1c349703f586603dbd532c8d")
+    assert bundle["run"]["status"] == "time_limit"
+    assert bundle["engine_stats"]["build_time_s"] < 60
+    assert bundle["solver_calls"][0]["budget_s"] > 0
+    assert bundle["engine_stats"]["model_variables_total"] == 32_078
+    assert bundle["engine_stats"]["model_constraints_total"] == 47_797
+    assert all(snapshot["hard_violations"] == 0 for snapshot in bundle["snapshots"])
+    assert bundle["final_quality"]["soft_consistency"]["matches"] is True
+    assert all(
+        stage["solver_objective_at_stage_end"] == stage["checker_objective_at_stage_end"]
+        for stage in bundle["stage_quality"]
+    )

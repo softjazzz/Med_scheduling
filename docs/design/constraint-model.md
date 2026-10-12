@@ -257,6 +257,8 @@ S18 witness 以“输入 fingerprint + 完整规则集 fingerprint + witness 版
 
 S18 首轮 200 人筛选还确认了预算边界：`SolveOptions.time_limit_s` 当前是从 Python 建模前开始扣减的总墙钟预算，不是单独的 CP-SAT 搜索预算。冻结 seed 0 在 8 个 arm × 3 次运行中的建模时间为 `231.08–541.31` 秒，超过预注册的 60 秒总预算，导致首次 feasibility 调用的 `budget_s=0.0`，24 次均为 `unknown`。这不能解释成“CP-SAT 搜索 60 秒失败”。在优化建模或正式改变预算口径之前，不运行 5×5 矩阵，不用这些结果比较预算、hint 或目标策略质量；既有结果保留在 `docs/results/s18-stage4-screening/` 并由 manifest 哈希绑定。
 
+阶段 4A 确认上述建模时间主要来自 benchmark-only 逐规则全量 proto 统计，而非 CP-SAT 模型构造本身。改为新增项计数后，绑定 `96fc52e` 的 200 人 baseline 建模为 `1.703` 秒，首次 feasibility 获得 `28.625` 秒预算；模型规模仍为 `32,078/47,797`。`time_limit_s` 保持端到端总墙钟目标，不改义为纯搜索预算；`build_time_s`、`solver_wall_time_s` 和 `engine_wall_time_s` 继续分列。旧零预算筛选不重写，新实现必须重新筛选后才能进入矩阵。
+
 ## 9. 风险
 
 | 风险 | 缓解 |

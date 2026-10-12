@@ -22,9 +22,9 @@
 
 ## 阶段 4：受控实验
 
-2026-10-12 运行记录：30 人 8 个机制 arm 已全部通过；200 人 8 个 arm × 3 次已完整串行执行并冻结。24 次均因建模时间 `231.08–541.31` 秒先耗尽 60 秒总墙钟预算，feasibility `budget_s=0.0`，状态为 `unknown`。因此以下 AC 仍不勾选，5×5 矩阵暂停，先修订预算口径或降低建模时间；不得覆盖或选择性重跑既有结果。
+2026-10-12 运行记录：30 人 8 个机制 arm 已全部通过；旧提交上的 200 人 8 个 arm × 3 次已完整串行执行并冻结，24 次均因建模时间 `231.08–541.31` 秒先耗尽预算。阶段 4A 已把冻结 baseline 建模降至 `1.703` 秒并取得正 solver 预算，但旧筛选不能冒充新实现的策略结果；5×5 继续等待新提交三次单变量筛选，不得覆盖旧结果。
 
-- [ ] T4.0 优化 trace 建模统计：先以结构性失败测试证明完整 proto 只全量扫描一次，再用新增项计数保持逐模板增量可复算；确认开启/关闭 trace 的最终 proto 相同；质量层 objective/上界使用返回解的精确整数 measures；最后在安静机器上完成冻结 200 人 baseline 建模恢复验收（AC-08、AC-16；计划测试 `test_trace_model_stats_scan_full_proto_only_once`、`test_trace_model_stats_match_full_proto_without_changing_model`、`test_tier_objective_uses_returned_solution_when_response_metadata_disagrees`）
+- [x] T4.0 优化 trace 建模统计：逐规则只统计新增 proto 项，开启/关闭 trace 的最终 proto 相同；质量层 objective/上界使用返回解的精确整数 measures；冻结 200 人 baseline 建模 `1.703` 秒、feasibility 预算 `28.625` 秒，严格 validator 通过（AC-08、AC-16；`test_trace_model_stats_scan_full_proto_only_once`、`test_trace_model_stats_match_full_proto_without_changing_model`、`test_tier_objective_uses_returned_solution_when_response_metadata_disagrees`、`test_frozen_200_person_build_recovery_has_positive_solver_budget`）
 
 - [ ] T4.1 当前预算与 high 优先预算对照，保持总时限不变（AC-10；计划测试 `test_budget_strategies_preserve_total_wall_clock_and_prioritize_high`）
 - [ ] T4.2 无 hint / 当前 assignment / 同输入认证 witness 对照，200 人无 witness 时明确 unavailable（AC-11；计划测试 `test_hint_modes_apply_only_the_declared_source_without_fixing_cells`）
