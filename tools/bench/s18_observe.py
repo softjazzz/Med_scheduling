@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 from collections.abc import Mapping
@@ -22,6 +23,7 @@ from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.solve import SolveOptions, SolveResult, solve
 
 RUN_SCHEMA_VERSION = "nsched-s18-run/v1"
+COMPACT_RUN_SCHEMA_VERSION = "nsched-s18-run/v2"
 TRACE_SCHEMA_VERSION = "nsched-solve-trace/v1"
 ENGINE_CLOCK_ABSOLUTE_TOLERANCE_S = 0.01
 ENGINE_CLOCK_RELATIVE_TOLERANCE = 0.01
@@ -73,7 +75,54 @@ def _encode_roster(roster: Mapping[tuple[str, date], str]) -> list[dict[str, str
     ]
 
 
-def _decode_roster(problem: ValidatedProblem, raw: object, *, label: str) -> Roster:
+def _encode_compact_roster(
+    problem: ValidatedProblem, roster: Mapping[tuple[str, date], str]
+) -> dict[str, Any]:
+    days = (problem.horizon.end - problem.horizon.start).days + 1
+    return {
+        "start": problem.horizon.start.isoformat(),
+        "rows": {
+            member.id: [
+                roster[(member.id, problem.horizon.start + timedelta(days=offset))]
+                for offset in range(days)
+            ]
+            for member in sorted(problem.staff, key=lambda item: item.id)
+        },
+    }
+
+
+def _decode_roster(
+    problem: ValidatedProblem,
+    raw: object,
+    *,
+    label: str,
+    encoding: str = "cells",
+) -> Roster:
+    if encoding == "staff_rows":
+        if not isinstance(raw, Mapping) or set(raw) != {"start", "rows"}:
+            raise ValueError(f"{label} roster must be a staff_rows object")
+        if raw.get("start") != problem.horizon.start.isoformat():
+            raise ValueError(f"{label} roster start does not match the problem horizon")
+        rows = raw.get("rows")
+        if not isinstance(rows, Mapping):
+            raise ValueError(f"{label} roster rows must be an object")
+        staff_ids = {member.id for member in problem.staff}
+        if set(rows) != staff_ids:
+            raise ValueError(f"{label} roster staff set does not match the problem")
+        shift_codes = {shift.code for shift in problem.shift_types}
+        days = (problem.horizon.end - problem.horizon.start).days + 1
+        roster: Roster = {}
+        for staff_id in sorted(staff_ids):
+            row = rows[staff_id]
+            if not isinstance(row, list) or len(row) != days:
+                raise ValueError(f"{label} roster row for {staff_id} is not complete")
+            if not all(isinstance(code, str) and code in shift_codes for code in row):
+                raise ValueError(f"{label} roster row for {staff_id} has an unknown shift")
+            for offset, code in enumerate(row):
+                roster[(staff_id, problem.horizon.start + timedelta(days=offset))] = code
+        return roster
+    if encoding != "cells":
+        raise ValueError(f"{label} roster encoding is unsupported")
     if not isinstance(raw, list):
         raise ValueError(f"{label} roster must be a list")
     roster: Roster = {}
@@ -129,6 +178,7 @@ def _snapshot_record(
     source: str,
     roster: Mapping[tuple[str, date], str],
     solver_measures: Mapping[str, int],
+    compact_rosters: bool,
 ) -> dict[str, Any]:
     report = quality_report(problem, roster, solver_measures, supply_audit)
     consistency = report["soft_consistency"]
@@ -136,7 +186,9 @@ def _snapshot_record(
         "kind": kind,
         "tier": tier,
         "source": source,
-        "roster": _encode_roster(roster),
+        "roster": (
+            _encode_compact_roster(problem, roster) if compact_rosters else _encode_roster(roster)
+        ),
         "hard_violations": 0,
         "solver_measures": dict(sorted(solver_measures.items())),
         "checker_measures": consistency["checker_measures"],
@@ -151,12 +203,31 @@ def _model_sample_record(sample: Any) -> dict[str, Any]:
     return record
 
 
+def _objective_for_tier(
+    problem: ValidatedProblem,
+    measures: Mapping[str, int],
+    tier: str,
+    optimized_rule_ids: frozenset[str],
+) -> int:
+    return sum(
+        rule.weight * measures[rule.id]
+        for rule in problem.rules
+        if rule.priority == tier and rule.id in optimized_rule_ids
+    )
+
+
+def _rule_ids_sha256(rule_ids: frozenset[str]) -> str:
+    payload = "\n".join(sorted(rule_ids)).encode("utf-8")
+    return "sha256:" + hashlib.sha256(payload).hexdigest()
+
+
 def build_run_bundle(
     input_bundle: Mapping[str, Any],
     result: SolveResult,
     options: SolveOptions,
     *,
     source_commit: str,
+    compact_rosters: bool = False,
 ) -> dict[str, Any]:
     """Build a self-contained, independently checkable observation artifact."""
     problem = _identified_problem(input_bundle)
@@ -170,6 +241,8 @@ def build_run_bundle(
         raise ValueError("engine stats must remain scalar")
 
     supply_audit = audit_workload_supply(problem)
+    all_soft_rule_ids = frozenset(rule.id for rule in problem.rules if rule.priority != "hard")
+    optimized_rule_ids = options.optimized_rule_ids or all_soft_rule_ids
     snapshots = [
         _snapshot_record(
             problem,
@@ -179,13 +252,23 @@ def build_run_bundle(
             source=item.source,
             roster=item.roster,
             solver_measures=item.solver_measures,
+            compact_rosters=compact_rosters,
         )
         for item in result.trace.snapshots
     ]
     final_snapshot = next((item for item in reversed(snapshots) if item["kind"] == "final"), None)
     if final_snapshot is None:
         raise ValueError("observed S18 trace has no final snapshot")
-    if _decode_roster(problem, final_snapshot["roster"], label="final") != result.roster:
+    roster_encoding = "staff_rows" if compact_rosters else "cells"
+    if (
+        _decode_roster(
+            problem,
+            final_snapshot["roster"],
+            label="final",
+            encoding=roster_encoding,
+        )
+        != result.roster
+    ):
         raise ValueError("final trace roster differs from the solve result")
     result_soft_measures = {
         rule.id: result.measures[rule.id] for rule in problem.rules if rule.priority != "hard"
@@ -205,8 +288,18 @@ def build_run_bundle(
         solver_call = tier_calls.get(stage.tier)
         if solver_call is None:
             raise ValueError(f"observed S18 trace has no solver call for {stage.tier}")
-        checker_objective = snapshot["objective_vector"][stage.tier]
-        final_objective = final_snapshot["objective_vector"][stage.tier]
+        checker_objective = _objective_for_tier(
+            problem,
+            snapshot["checker_measures"],
+            stage.tier,
+            optimized_rule_ids,
+        )
+        final_objective = _objective_for_tier(
+            problem,
+            final_snapshot["checker_measures"],
+            stage.tier,
+            optimized_rule_ids,
+        )
         stage_quality.append(
             {
                 "tier": stage.tier,
@@ -224,7 +317,7 @@ def build_run_bundle(
         )
 
     bundle: dict[str, Any] = {
-        "schema_version": RUN_SCHEMA_VERSION,
+        "schema_version": (COMPACT_RUN_SCHEMA_VERSION if compact_rosters else RUN_SCHEMA_VERSION),
         "input": _input_identity(input_bundle, problem),
         "run": {
             "source_commit": source_commit,
@@ -235,6 +328,11 @@ def build_run_bundle(
             "diagnose_time_limit_s": options.diagnose_time_limit_s,
             "max_conflicts": options.max_conflicts,
             "capture_trace": options.capture_trace,
+            "budget_strategy": options.budget_strategy,
+            "hint_mode": options.hint_mode,
+            "optimized_rule_ids": (
+                None if options.optimized_rule_ids is None else sorted(options.optimized_rule_ids)
+            ),
             "status": result.status,
             "ortools_version": result.stats.get("ortools_version"),
         },
@@ -245,6 +343,8 @@ def build_run_bundle(
         "stage_quality": stage_quality,
         "final_quality": final_snapshot["quality"],
     }
+    if compact_rosters:
+        bundle["roster_encoding"] = "staff_rows"
     validate_run_bundle(input_bundle, bundle)
     return bundle
 
@@ -258,8 +358,17 @@ def _mapping_list(raw: object, *, label: str) -> list[Mapping[str, Any]]:
 def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str, Any]) -> None:
     """Recompute every roster-derived value and reject an inconsistent artifact."""
     problem = _identified_problem(input_bundle)
-    if run_bundle.get("schema_version") != RUN_SCHEMA_VERSION:
+    schema_version = run_bundle.get("schema_version")
+    if schema_version not in {RUN_SCHEMA_VERSION, COMPACT_RUN_SCHEMA_VERSION}:
         raise ValueError("unsupported S18 run schema version")
+    if schema_version == COMPACT_RUN_SCHEMA_VERSION:
+        if run_bundle.get("roster_encoding") != "staff_rows":
+            raise ValueError("v2 S18 run roster encoding must be staff_rows")
+        roster_encoding = "staff_rows"
+    else:
+        if "roster_encoding" in run_bundle:
+            raise ValueError("v1 S18 run must not declare a roster encoding")
+        roster_encoding = "cells"
     identity = run_bundle.get("input")
     if not isinstance(identity, Mapping):
         raise ValueError("S18 run has no input identity")
@@ -326,13 +435,65 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
         raise ValueError("run diagnosis time limit must be non-negative")
     if type(run.get("max_conflicts")) is not int or run["max_conflicts"] < 1:
         raise ValueError("run max conflicts must be a positive integer")
+    if "budget_strategy" in run:
+        if run.get("budget_strategy") not in {"current", "high_first"}:
+            raise ValueError("run budget strategy is invalid")
+        if stats.get("budget_strategy") != run.get("budget_strategy"):
+            raise ValueError("run budget strategy differs from engine stats")
+    if "hint_mode" in run:
+        if run.get("hint_mode") not in {"none", "current_assignment", "certified_witness"}:
+            raise ValueError("run hint mode is invalid")
+        if stats.get("hint_mode") != run.get("hint_mode"):
+            raise ValueError("run hint mode differs from engine stats")
+
+    all_soft_rule_ids = frozenset(rule.id for rule in problem.rules if rule.priority != "hard")
+    if "optimized_rule_ids" in run:
+        raw_optimized_rule_ids = run.get("optimized_rule_ids")
+        if raw_optimized_rule_ids is None:
+            optimized_rule_ids = all_soft_rule_ids
+            objective_scope = "all"
+        elif (
+            isinstance(raw_optimized_rule_ids, list)
+            and raw_optimized_rule_ids
+            and all(isinstance(item, str) for item in raw_optimized_rule_ids)
+            and raw_optimized_rule_ids == sorted(set(raw_optimized_rule_ids))
+        ):
+            optimized_rule_ids = frozenset(raw_optimized_rule_ids)
+            objective_scope = "selected"
+            invalid = optimized_rule_ids - all_soft_rule_ids
+            if invalid:
+                raise ValueError("run optimized rule ids must name soft rules")
+        else:
+            raise ValueError("run optimized rule ids are invalid")
+        expected_objective_stats = {
+            "objective_scope": objective_scope,
+            "optimized_rule_count": len(optimized_rule_ids),
+            "optimized_rule_ids_sha256": _rule_ids_sha256(optimized_rule_ids),
+        }
+        if any(stats.get(key) != value for key, value in expected_objective_stats.items()):
+            raise ValueError("run optimized rule ids differ from engine stats")
+    else:
+        optimized_rule_ids = all_soft_rule_ids
 
     expected_builder = ModelBuilder(problem, collect_model_stats=True).build()
-    expected_tiers = [tier for tier in TIERS if expected_builder.tier_objective(tier) is not None]
+    expected_tiers = [
+        tier
+        for tier in TIERS
+        if expected_builder.tier_objective(tier, optimized_rule_ids) is not None
+    ]
     solver_calls = _mapping_list(run_bundle.get("solver_calls"), label="solver calls")
     expected_calls = [("feasibility", None), *(("tier", tier) for tier in expected_tiers)]
     if [(item.get("phase"), item.get("tier")) for item in solver_calls] != expected_calls:
         raise ValueError("solver calls do not match the problem's active tier lifecycle")
+    if "hint_mode" in run:
+        hint_mode = run["hint_mode"]
+        first_hint = "certified_witness" if hint_mode == "certified_witness" else "none"
+        tier_hint = "none" if hint_mode == "none" else "current_assignment"
+        expected_hint_sources = [first_hint, *([tier_hint] * len(expected_tiers))]
+        if [item.get("hint_source") for item in solver_calls] != expected_hint_sources:
+            raise ValueError("solver call hint source does not match the declared hint mode")
+    elif any("hint_source" in item for item in solver_calls):
+        raise ValueError("solver call hint source requires declared run hint mode")
     allowed_outcomes = {
         "proven_optimal",
         "proven_infeasible",
@@ -427,7 +588,12 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
     checked: list[dict[str, Any]] = []
     for position, snapshot in enumerate(snapshots):
         label = f"snapshot {position}"
-        roster = _decode_roster(problem, snapshot.get("roster"), label=label)
+        roster = _decode_roster(
+            problem,
+            snapshot.get("roster"),
+            label=label,
+            encoding=roster_encoding,
+        )
         solver_measures = _soft_measures(snapshot.get("solver_measures"), label=f"{label} solver")
         try:
             report = quality_report(problem, roster, solver_measures, supply_audit)
@@ -446,6 +612,7 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
             {
                 "tier": snapshot.get("tier"),
                 "objective_vector": consistency["objective_vector"],
+                "checker_measures": consistency["checker_measures"],
                 "quality": report,
             }
         )
@@ -461,8 +628,18 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
         tier = stage.get("tier")
         assert isinstance(tier, str)
         solver_call = solver_calls[position + 1]
-        stage_objective = tier_checked[tier]["objective_vector"].get(tier)
-        final_objective = final["objective_vector"].get(tier)
+        stage_objective = _objective_for_tier(
+            problem,
+            tier_checked[tier]["checker_measures"],
+            tier,
+            optimized_rule_ids,
+        )
+        final_objective = _objective_for_tier(
+            problem,
+            final["checker_measures"],
+            tier,
+            optimized_rule_ids,
+        )
         if stage.get("solver_objective_at_stage_end") != stage_objective:
             raise ValueError(f"{tier} solver objective does not match its stage roster")
         if stage.get("checker_objective_at_stage_end") != stage_objective:
@@ -524,7 +701,12 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
             raise ValueError(f"{tier} actual time is inconsistent with solver wall time")
         for prior_position, prior_tier in enumerate(expected_tiers[:position]):
             prior_cap = stages[prior_position].get("solver_objective_at_stage_end")
-            current_prior_objective = tier_checked[tier]["objective_vector"].get(prior_tier)
+            current_prior_objective = _objective_for_tier(
+                problem,
+                tier_checked[tier]["checker_measures"],
+                prior_tier,
+                optimized_rule_ids,
+            )
             if (
                 not isinstance(prior_cap, int)
                 or not isinstance(current_prior_objective, int)

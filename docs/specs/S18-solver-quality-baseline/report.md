@@ -1,10 +1,10 @@
-# S18 200 人求解质量可信基线 — 阶段 1–3 报告
+# S18 200 人求解质量可信基线 — 阶段 1–4 实施中报告
 
 | 项目 | 内容 |
 |---|---|
 | 日期 | 2026-10-12 |
-| 状态 | **阶段 1–3 完成；S18 整体仍实施中** |
-| 范围 | T1.1–T3.3：供需下界、合法 witness/CI 门槛、可观测求解生命周期和独立质量报告 |
+| 状态 | **阶段 1–3 完成；阶段 4 工具链检查点完成，实验尚未运行** |
+| 范围 | T1.1–T3.3；阶段 4 的预算、hint、目标范围、紧凑产物、T13 变体与串行 runner |
 | 分支 | `codex/s18-quality-baseline` |
 
 ## 1. 交付物
@@ -25,6 +25,9 @@
 | 观测运行器与严格 validator | `tools/bench/s18_observe.py` |
 | 阶段 3 聚焦测试 | `engine/tests/solve/test_observability.py`、`engine/tests/bench/test_s18_quality.py`、`engine/tests/bench/test_s18_observability.py` |
 | 绑定实现提交的 30 人冻结观测产物 | `docs/results/s18-observability-ci-pressure-30-search-0.json` |
+| 阶段 4 策略、trial/manifest validator 与矩阵筛选器 | `engine/src/nsched_engine/solve.py`、`tools/bench/s18_observe.py`、`tools/bench/s18_experiment.py` |
+| T13 四声明变体构造器与三份 200 人冻结输入 | `tools/bench/s18_variants.py`、`docs/results/s18-pressure-200-seed-0-t13-*.json` |
+| 阶段 4 合同测试 | `engine/tests/solve/test_experiment_strategies.py`、`engine/tests/bench/test_s18_observability.py`、`engine/tests/bench/test_s18_variants.py`、`engine/tests/bench/test_s18_experiment.py` |
 
 ## 2. 验收对照
 
@@ -132,14 +135,45 @@ CI 聚焦运行使用 1 worker、搜索 seed 0、10 秒预算，实测为 `optim
 
 阶段 3 观测产物使用同一 CI 受压输入、1 worker、搜索 seed 0、10 秒预算，绑定实现提交 `b8033758034df69d9a658c3537a05524ca4e251a`。本次活动 soft tier 只有 `high`，保存 `first_feasible`、`tier_end(high)`、`final` 三份完整 roster；每份硬违规为 0，solver/checker measures 一致。最终工时罚分 `11,520` 等于解析下界，差距 0；全期班次数和周末次数的实际极差均为 1，均未超过阈值，罚分为 0。状态实测为 `optimal`，但质量门槛由独立复算数值和下界/上界证明，不依赖该状态字样。
 
-## 5. 未完成项与边界
+## 5. 阶段 4 代码检查点
 
-- S18 阶段 4–5 未开始：尚无预算/hint 对照或新的 200 人 CP-SAT 质量结果。
+本检查点只完成可复算实验工具链，没有运行 200 人 CP-SAT 对照，因此没有产生或声称新的质量结论。生产默认值仍为 `current` 预算、`current_assignment` hint、优化全部 soft rules、API 不保存 trace 或 witness。
+
+- `high_first` 只重新分配同一总墙钟预算；无 high tier 时回退 `current`。每次调用的实际预算与 hint 来源进入 trace。
+- `certified_witness` 在首次 CP-SAT 调用前检查完整人员/日期/班种和全部硬规则；hint 只写建议值，不增加约束。其他 hint 模式携带初始 roster 会被拒绝。
+- `optimized_rule_ids` 只过滤分层目标表达式；求解器仍捕获全部 soft measure，独立校验器仍按完整原规则集评分。空集合、未知 ID 和 hard rule ID 在 CP-SAT 前被拒绝。
+- `nsched-s18-run/v2` 用逐人员行压缩 roster；严格 validator 重新检查人员集、天数、起始日、班种和完整质量。已提交的 v1 产物继续兼容。
+- monthly、rolling、combined 三份 T13 输入只在原 seed 0 payload 末尾增加预注册 hard 规则，各有独立 problem/ruleset fingerprint；witness 均明确为 unavailable。
+- 串行 trial 将外层声明与内层 run 的输入、预算、hint、目标范围、seed、worker、时限和 source commit 逐项绑定；非发布状态不允许携带 roster/quality。矩阵筛选要求 3/3 可发布、完整目标向量不劣、满足预注册改善条件，并排除 T13/partial-objective 诊断 arm，最多选择两个策略。
+
+本检查点实际运行：
+
+```text
+uv run ruff check . ../tools && uv run ruff format --check . ../tools && uv run pyright && uv run pytest  # engine 目录
+Ruff、格式、Pyright 通过；277 passed in 101.89s
+
+uv run pytest tests/test_solve_jobs.py -q  # api 目录
+16 passed in 26.08s
+
+./tools/check.ps1
+engine: Ruff、格式、Pyright 通过；277 passed in 101.89s
+api: Ruff、格式、Pyright 通过；298 passed in 281.86s
+web: TypeScript、6 项单元测试、Vite 构建、97 项浏览器检查通过
+harness: 8 passed
+```
+
+仓库完整检查已通过；受控提交脚本仍会重新执行同一完整检查。
+
+受控提交脚本第一次复跑时，engine 277 项和 API 298 项再次通过；Web 浏览器检查在已通过前 44 步后，等待既有个体规则文案 `S005 不能上大夜班` 超过 30 秒，脚本按约定拒绝提交。未修改生产代码或放宽断言；随即单独重跑同一 `node e2e/run.mjs`，97 项全部通过，确认该次为瞬时 UI 等待超时。随后从完整门禁重新提交。
+
+## 6. 未完成项与边界
+
+- S18 阶段 4 的 30 人机制验收、200 人三次单变量筛选、data/search seed 5×5 矩阵尚未运行；仍无新的 200 人 CP-SAT 质量结果。
 - `21,321` 是已认证的工时罚分安全下界，不是最优排班质量，也不证明剩余 `3,995` 分钟一定可消除。
 - 30 人 witness 只证明自身 fingerprint 对应的可达上界，不是 200 人压力案例的 hint 或上界。原 200 人案例仍明确没有同输入合法 witness。
 - 第一版对跨多个班种的覆盖下限返回“不支持”，不会用不安全的拆分或简单相加制造下界。
 - 阶段 1–2 都没有改变求解器、业务权重、原 200 人硬规则/覆盖需求或生产默认策略。
 
-## 6. 数据与环境
+## 7. 数据与环境
 
 所有内容由 `tools/synth/ward.py` 或 `tools/bench/s18_cases.py` 生成，只含人员代号；未读取 `.env`，未访问本机 PostgreSQL 5432，未启动服务或容器。完整检查期间 F:\ 曾短暂不可见，导致第一次 harness 挂载失败；F:\ 恢复后 harness 分项和受控提交脚本中的完整检查均通过。聚焦求解和检查均前台结束，无后台任务。

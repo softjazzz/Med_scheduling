@@ -55,6 +55,8 @@ def test_run_bundle_separates_input_identity_from_search_options(observed_run) -
         "input_schema_version": "nsched-benchmark-input/v1",
     }
     assert bundle["run"]["search_seed"] == 7
+    assert bundle["run"]["budget_strategy"] == "current"
+    assert bundle["run"]["hint_mode"] == "current_assignment"
     assert "data_seed" not in bundle["run"]
     assert "search_seed" not in bundle["input"]
     validate_run_bundle(input_bundle, bundle)
@@ -83,6 +85,24 @@ def test_run_bundle_separates_input_identity_from_search_options(observed_run) -
     wrong_status["run"]["status"] = "time_limit"
     with pytest.raises(ValueError, match="status"):
         validate_run_bundle(input_bundle, wrong_status)
+
+
+def test_validator_binds_declared_hint_mode_to_every_solver_call(observed_run) -> None:
+    input_bundle, bundle = observed_run
+    assert [call["hint_source"] for call in bundle["solver_calls"]] == [
+        "none",
+        "current_assignment",
+    ]
+
+    wrong_source = deepcopy(bundle)
+    wrong_source["solver_calls"][0]["hint_source"] = "certified_witness"
+    with pytest.raises(ValueError, match="hint source"):
+        validate_run_bundle(input_bundle, wrong_source)
+
+    wrong_mode = deepcopy(bundle)
+    wrong_mode["run"]["hint_mode"] = "none"
+    with pytest.raises(ValueError, match="hint"):
+        validate_run_bundle(input_bundle, wrong_mode)
 
 
 @pytest.mark.parametrize(
@@ -288,6 +308,126 @@ def test_validator_checks_fixed_lexicographic_bounds_at_every_tier() -> None:
     )
 
     with pytest.raises(ValueError, match="fixed high objective"):
+        validate_run_bundle(input_bundle, wrong)
+
+
+def test_partial_objective_run_keeps_full_quality_and_binds_selected_ids() -> None:
+    payload = base_problem(
+        rules=[
+            rule(
+                "high-A",
+                "T02",
+                {"shifts": {"codes": ["A"]}, "min": 2},
+                priority="high",
+            ),
+            rule(
+                "high-P",
+                "T02",
+                {"shifts": {"codes": ["P"]}, "min": 2},
+                priority="high",
+            ),
+            rule(
+                "normal-N",
+                "T02",
+                {"shifts": {"codes": ["N"]}, "min": 2},
+                priority="normal",
+            ),
+        ]
+    )
+    parsed = parse_problem(payload)
+    assert parsed.problem is not None
+    input_bundle = {
+        "schema_version": "nsched-benchmark-input/v1",
+        "case_id": "s18-validator-partial-objective",
+        "data_seed": 0,
+        "fingerprint": fingerprint(parsed.problem),
+        "payload": payload,
+    }
+    options = SolveOptions(
+        workers=1,
+        diagnose=False,
+        capture_trace=True,
+        optimized_rule_ids=frozenset({"high-A"}),
+    )
+    result = solve(parsed.problem, options)
+    bundle = build_run_bundle(input_bundle, result, options, source_commit="c" * 40)
+
+    assert bundle["run"]["optimized_rule_ids"] == ["high-A"]
+    assert [stage["tier"] for stage in bundle["stage_quality"]] == ["high"]
+    assert set(bundle["final_quality"]["soft_consistency"]["checker_measures"]) == {
+        "high-A",
+        "high-P",
+        "normal-N",
+    }
+    validate_run_bundle(input_bundle, bundle)
+
+    wrong = deepcopy(bundle)
+    wrong["run"]["optimized_rule_ids"] = ["high-P"]
+    with pytest.raises(ValueError, match="optimized rule"):
+        validate_run_bundle(input_bundle, wrong)
+
+
+@pytest.fixture(scope="module")
+def compact_observed_run() -> tuple[dict, dict]:
+    input_bundle = ci_pressure_input_bundle()
+    parsed = parse_problem(input_bundle["payload"])
+    assert parsed.problem is not None
+    options = SolveOptions(
+        time_limit_s=10,
+        workers=1,
+        seed=9,
+        diagnose=False,
+        capture_trace=True,
+    )
+    result = solve(parsed.problem, options)
+    bundle = build_run_bundle(
+        input_bundle,
+        result,
+        options,
+        source_commit="d" * 40,
+        compact_rosters=True,
+    )
+    return input_bundle, bundle
+
+
+def test_v2_compact_rosters_are_complete_and_v1_remains_supported(
+    compact_observed_run,
+) -> None:
+    input_bundle, bundle = compact_observed_run
+
+    assert bundle["schema_version"] == "nsched-s18-run/v2"
+    assert bundle["roster_encoding"] == "staff_rows"
+    assert len(bundle["snapshots"][0]["roster"]["rows"]) == len(input_bundle["payload"]["staff"])
+    validate_run_bundle(input_bundle, bundle)
+
+    frozen_input = json.loads(
+        (ROOT / "docs" / "results" / "s18-ci-pressure-30.json").read_text(encoding="utf-8")
+    )
+    frozen_v1 = json.loads(
+        (ROOT / "docs" / "results" / "s18-observability-ci-pressure-30-search-0.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    validate_run_bundle(frozen_input, frozen_v1)
+
+
+@pytest.mark.parametrize("tamper", ["row_length", "staff", "start", "shift"])
+def test_v2_compact_roster_tampering_is_rejected(compact_observed_run, tamper: str) -> None:
+    input_bundle, bundle = compact_observed_run
+    wrong = deepcopy(bundle)
+    roster = wrong["snapshots"][0]["roster"]
+    first_staff = next(iter(roster["rows"]))
+
+    if tamper == "row_length":
+        roster["rows"][first_staff].pop()
+    elif tamper == "staff":
+        roster["rows"]["UNKNOWN"] = roster["rows"].pop(first_staff)
+    elif tamper == "start":
+        roster["start"] = "2026-01-01"
+    else:
+        roster["rows"][first_staff][0] = "UNKNOWN"
+
+    with pytest.raises(ValueError, match="roster"):
         validate_run_bundle(input_bundle, wrong)
 
 

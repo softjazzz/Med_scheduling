@@ -156,11 +156,15 @@ class ModelBuilder:
     def measure(self, rule_id: str) -> cp_model.LinearExprT:
         return sum(self.penalties.get(rule_id, []))
 
-    def tier_objective(self, tier: str) -> cp_model.LinearExprT | None:
+    def tier_objective(
+        self, tier: str, rule_ids: frozenset[str] | None = None
+    ) -> cp_model.LinearExprT | None:
         parts = [
             r.weight * self.measure(r.id)
             for r in self.rules
-            if r.priority == tier and self.penalties.get(r.id)
+            if r.priority == tier
+            and (rule_ids is None or r.id in rule_ids)
+            and self.penalties.get(r.id)
         ]
         return sum(parts) if parts else None
 

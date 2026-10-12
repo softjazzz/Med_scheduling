@@ -14,10 +14,11 @@ Status semantics:
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal
 
 import ortools
@@ -30,6 +31,9 @@ from nsched_engine.problem.validate import ValidatedProblem
 
 Status = Literal["optimal", "feasible", "time_limit", "infeasible", "unknown", "error"]
 Roster = dict[tuple[str, date], str]
+BudgetStrategy = Literal["current", "high_first"]
+HintMode = Literal["none", "current_assignment", "certified_witness"]
+HintSource = Literal["none", "current_assignment", "certified_witness"]
 SolverOutcome = Literal[
     "proven_optimal",
     "proven_infeasible",
@@ -68,6 +72,7 @@ class ModelSample:
 class SolverCallSample:
     phase: Literal["feasibility", "tier"]
     tier: str | None
+    hint_source: HintSource
     budget_s: float
     cp_sat_status: str
     outcome: SolverOutcome
@@ -114,6 +119,10 @@ class SolveOptions:
     diagnose_time_limit_s: float = 10.0
     max_conflicts: int = 1  # disjoint rule conflicts to look for when infeasible
     capture_trace: bool = False
+    budget_strategy: BudgetStrategy = "current"
+    hint_mode: HintMode = "current_assignment"
+    initial_hint: Roster | None = field(default=None, repr=False, compare=False)
+    optimized_rule_ids: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -161,14 +170,86 @@ class _Clock:
         return max(0.0, self.deadline - time.monotonic())
 
 
+@dataclass(frozen=True)
+class _BudgetPlan:
+    calls: tuple[str, ...]
+    weights: tuple[int, ...]
+
+    def budget(self, position: int, remaining_s: float) -> float:
+        return remaining_s * self.weights[position] / sum(self.weights[position:])
+
+
+def _budget_plan(strategy: BudgetStrategy, tiers: tuple[str, ...]) -> _BudgetPlan:
+    calls = ("feasibility", *tiers)
+    if strategy == "high_first" and "high" in tiers:
+        weights = (2, *(6 if tier == "high" else 1 for tier in tiers))
+    elif strategy in ("current", "high_first"):
+        weights = (len(tiers) or 1, *([1] * len(tiers)))
+    else:
+        raise ValueError(f"unsupported budget strategy: {strategy}")
+    return _BudgetPlan(calls, weights)
+
+
 def _finish_stats(stats: dict[str, Any], started: float) -> None:
     elapsed = time.monotonic() - started
     stats["engine_wall_time_s"] = elapsed
     stats["wall_time_s"] = elapsed  # backwards-compatible name for end-to-end time
 
 
+def _validated_initial_hint(problem: ValidatedProblem, options: SolveOptions) -> Roster | None:
+    if options.hint_mode not in ("none", "current_assignment", "certified_witness"):
+        raise ValueError(f"unsupported hint mode: {options.hint_mode}")
+    if options.hint_mode != "certified_witness":
+        if options.initial_hint is not None:
+            raise ValueError("initial hint is only valid in certified_witness mode")
+        return None
+    if options.initial_hint is None:
+        raise ValueError("certified witness mode requires an initial hint")
+
+    roster = options.initial_hint
+    expected = {
+        (member.id, problem.horizon.start + timedelta(days=offset))
+        for member in problem.staff
+        for offset in range((problem.horizon.end - problem.horizon.start).days + 1)
+    }
+    if set(roster) != expected:
+        raise ValueError("certified witness roster is not complete for the problem horizon")
+    shift_codes = {shift.code for shift in problem.shift_types}
+    if any(code not in shift_codes for code in roster.values()):
+        raise ValueError("certified witness roster contains an unknown shift code")
+    evaluation = evaluate(problem, roster)
+    if evaluation.violations:
+        raise ValueError(
+            "certified witness roster violates hard rules "
+            f"({len(evaluation.violations)} violations)"
+        )
+    return roster
+
+
+def _optimized_soft_rule_ids(
+    problem: ValidatedProblem, options: SolveOptions
+) -> tuple[frozenset[str], Literal["all", "selected"]]:
+    soft_ids = frozenset(rule.id for rule in problem.rules if rule.priority != "hard")
+    requested = options.optimized_rule_ids
+    if requested is None:
+        return soft_ids, "all"
+    if not requested:
+        raise ValueError("optimized rule ids must not be empty")
+    invalid = requested - soft_ids
+    if invalid:
+        raise ValueError("optimized rule ids must name soft rules: " + ", ".join(sorted(invalid)))
+    return requested, "selected"
+
+
+def _rule_ids_sha256(rule_ids: frozenset[str]) -> str:
+    payload = "\n".join(sorted(rule_ids)).encode("utf-8")
+    return "sha256:" + hashlib.sha256(payload).hexdigest()
+
+
 def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> SolveResult:
     options = options or SolveOptions()
+    initial_hint = _validated_initial_hint(problem, options)
+    optimized_rule_ids, objective_scope = _optimized_soft_rule_ids(problem, options)
     run_started = time.monotonic()
     clock = _Clock(options.time_limit_s)
     build_started = time.monotonic()
@@ -176,7 +257,12 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     build_time_s = time.monotonic() - build_started
     model = builder.model
     compiled_counts = model_counts(model)
-    tiers = [(t, obj) for t in TIERS if (obj := builder.tier_objective(t)) is not None]
+    tiers = [
+        (tier, objective)
+        for tier in TIERS
+        if (objective := builder.tier_objective(tier, optimized_rule_ids)) is not None
+    ]
+    budget_plan = _budget_plan(options.budget_strategy, tuple(tier for tier, _ in tiers))
     soft_rules = [r.id for r in builder.rules if r.priority != "hard"]
     model_samples: list[ModelSample] = []
     solver_calls: list[SolverCallSample] = []
@@ -185,7 +271,11 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         model_samples.append(_model_sample(builder, "compiled_before_tier_bounds", None))
 
     solver = cp_model.CpSolver()
-    feasibility_budget = clock.remaining() / 2 if tiers else clock.remaining()
+    feasibility_budget = budget_plan.budget(0, clock.remaining())
+    feasibility_hint_source: HintSource = "none"
+    if initial_hint is not None:
+        _apply_roster_hint(builder, initial_hint)
+        feasibility_hint_source = "certified_witness"
     configure(solver, feasibility_budget, options.workers, options.seed)
     first_solution = _FirstSolutionRecorder(builder, soft_rules) if options.capture_trace else None
     status = (
@@ -199,6 +289,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
                 status,
                 phase="feasibility",
                 tier=None,
+                hint_source=feasibility_hint_source,
                 budget_s=feasibility_budget,
                 first_solution_wall_time_s=(
                     first_solution.wall_time_s if first_solution is not None else None
@@ -229,6 +320,11 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         "search_seed": options.seed,
         "seed": options.seed,
         "time_limit_s": options.time_limit_s,
+        "budget_strategy": options.budget_strategy,
+        "hint_mode": options.hint_mode,
+        "objective_scope": objective_scope,
+        "optimized_rule_count": len(optimized_rule_ids),
+        "optimized_rule_ids_sha256": _rule_ids_sha256(optimized_rule_ids),
         "feasibility_cp_sat_status": feasibility_status,
         "cp_sat_status": feasibility_status,
     }
@@ -309,11 +405,13 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     for position, (tier, objective) in enumerate(tiers):
         started = time.monotonic()
         model.clear_hints()
-        for key, var in builder.x.items():
-            model.add_hint(var, values.cells[key])
+        tier_hint_source: HintSource = "none"
+        if options.hint_mode != "none":
+            _apply_values_hint(builder, values)
+            tier_hint_source = "current_assignment"
         model.clear_objective()
         model.minimize(objective)
-        budget = clock.remaining() / (len(tiers) - position)
+        budget = budget_plan.budget(position + 1, clock.remaining())
         configure(solver, budget, options.workers, options.seed)
         tier_status = solver.solve(model)
         if options.capture_trace:
@@ -323,6 +421,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
                     tier_status,
                     phase="tier",
                     tier=tier,
+                    hint_source=tier_hint_source,
                     budget_s=budget,
                 )
             )
@@ -336,7 +435,9 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
             snapshot_source: Literal["solver_result", "carried_forward"] = "solver_result"
         elif tier_status == cp_model.UNKNOWN:  # no improvement found in time: keep previous
             achieved = sum(
-                r.weight * values.measures[r.id] for r in builder.rules if r.priority == tier
+                r.weight * values.measures[r.id]
+                for r in builder.rules
+                if r.priority == tier and r.id in optimized_rule_ids
             )
             bound = None
             proven = False
@@ -458,6 +559,17 @@ def _snapshot(builder: ModelBuilder, solver: cp_model.CpSolver, soft: list[str])
     return _capture_values(builder, solver.boolean_value, solver.value, soft)
 
 
+def _apply_roster_hint(builder: ModelBuilder, roster: Mapping[tuple[str, date], str]) -> None:
+    for (staff_id, day, code), variable in builder.x.items():
+        assigned = roster[(staff_id, builder.index.dates[day])]
+        builder.model.add_hint(variable, int(assigned == code))
+
+
+def _apply_values_hint(builder: ModelBuilder, values: _Values) -> None:
+    for key, variable in builder.x.items():
+        builder.model.add_hint(variable, values.cells[key])
+
+
 def _roster(builder: ModelBuilder, values: _Values) -> Roster:
     return {
         (staff_id, builder.index.dates[day]): code
@@ -527,6 +639,7 @@ def _solver_call_sample(
     *,
     phase: Literal["feasibility", "tier"],
     tier: str | None,
+    hint_source: HintSource,
     budget_s: float,
     first_solution_wall_time_s: float | None = None,
 ) -> SolverCallSample:
@@ -535,6 +648,7 @@ def _solver_call_sample(
     return SolverCallSample(
         phase=phase,
         tier=tier,
+        hint_source=hint_source,
         budget_s=budget_s,
         cp_sat_status=solver.status_name(status),
         outcome=_solver_outcome(status),

@@ -225,10 +225,14 @@ def test_worker_keeps_benchmark_trace_disabled_and_persists_only_scalar_stats(
     ward = small_ward(head, world)
     period = make_period(ward)
     created = solve_job(ward, period).json()
-    seen: dict[str, bool] = {}
+    seen: dict[str, Any] = {}
 
     def fake_solve(problem, options):
         seen["capture_trace"] = options.capture_trace
+        seen["budget_strategy"] = options.budget_strategy
+        seen["hint_mode"] = options.hint_mode
+        seen["initial_hint"] = options.initial_hint
+        seen["optimized_rule_ids"] = options.optimized_rule_ids
         return SolveResult(
             "error",
             None,
@@ -244,7 +248,13 @@ def test_worker_keeps_benchmark_trace_disabled_and_persists_only_scalar_stats(
     assert worker(app, solve_fn=fake_solve).run_once() == uuid.UUID(created["id"])
     result = job(ward, created["id"])["result"]
 
-    assert seen == {"capture_trace": False}
+    assert seen == {
+        "capture_trace": False,
+        "budget_strategy": "current",
+        "hint_mode": "current_assignment",
+        "initial_hint": None,
+        "optimized_rule_ids": None,
+    }
     assert result["stats"] == {
         "stats_schema_version": "nsched-solve-stats/v3",
         "search_seed": 0,
