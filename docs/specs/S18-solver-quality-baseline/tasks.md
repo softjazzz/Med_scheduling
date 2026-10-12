@@ -22,6 +22,8 @@
 
 ## 阶段 4：受控实验
 
+2026-10-12 运行记录：30 人 8 个机制 arm 已全部通过；200 人 8 个 arm × 3 次已完整串行执行并冻结。24 次均因建模时间 `231.08–541.31` 秒先耗尽 60 秒总墙钟预算，feasibility `budget_s=0.0`，状态为 `unknown`。因此以下 AC 仍不勾选，5×5 矩阵暂停，先修订预算口径或降低建模时间；不得覆盖或选择性重跑既有结果。
+
 - [ ] T4.1 当前预算与 high 优先预算对照，保持总时限不变（AC-10；计划测试 `test_budget_strategies_preserve_total_wall_clock_and_prioritize_high`）
 - [ ] T4.2 无 hint / 当前 assignment / 同输入认证 witness 对照，200 人无 witness 时明确 unavailable（AC-11；计划测试 `test_hint_modes_apply_only_the_declared_source_without_fixing_cells`）
 - [ ] T4.3 无 T13 / 月度 / rolling / 组合的声明变体：分别固化 fingerprint、规则集、witness 可用性、模型与质量（AC-12；计划测试 `test_t13_variants_change_only_the_declared_rules_and_identity`）

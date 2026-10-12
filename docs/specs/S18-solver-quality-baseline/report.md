@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 |---|---|
 | 日期 | 2026-10-12 |
-| 状态 | **阶段 1–3 完成；阶段 4 工具链检查点完成，实验尚未运行** |
-| 范围 | T1.1–T3.3；阶段 4 的预算、hint、目标范围、紧凑产物、T13 变体与串行 runner |
+| 状态 | **阶段 1–3 完成；阶段 4 机制验收与首轮筛选已执行，5×5 矩阵暂停** |
+| 范围 | T1.1–T3.3；阶段 4 工具链、30 人机制验收、200 人 24 次单变量筛选及停止门槛 |
 | 分支 | `codex/s18-quality-baseline` |
 
 ## 1. 交付物
@@ -28,6 +28,9 @@
 | 阶段 4 策略、trial/manifest validator 与矩阵筛选器 | `engine/src/nsched_engine/solve.py`、`tools/bench/s18_observe.py`、`tools/bench/s18_experiment.py` |
 | T13 四声明变体构造器与三份 200 人冻结输入 | `tools/bench/s18_variants.py`、`docs/results/s18-pressure-200-seed-0-t13-*.json` |
 | 阶段 4 合同测试 | `engine/tests/solve/test_experiment_strategies.py`、`engine/tests/bench/test_s18_observability.py`、`engine/tests/bench/test_s18_variants.py`、`engine/tests/bench/test_s18_experiment.py` |
+| 绑定 `c2dd7d3` 的 30 人机制验收 | `docs/results/s18-stage4-ci-mechanism.json` |
+| 200 人 24 次筛选 trial、哈希清单和状态汇总 | `docs/results/s18-stage4-screening/`、`docs/results/s18-stage4-screening-manifest.json` |
+| 200 人矩阵候选 data seed 1–4 冻结输入 | `docs/results/s18-pressure-200-seed-1.json` 至 `s18-pressure-200-seed-4.json` |
 
 ## 2. 验收对照
 
@@ -43,6 +46,11 @@
 | AC-09 | 独立报告逐人工时、实际公平极差、罚分、解析下界和差距，不用 measure 冒充实际极差 | 冻结结果工时 `11,520`、下界 `11,520`、差距 0；两项实际极差均 1、阈值均 1、罚分均 0 |
 | AC-13 | 两份 witness 在全固定后均由 CP-SAT 证明最优，solver 与 checker 的三条 soft measure 逐条一致 | `test_fully_fixed_witness_has_identical_solver_and_checker_soft_measures` |
 | AC-14 | CI 案例保留 1 人全期缺勤、1 人第 8 天入职和正的供需下界；门槛比较已验证质量上界而不是耗时/状态 | `94,080 - 82,560 = 11,520` 分钟；witness 与当前求解均为 `hours=11,520, fair-shifts=0, fair-weekends=0` |
+| AC-10 | **未完成。** current 与 high-first 的 200 人三次对照已按计划运行，但建模先耗尽总预算，实际 CP-SAT 预算均为 0，不能形成搜索策略分布结论 | 6 份 budget trial 均为 `unknown`；manifest 未选择矩阵策略 |
+| AC-11 | 30 人三种 hint 路径已验证且 hint 不固定变量；200 人同输入 witness 明确 unavailable。200 人无 hint 对照因零搜索预算不能比较首次 incumbent 或最终质量 | 30 人 certified 来源序列为 `certified_witness,current_assignment`；200 人 `unavailable_arms` 与 3 份 `hint-none` trial |
+| AC-12 | 四组 T13 身份、规则集、witness 缺失和真实初始模型规模已记录；因零搜索预算，没有首次可行或最终质量，故未完成 | baseline `32,078/47,797` 变量/约束；monthly `32,846/50,293`；rolling `37,881/68,669`；combined `38,649/71,165` |
+| AC-13 | 30 人 8 个返回班表均硬违规 0、solver/checker 一致；200 人 24 次如实保留为 `unknown`，没有伪造 roster/quality 或改标 `time_limit` | 冻结产物 validator 回归 |
+| AC-15 | 单变量 arm、三次重复和晋级门槛均按运行前声明执行；当前 `selected_for_matrix=[]`。5×5 因预算口径失效暂停，不能机械运行后制造分布结论 | 筛选 manifest、阶段 4 计划的停止门槛 |
 
 审计器对同日同班的总覆盖与资质子集覆盖取安全最大值，并在结果中保留参与去重的规则 ID。多班种集合无法安全归属时返回“不支持”；已知硬覆盖在结构容量上不可行时也不输出伪下界。
 
@@ -177,14 +185,62 @@ uv run pytest tests/bench/test_s18_experiment.py tests/bench/test_s18_observabil
 Ruff、Pyright 通过；44 passed in 20.33s
 ```
 
-## 6. 未完成项与边界
+随后通过规定脚本形成干净实验实现提交 `c2dd7d356ddee73f1c9b283bc1acd9a489981af0`：engine Ruff、格式、Pyright 及 282 项测试通过；API Ruff、格式、Pyright 及 298 项测试通过；Web TypeScript、6 项单元测试、构建及 97 项浏览器检查通过；harness 8 项通过。提交前检测到另一项目的 `pytest -n 8`，等待其自然结束后才启动门禁，没有终止外部任务或与性能测试并发。
 
-- S18 阶段 4 的 30 人机制验收、200 人三次单变量筛选、data/search seed 5×5 矩阵尚未运行；runner 与 seed 0–4 输入已就绪，但仍无新的 200 人 CP-SAT 质量结果。
+## 6. 阶段 4 实验结果
+
+实际运行命令：
+
+```text
+uv run --project engine python tools/bench/s18_experiment.py ci-mechanism --source-commit c2dd7d356ddee73f1c9b283bc1acd9a489981af0 --out docs/results/s18-stage4-ci-mechanism.json
+uv run --project engine python tools/bench/s18_experiment.py screening --source-commit c2dd7d356ddee73f1c9b283bc1acd9a489981af0 --base docs/results/s18-pressure-200-seed-0.json --monthly docs/results/s18-pressure-200-seed-0-t13-monthly.json --rolling docs/results/s18-pressure-200-seed-0-t13-rolling.json --combined docs/results/s18-pressure-200-seed-0-t13-combined.json --out-dir docs/results/s18-stage4-screening --manifest docs/results/s18-stage4-screening-manifest.json
+```
+
+30 人机制验收绑定实现提交 `c2dd7d356ddee73f1c9b283bc1acd9a489981af0`，使用 data/search seed 0、1 worker、每 arm 10 秒。8 个 arm 全部为 `optimal`，每份快照硬违规为 0，solver/checker 完整 soft measures 一致。预算和三种 hint 路径、完整目标、fairness-only 的最终完整向量均为 `high=11,520, normal=0, low=0`；workload-only 的完整重评分为 `high=11,820, normal=0, low=0`，再次证明局部目标结果不能冒充整体改善。认证 witness 的调用来源为 `certified_witness → current_assignment`，hint 没有成为硬约束。
+
+200 人筛选固定 data/search seed 0、8 workers、60 秒总墙钟预算，每 arm 三次串行，共 24 次；运行期间没有并发测试或求解任务。全部 trial 均通过身份 validator 后原子保存，未重跑或替换非发布结果。状态分布如下：
+
+| arm | `unknown` | publishable | 建模中位数秒（范围） | feasibility 预算中位数秒 | 初始变量 / 约束 |
+|---|---:|---:|---:|---:|---:|
+| baseline | 3 | 0 | 239.70（238.77–242.64） | 0.00 | 32,078 / 47,797 |
+| budget-high-first | 3 | 0 | 243.25（242.81–245.25） | 0.00 | 32,078 / 47,797 |
+| hint-none | 3 | 0 | 236.41（231.08–241.19） | 0.00 | 32,078 / 47,797 |
+| objective-workload | 3 | 0 | 294.06（244.91–322.05） | 0.00 | 32,078 / 47,797 |
+| objective-fairness | 3 | 0 | 411.44（271.06–451.53） | 0.00 | 32,078 / 47,797 |
+| t13-monthly | 3 | 0 | 438.70（337.99–541.31） | 0.00 | 32,846 / 50,293 |
+| t13-rolling | 3 | 0 | 285.33（278.99–294.72） | 0.00 | 37,881 / 68,669 |
+| t13-combined | 3 | 0 | 328.14（281.16–330.33） | 0.00 | 38,649 / 71,165 |
+
+关键结论不是“OR-Tools 搜索 60 秒失败”，而是当前 `solve()` 的总墙钟从建模前开始计时；200 人 Python 建模需 `231.08–541.31` 秒，进入首次 CP-SAT 调用时剩余预算已经为零。实际 solver wall 中位数只有约 `0.11–0.21` 秒，24 次均未进行有意义的 60 秒搜索。因此：
+
+- 已确认的首要瓶颈是模型构建时间与总预算口径冲突；现有 200 人质量下降不能由本批结果归因给 CP-SAT 搜索、预算策略、hint 或软目标范围。
+- `unknown` 只表示没有解或证明，不是 `infeasible`；没有班表可做硬违规、完整目标或相对下界比较。
+- 200 人 certified witness 按计划记录为 unavailable；没有借用 30 人 witness。
+- `selected_for_matrix=[]` 是正确筛选结果。直接运行 baseline 5×5 只会重复零预算，故矩阵暂停；恢复前必须先通过规格变更选择“优化建模至预算内”或“分离/扩大建模与搜索预算”，并使用新 source commit 和新目录。
+
+冻结结果回归实际通过：
+
+```text
+uv run pytest tests/bench/test_s18_experiment.py -q
+15 passed in 18.03s
+
+uv run ruff check tests/bench/test_s18_experiment.py
+uv run ruff format --check tests/bench/test_s18_experiment.py
+uv run pyright
+uv run pytest tests/bench/test_s18_experiment.py tests/bench/test_s18_observability.py tests/bench/test_s18_supply_audit.py -q
+Ruff、格式、Pyright 通过；46 passed in 26.02s
+```
+
+测试重新验证 30 人 8 个 trial，重建 200 人 manifest 的 24 个身份和文件 sha256，并断言每次建模超过 60 秒、feasibility `budget_s=0.0`、状态为 `unknown`、无矩阵入选策略。
+
+## 7. 未完成项与边界
+
+- S18 阶段 4 的 data/search seed 5×5 矩阵尚未运行；阶段 4 AC-10 至 AC-12、AC-15 仍未完成。矩阵不是等待执行，而是被上述预算口径失效明确暂停。
 - `21,321` 是已认证的工时罚分安全下界，不是最优排班质量，也不证明剩余 `3,995` 分钟一定可消除。
 - 30 人 witness 只证明自身 fingerprint 对应的可达上界，不是 200 人压力案例的 hint 或上界。原 200 人案例仍明确没有同输入合法 witness。
 - 第一版对跨多个班种的覆盖下限返回“不支持”，不会用不安全的拆分或简单相加制造下界。
 - 阶段 1–2 都没有改变求解器、业务权重、原 200 人硬规则/覆盖需求或生产默认策略。
 
-## 7. 数据与环境
+## 8. 数据与环境
 
-所有内容由 `tools/synth/ward.py` 或 `tools/bench/s18_cases.py` 生成，只含人员代号；未读取 `.env`，未访问本机 PostgreSQL 5432，未启动服务或容器。完整检查期间 F:\ 曾短暂不可见，导致第一次 harness 挂载失败；F:\ 恢复后 harness 分项和受控提交脚本中的完整检查均通过。聚焦求解和检查均前台结束，无后台任务。
+所有内容由 `tools/synth/ward.py` 或 `tools/bench/s18_cases.py` 生成，只含人员代号；未读取 `.env`，未访问本机 PostgreSQL 5432，未启动服务或容器。完整检查期间 F:\ 曾短暂不可见，导致第一次 harness 挂载失败；F:\ 恢复后 harness 分项和受控提交脚本中的完整检查均通过。阶段 4 实验开始前等待另一项目的 `pytest -n 8` 自然结束；24 次筛选全程只运行一个本项目实验进程。聚焦求解、完整检查和实验均前台结束，无后台任务。

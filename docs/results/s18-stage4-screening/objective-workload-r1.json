@@ -1,0 +1,92 @@
+{
+  "schema_version": "nsched-s18-trial/v1",
+  "spec": {
+    "trial_id": "objective-workload-r1",
+    "source_commit": "c2dd7d356ddee73f1c9b283bc1acd9a489981af0",
+    "factor": "objective",
+    "arm_id": "objective-workload",
+    "baseline_arm_id": "baseline",
+    "case_id": "s18-pressure-200-seed-0",
+    "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+    "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+    "data_seed": 0,
+    "search_seed": 0,
+    "workers": 8,
+    "time_limit_s": 60.0,
+    "repetition": 1,
+    "budget_strategy": "current",
+    "hint_mode": "current_assignment",
+    "hint_binding": {
+      "status": "not_applicable"
+    },
+    "optimized_rule_ids": [
+      "hours"
+    ],
+    "diagnostic_only": true
+  },
+  "status": "unknown",
+  "publishable": false,
+  "telemetry": {
+    "engine_stats": {
+      "stats_schema_version": "nsched-solve-stats/v3",
+      "legacy_fields_version": "nsched-solve-stats/v2",
+      "assignment_variables": 29652,
+      "model_variables_total": 32078,
+      "model_boolean_variables": 31312,
+      "model_integer_variables": 766,
+      "num_variables": 32078,
+      "model_constraints_total": 47797,
+      "num_constraints": 47797,
+      "model_size_phase": "compiled_before_tier_bounds",
+      "build_time_s": 294.0619999999999,
+      "solver_wall_time_s": 0.10322600000000001,
+      "solver_wall_time_scope": "main_schedule_solves",
+      "diagnosis_wall_time_s": 0.0,
+      "diagnosis_solver_wall_time_s": 0.0,
+      "diagnosis_solver_calls": 0,
+      "diagnosis_solver_wall_time_scope": "diagnostic_subsolves",
+      "check_time_s": 0.0,
+      "ortools_version": "9.15.6755",
+      "workers": 8,
+      "search_seed": 0,
+      "seed": 0,
+      "time_limit_s": 60.0,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "objective_scope": "selected",
+      "optimized_rule_count": 1,
+      "optimized_rule_ids_sha256": "sha256:404314b1f4bd8fa2ff42a84cd851ddc011c76fb64e12dfe3748101b03ed8ce7c",
+      "feasibility_cp_sat_status": "UNKNOWN",
+      "cp_sat_status": "UNKNOWN",
+      "engine_wall_time_s": 294.75,
+      "wall_time_s": 294.75
+    },
+    "solver_calls": [
+      {
+        "phase": "feasibility",
+        "tier": null,
+        "hint_source": "none",
+        "budget_s": 0.0,
+        "cp_sat_status": "UNKNOWN",
+        "outcome": "no_solution_or_proof",
+        "objective": null,
+        "bound": null,
+        "response_size_phase": "solver_response_after_presolve",
+        "response_num_integers": 0,
+        "response_num_booleans": 0,
+        "response_num_fixed_booleans": 0,
+        "num_conflicts": 0,
+        "num_branches": 0,
+        "num_binary_propagations": 0,
+        "num_integer_propagations": 0,
+        "num_restarts": 0,
+        "num_lp_iterations": 0,
+        "first_solution_wall_time_s": null,
+        "wall_time_s": 0.10322600000000001,
+        "deterministic_time_s": 0.0
+      }
+    ],
+    "message": "time limit of 60.0s reached without a solution or proof",
+    "summary": "time limit of 60.0s reached without a solution or proof"
+  }
+}

@@ -78,6 +78,71 @@ def test_ci_mechanism_run_recomputes_full_quality_and_hint_sources() -> None:
     ] == ["certified_witness", "current_assignment"]
 
 
+def test_frozen_ci_mechanism_artifact_is_bound_and_validated() -> None:
+    path = ROOT / "docs" / "results" / "s18-stage4-ci-mechanism.json"
+    bundle = json.loads(path.read_text(encoding="utf-8"))
+    specs = {spec.arm_id: spec for spec in ci_mechanism_specs()}
+
+    assert bundle["schema_version"] == "nsched-s18-ci-mechanism/v1"
+    assert bundle["source_commit"] == "c2dd7d356ddee73f1c9b283bc1acd9a489981af0"
+    assert [item["arm_id"] for item in bundle["trials"]] == list(specs)
+    for item in bundle["trials"]:
+        validate_trial(specs[item["arm_id"]], item["artifact"])
+        assert item["artifact"]["status"] == "optimal"
+        assert item["artifact"]["publishable"] is True
+        assert all(
+            snapshot["hard_violations"] == 0
+            for snapshot in item["artifact"]["run_bundle"]["snapshots"]
+        )
+
+
+def test_frozen_screening_is_complete_hash_bound_and_records_zero_solver_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = json.loads(
+        (ROOT / "docs" / "results" / "s18-pressure-200-seed-0.json").read_text(encoding="utf-8")
+    )
+    variants = {
+        name: json.loads(
+            (ROOT / "docs" / "results" / f"s18-pressure-200-seed-0-t13-{name}.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for name in ("monthly", "rolling", "combined")
+    }
+    specs = screening_specs(base, variants)
+    paths = [Path("docs/results/s18-stage4-screening") / f"{spec.trial_id}.json" for spec in specs]
+    manifest = json.loads(
+        (ROOT / "docs" / "results" / "s18-stage4-screening-manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    monkeypatch.chdir(ROOT)
+    rebuilt = build_experiment_manifest(specs, paths)
+
+    assert manifest["trials"] == rebuilt["trials"]
+    assert len(manifest["trials"]) == 24
+    assert manifest["selected_for_matrix"] == []
+    assert manifest["unavailable_arms"] == [
+        {
+            "arm_id": "hint-certified-witness",
+            "status": "unavailable",
+            "reason": "no same-input certified witness",
+        }
+    ]
+    assert all(row["status"] == "unknown" for row in manifest["trials"])
+    assert all(row["publishable"] is False for row in manifest["trials"])
+    assert all(
+        counts["status_counts"]["unknown"] == 3 and counts["publishable"] == 0
+        for counts in manifest["summary"].values()
+    )
+    for path in paths:
+        artifact = json.loads(path.read_text(encoding="utf-8"))
+        assert artifact["telemetry"]["solver_calls"][0]["budget_s"] == 0.0
+        assert artifact["telemetry"]["engine_stats"]["build_time_s"] > 60.0
+
+
 def test_screening_specs_are_three_serial_repeats_of_each_registered_arm() -> None:
     base = json.loads(
         (ROOT / "docs" / "results" / "s18-pressure-200-seed-0.json").read_text(encoding="utf-8")
