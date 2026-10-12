@@ -8,6 +8,8 @@ import pytest
 from factories import base_problem, rule, validated
 from ortools.sat.python import cp_model
 
+from nsched_engine.compile import model_builder as model_builder_module
+from nsched_engine.compile.model_builder import ModelBuilder, model_counts
 from nsched_engine.solve import SolveOptions, solve
 
 
@@ -273,6 +275,89 @@ def test_trace_reports_reconcilable_template_model_deltas() -> None:
     assert compiled.model_constraints_total == compiled.base_model_constraints_total + sum(
         item.model_constraints_total for item in compiled.template_deltas
     )
+
+
+def test_trace_model_stats_scan_full_proto_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    problem = validated(
+        base_problem(
+            rules=[
+                rule(
+                    "hours",
+                    "T09",
+                    {"target_minutes": 1_920, "tolerance_minutes": 0},
+                    priority="high",
+                ),
+                rule(
+                    "fair",
+                    "T10",
+                    {"shifts": {"codes": ["N"]}, "max_spread": 1},
+                    priority="normal",
+                ),
+                rule(
+                    "wish",
+                    "T11",
+                    {
+                        "staff": {"ids": ["S01"]},
+                        "shifts": {"codes": ["P"]},
+                        "kind": "prefer",
+                    },
+                    priority="low",
+                ),
+            ]
+        )
+    )
+    real_model_counts = model_builder_module.model_counts
+    full_scans: list[tuple[int, int]] = []
+
+    def counted_model_counts(model: cp_model.CpModel) -> model_builder_module.ModelCounts:
+        full_scans.append((len(model.proto.variables), len(model.proto.constraints)))
+        return real_model_counts(model)
+
+    monkeypatch.setattr(model_builder_module, "model_counts", counted_model_counts)
+
+    ModelBuilder(problem, collect_model_stats=True).build()
+
+    assert len(full_scans) == 1
+
+
+def test_trace_model_stats_match_full_proto_without_changing_model() -> None:
+    problem = validated(
+        base_problem(
+            rules=[
+                rule(
+                    "hours",
+                    "T09",
+                    {"target_minutes": 1_920, "tolerance_minutes": 0},
+                    priority="high",
+                ),
+                rule(
+                    "fair",
+                    "T10",
+                    {"shifts": {"codes": ["N"]}, "max_spread": 1},
+                    priority="normal",
+                ),
+                rule(
+                    "wish",
+                    "T11",
+                    {
+                        "staff": {"ids": ["S01"]},
+                        "shifts": {"codes": ["P"]},
+                        "kind": "prefer",
+                    },
+                    priority="low",
+                ),
+            ]
+        )
+    )
+
+    plain = ModelBuilder(problem, collect_model_stats=False).build()
+    observed = ModelBuilder(problem, collect_model_stats=True).build()
+    reconciled = observed.base_model_counts
+    for delta in observed.template_model_deltas.values():
+        reconciled = reconciled.plus(delta)
+
+    assert str(observed.model.proto) == str(plain.model.proto)
+    assert reconciled == model_counts(observed.model)
 
 
 def test_trace_carries_forward_last_solution_when_a_tier_finds_no_solution(

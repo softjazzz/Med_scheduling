@@ -60,14 +60,6 @@ class ModelCounts:
     model_integer_variables: int
     model_constraints_total: int
 
-    def minus(self, before: ModelCounts) -> ModelCounts:
-        return ModelCounts(
-            self.model_variables_total - before.model_variables_total,
-            self.model_boolean_variables - before.model_boolean_variables,
-            self.model_integer_variables - before.model_integer_variables,
-            self.model_constraints_total - before.model_constraints_total,
-        )
-
     def plus(self, other: ModelCounts) -> ModelCounts:
         return ModelCounts(
             self.model_variables_total + other.model_variables_total,
@@ -79,13 +71,29 @@ class ModelCounts:
 
 def model_counts(model: cp_model.CpModel) -> ModelCounts:
     """Count raw proto variables by their encoded domain and all constraints."""
+    return _model_counts_since(model, variable_offset=0, constraint_offset=0)
+
+
+def _model_counts_since(
+    model: cp_model.CpModel,
+    *,
+    variable_offset: int,
+    constraint_offset: int,
+) -> ModelCounts:
+    """Count proto items appended after the supplied offsets."""
     variables = model.proto.variables
-    booleans = sum(list(variable.domain) == [0, 1] for variable in variables)
+    booleans = sum(
+        len(variables[index].domain) == 2
+        and variables[index].domain[0] == 0
+        and variables[index].domain[1] == 1
+        for index in range(variable_offset, len(variables))
+    )
+    variable_count = len(variables) - variable_offset
     return ModelCounts(
-        model_variables_total=len(variables),
+        model_variables_total=variable_count,
         model_boolean_variables=booleans,
-        model_integer_variables=len(variables) - booleans,
-        model_constraints_total=len(model.proto.constraints),
+        model_integer_variables=variable_count - booleans,
+        model_constraints_total=len(model.proto.constraints) - constraint_offset,
     )
 
 
@@ -127,13 +135,21 @@ class ModelBuilder:
         if self.collect_model_stats:
             self.base_model_counts = model_counts(self.model)
         for rule in self.rules:
-            before = model_counts(self.model) if self.collect_model_stats else None
+            before_shape = (
+                (len(self.model.proto.variables), len(self.model.proto.constraints))
+                if self.collect_model_stats
+                else None
+            )
             if self.diagnostic:
                 self.assumptions[rule.id] = self.model.new_bool_var(f"assume[{rule.id}]")
             params = self.problem.params[rule.id]
             _COMPILERS[rule.template](self, rule, params)
-            if before is not None:
-                delta = model_counts(self.model).minus(before)
+            if before_shape is not None:
+                delta = _model_counts_since(
+                    self.model,
+                    variable_offset=before_shape[0],
+                    constraint_offset=before_shape[1],
+                )
                 existing = self.template_model_deltas.get(rule.template, ModelCounts(0, 0, 0, 0))
                 self.template_model_deltas[rule.template] = existing.plus(delta)
         return self

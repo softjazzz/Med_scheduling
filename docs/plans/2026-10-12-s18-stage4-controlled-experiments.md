@@ -509,9 +509,40 @@ Run:
 
 **2026-10-12 实际结果与停止门槛：**上述 24 次均已执行并冻结，source commit 为 `c2dd7d356ddee73f1c9b283bc1acd9a489981af0`。每次建模耗时 `231.08–541.31` 秒，先耗尽 60 秒总墙钟预算；feasibility 调用收到的 `budget_s` 均为 `0.0`，24 次状态均为 `unknown`，`selected_for_matrix=[]`。该结果只确认建模成本吞掉预算，不构成 CP-SAT 搜索策略比较。原产物不得覆盖或选择性重跑。
 
+### Task 10A: 阶段 4A 建模性能恢复
+
+先优化建模，再评审预算口径。最小复现实验使用 `tools/synth/ward.py` 的 30 人、31 天、seed 0、soft 输入：关闭/开启 `collect_model_stats` 的建模时间分别为 `0.278`/`15.731` 秒，最终 proto 均为 `4,738` 变量、`7,176` 约束。根因假设是 `ModelBuilder.build()` 在每条规则前后调用 `model_counts()`，反复扫描不断增长的完整 proto；只有实际测试证实后才能修改实现。
+
+**Files:**
+- Modify: `engine/src/nsched_engine/compile/model_builder.py`
+- Modify: `engine/tests/solve/test_observability.py`
+- Modify: `docs/specs/S18-solver-quality-baseline/{spec,tasks,report}.md`
+- Modify: `docs/design/constraint-model.md`
+- Modify: `docs/HANDOFF.md`
+
+**Step 1: 观察结构性红灯**
+
+新增测试拦截 `ModelBuilder` 模块内的 `model_counts()`，对多规则输入断言初始编译的逐规则统计循环只在结构基线处全量扫描一次。生命周期阶段采样仍按声明阶段独立计数。另以独立全量计数核对 `base_model_counts + template_model_deltas == final model_counts`，并比较开启/关闭统计的最终 proto 内容。先在旧实现上观察前一测试失败。
+
+**Step 2: 最小增量计数实现**
+
+结构基线后保存当前变量/约束长度；每条规则编译后只扫描新增变量的 domain，并用新增变量/约束长度形成 delta。不得缓存或推断模板理论规模，不得改变编译顺序、变量 domain、约束、penalty、目标或 checker。
+
+**Step 3: 聚焦回归与机制复测**
+
+运行新增测试和现有 `test_trace_reports_reconcilable_template_model_deltas`、严格重编译 validator 测试。再串行复测同一 30 人输入，报告开启/关闭统计的真实耗时和相同模型规模；耗时只作诊断记录，不作为易抖动的 CI 断言。
+
+**Step 4: 冻结 200 人恢复验收**
+
+等待机器无其他 CPU 密集任务后，使用冻结 baseline、data/search seed 0、8 workers、60 秒总墙钟预算串行运行一次新 source commit。必须记录 `build_time_s`、首次 feasibility 的 `budget_s`、solver wall time、状态和模型规模；要求建模低于 60 秒且 CP-SAT 预算为正。产物写入新的恢复目录，不覆盖首轮 24 次筛选。
+
+**Step 5: 预算口径决策**
+
+生产默认继续以端到端总墙钟保护响应时间，建模与 CP-SAT 实际耗时分别报告。只有在性能恢复后仍需固定搜索实验时，才另立明确命名、仅供离线实验的搜索预算字段；不得静默把现有 `time_limit_s` 从端到端预算改义为纯搜索预算。完成决策记录后才允许恢复 Task 11。
+
 ### Task 11: 运行基线和入选策略的 5×5 矩阵
 
-**当前状态：暂停。** 基线筛选 0/3 可发布，且所有 trial 的实际 solver 预算为零；机械运行 25 个 baseline cell 只会重复已知预算失效，不能满足 AC-10/AC-15。恢复 Task 11 前必须先走规格变更：选择并评审“降低 200 人建模时间至总预算内”或“分离/扩大建模与搜索预算”的口径，形成新的实现提交和结果目录；不得改写本轮筛选产物。
+**当前状态：暂停。** 基线筛选 0/3 可发布，且所有 trial 的实际 solver 预算为零；机械运行 25 个 baseline cell 只会重复已知预算失效，不能满足 AC-10/AC-15。恢复 Task 11 前必须完成 Task 10A：保留模型统计语义、消除逐规则全量扫描，在安静机器上证明冻结 200 人 baseline 建模低于 60 秒且 solver 获得正预算，并完成预算口径决策；不得改写本轮筛选产物。
 
 **Files:**
 - Create: `docs/results/s18-stage4-matrix/`
