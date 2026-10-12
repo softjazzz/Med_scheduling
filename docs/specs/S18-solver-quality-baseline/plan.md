@@ -35,6 +35,7 @@
 
 ### 1.4 受控策略接口
 
+- 阶段 4 的详细 TDD、实验重复数、晋级门槛和矩阵执行步骤见 [S18 Stage 4 Controlled Experiments Implementation Plan](../../plans/2026-10-12-s18-stage4-controlled-experiments.md)。
 - 将预算分配与 hint 来源做成显式、可记录的求解选项，默认行为保持不变。
 - 预算/hint 对比只改变被测维度，总时限、workers、payload 和业务规则保持一致；hint 离线准备成本单列。
 - T13 消融作为声明的规则集变体构造，每组固化自己的 fingerprint、规则集和 witness，不在求解器里增加规则卡专用分支，也不宣称是同一问题的算法提升。
@@ -60,6 +61,8 @@
 | hint | 无；当前 assignment；与同输入绑定且独立校验通过的良好 witness |
 | T13 声明变体 | 无；月度；rolling；月度 + rolling；各自固化 fingerprint 和评分规则 |
 | 诊断目标 | workload-only；fairness-only；完整规则（最终评分 owner）；硬规则始终保留 |
+
+固定单变量筛选使用 data seed 0、search seed 0、8 workers、60 秒，每 arm 三次串行重复；共享基础 arm，不为每个 factor 重新挑一次基础最好结果。只有三次均可发布、完整目标分布不劣且满足预注册改善门槛的同问题策略才可进入矩阵，最多两个。T13 和 partial-objective 只作声明/诊断，不参与策略晋级。矩阵始终包含 baseline，使用 data/search seed 0–4、每格一次；seed 0/0 的三次筛选分布另行保留。
 
 先完成单变量对照，只把预先声明的入选策略扩展到 `5 × 5` 数据/搜索 seed；不得机械执行全部维度的 1,800 组笛卡尔积后推断单一根因。
 

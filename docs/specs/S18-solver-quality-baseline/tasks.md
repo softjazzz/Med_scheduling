@@ -22,11 +22,11 @@
 
 ## 阶段 4：受控实验
 
-- [ ] T4.1 当前预算与 high 优先预算对照，保持总时限不变（AC-10）
-- [ ] T4.2 无 hint / 当前 hint / 合法良好 hint 对照（AC-11）
-- [ ] T4.3 无 T13 / 月度 / rolling / 组合的声明变体：分别固化 fingerprint、规则集、witness 可用性、模型与质量（AC-12）
-- [ ] T4.4 workload-only、fairness-only 只调整软优化目标，保留硬规则并按完整规则重新评分；六类状态不混淆（AC-09、AC-13）
-- [ ] T4.5 先做固定基准单变量筛选，再对入选策略执行数据 seed 0–4 × 搜索 seed 0–4 非 CI 分布；预先固定并记录重复次数（AC-10、AC-15）
+- [ ] T4.1 当前预算与 high 优先预算对照，保持总时限不变（AC-10；计划测试 `test_budget_strategies_preserve_total_wall_clock_and_prioritize_high`）
+- [ ] T4.2 无 hint / 当前 assignment / 同输入认证 witness 对照，200 人无 witness 时明确 unavailable（AC-11；计划测试 `test_hint_modes_apply_only_the_declared_source_without_fixing_cells`）
+- [ ] T4.3 无 T13 / 月度 / rolling / 组合的声明变体：分别固化 fingerprint、规则集、witness 可用性、模型与质量（AC-12；计划测试 `test_t13_variants_change_only_the_declared_rules_and_identity`）
+- [ ] T4.4 workload-only、fairness-only 只调整 soft 优化参与范围，保留全部硬规则并按完整规则重新评分；六类状态不混淆（AC-09、AC-13；计划测试 `test_partial_objective_keeps_full_independent_scoring`）
+- [ ] T4.5 每个 200 人单变量 arm 固定三次，再只对基线和至多两个预注册门槛入选策略执行 data seed 0–4 × search seed 0–4 非 CI 分布（AC-10、AC-15；计划测试 `test_matrix_selection_uses_all_repeats_and_never_single_best_run`）
 
 ## 阶段 5：收尾
 
