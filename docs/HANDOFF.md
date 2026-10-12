@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 写于 | 2026-10-12；远端 `main` 已快进到 `a98c874`；当前开发分支为 `codex/s18-quality-baseline`，阶段 4 runner 检查点为 `c2dd7d3`，筛选结果待本轮受控提交，准确提交与远端差异以 `git log` / `git status` 为准 |
+| 写于 | 2026-10-12；远端 `main` 已快进到 `a98c874`；当前开发分支为 `codex/s18-quality-baseline`，阶段 4 runner 检查点为 `c2dd7d3`，筛选结果提交为 `fb43ea0`，准确提交与远端差异以 `git log` / `git status` 为准 |
 | 仓库 | 当前工作目录和开发目录均为 `D:\LLM\nurse-scheduling`；没有切换到旧目录 `D:\LLM\hospital-scheduling`；远端为私有仓库 |
 | 读这份之后再读 | [AGENTS.md](../AGENTS.md)（开发方式）→ [constitution.md](constitution.md)（最高优先级）→ [specs/README.md](specs/README.md)（切片状态） |
 
@@ -37,7 +37,7 @@
 
 ### 建议的下一步
 
-1. 先提交本轮冻结实验、validator 回归和报告；没有新的用户授权时不要推送。
+1. 本轮冻结实验、validator 回归和报告已提交为 `fb43ea0`；没有新的用户授权时不要推送。
 2. 下一步不是直接跑 5×5，也不是先改 CP-SAT 搜索参数。先立一个规格化决策：优先剖析并降低 200 人 Python 建模时间；若确需把“搜索 60 秒”与建模预算分离，必须明确生产 SLA 与 benchmark 口径、先改规格再实现，使用新 source commit 和新结果目录。不得覆盖本轮 24 份 trial。
 3. 只有 baseline 能获得非零 solver 预算并至少产生可发布班表后，才恢复预算/hint/目标筛选及 5×5。不要直接上 LNS、分解、放宽规则或更换求解器。
 4. 剩余 7 条“表达不便”尚未排入新切片；不要自行启动。
@@ -108,7 +108,7 @@
 - 上一提交 `3388f37` 的完整检查：engine 189、api 296、web 6 个单元测试 + 浏览器 93 项、harness 8 项。
 - 二次整改完整检查：engine 203、API 297、Web 单元 6 + 浏览器 97、harness 8；Ruff、格式、Pyright、TypeScript 和 Vite 构建均通过。提交脚本会再次运行同一套检查。
 - S18 阶段 3 实现提交完整检查：engine 247、API 298、Web 单元 6 + 浏览器 97、harness 8；Ruff、格式、Pyright、TypeScript 和 Vite 构建均通过。
-- S18 阶段 4 runner 检查点完整检查：engine 282、API 298、Web 单元 6 + 浏览器 97、harness 8；提交 `c2dd7d3`。冻结实验回归：`test_s18_experiment.py` 15 项通过；本轮结果提交仍会重新运行完整检查。
+- S18 阶段 4 runner 检查点完整检查：engine 282、API 298、Web 单元 6 + 浏览器 97、harness 8；提交 `c2dd7d3`。冻结实验结果提交 `fb43ea0` 的完整检查：engine 284、API 298、Web 单元 6 + 浏览器 97、harness 8；冻结实验聚焦回归 46 项通过。
 
 ## 6. 交接边界
 
