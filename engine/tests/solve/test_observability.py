@@ -360,6 +360,75 @@ def test_trace_model_stats_match_full_proto_without_changing_model() -> None:
     assert reconciled == model_counts(observed.model)
 
 
+def test_tier_objective_uses_returned_solution_when_response_metadata_disagrees(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_solver = cp_model.CpSolver
+
+    class ResponseProxy:
+        def __init__(self, inner: Any, *, offset: int) -> None:
+            self.inner = inner
+            self.offset = offset
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.inner, name)
+
+        @property
+        def objective_value(self) -> float:
+            return float(self.inner.objective_value) + self.offset
+
+    class MismatchedObjectiveSolver:
+        def __init__(self) -> None:
+            self.inner = real_solver()
+            self.solve_count = 0
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.inner, name)
+
+        def solve(self, model: Any, *args: Any) -> Any:
+            self.solve_count += 1
+            return self.inner.solve(model, *args)
+
+        @property
+        def objective_value(self) -> float:
+            offset = 1 if self.solve_count >= 2 else 0
+            return float(self.inner.objective_value) + offset
+
+        @property
+        def response_proto(self) -> ResponseProxy:
+            offset = 1 if self.solve_count >= 2 else 0
+            return ResponseProxy(self.inner.response_proto, offset=offset)
+
+    monkeypatch.setattr(cp_model, "CpSolver", MismatchedObjectiveSolver)
+    problem = validated(
+        base_problem(
+            rules=[
+                rule(
+                    "soft-A",
+                    "T02",
+                    {"shifts": {"codes": ["A"]}, "min": 1},
+                    priority="high",
+                )
+            ]
+        )
+    )
+
+    result = solve(
+        problem,
+        SolveOptions(workers=1, seed=0, diagnose=False, capture_trace=True),
+    )
+
+    assert result.trace is not None
+    tier_snapshot = next(item for item in result.trace.snapshots if item.kind == "tier_end")
+    expected = sum(
+        item.weight * tier_snapshot.solver_measures[item.id]
+        for item in problem.rules
+        if item.priority == "high"
+    )
+    assert result.stages[0].objective == expected
+    assert result.trace.solver_calls[1].objective == expected
+
+
 def test_trace_carries_forward_last_solution_when_a_tier_finds_no_solution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

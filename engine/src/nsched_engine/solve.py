@@ -414,35 +414,31 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         budget = budget_plan.budget(position + 1, clock.remaining())
         configure(solver, budget, options.workers, options.seed)
         tier_status = solver.solve(model)
-        if options.capture_trace:
-            solver_calls.append(
-                _solver_call_sample(
-                    solver,
-                    tier_status,
-                    phase="tier",
-                    tier=tier,
-                    hint_source=tier_hint_source,
-                    budget_s=budget,
-                )
-            )
         stats["solver_wall_time_s"] += solver.wall_time
         stats["cp_sat_status"] = solver.status_name(tier_status)
         if tier_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             values = _snapshot(builder, solver, soft_rules)
-            achieved = round(solver.objective_value)
+            achieved = _objective_from_values(builder, values, tier, optimized_rule_ids)
             bound = round(solver.best_objective_bound)
             proven = tier_status == cp_model.OPTIMAL
             snapshot_source: Literal["solver_result", "carried_forward"] = "solver_result"
         elif tier_status == cp_model.UNKNOWN:  # no improvement found in time: keep previous
-            achieved = sum(
-                r.weight * values.measures[r.id]
-                for r in builder.rules
-                if r.priority == tier and r.id in optimized_rule_ids
-            )
+            achieved = _objective_from_values(builder, values, tier, optimized_rule_ids)
             bound = None
             proven = False
             snapshot_source = "carried_forward"
         else:
+            if options.capture_trace:
+                solver_calls.append(
+                    _solver_call_sample(
+                        solver,
+                        tier_status,
+                        phase="tier",
+                        tier=tier,
+                        hint_source=tier_hint_source,
+                        budget_s=budget,
+                    )
+                )
             _finish_stats(stats, run_started)
             return SolveResult(
                 "error",
@@ -452,6 +448,20 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
                 stats=stats,
                 stages=tuple(stages),
                 trace=_trace(options.capture_trace, model_samples, solver_calls, snapshots),
+            )
+        if options.capture_trace:
+            solver_calls.append(
+                _solver_call_sample(
+                    solver,
+                    tier_status,
+                    phase="tier",
+                    tier=tier,
+                    hint_source=tier_hint_source,
+                    budget_s=budget,
+                    exact_objective=(
+                        achieved if tier_status in (cp_model.OPTIMAL, cp_model.FEASIBLE) else None
+                    ),
+                )
             )
         stages.append(StageResult(tier, achieved, bound, proven, time.monotonic() - started))
         if options.capture_trace:
@@ -559,6 +569,19 @@ def _snapshot(builder: ModelBuilder, solver: cp_model.CpSolver, soft: list[str])
     return _capture_values(builder, solver.boolean_value, solver.value, soft)
 
 
+def _objective_from_values(
+    builder: ModelBuilder,
+    values: _Values,
+    tier: str,
+    optimized_rule_ids: frozenset[str],
+) -> int:
+    return sum(
+        rule.weight * values.measures[rule.id]
+        for rule in builder.rules
+        if rule.priority == tier and rule.id in optimized_rule_ids
+    )
+
+
 def _apply_roster_hint(builder: ModelBuilder, roster: Mapping[tuple[str, date], str]) -> None:
     for (staff_id, day, code), variable in builder.x.items():
         assigned = roster[(staff_id, builder.index.dates[day])]
@@ -642,6 +665,7 @@ def _solver_call_sample(
     hint_source: HintSource,
     budget_s: float,
     first_solution_wall_time_s: float | None = None,
+    exact_objective: int | None = None,
 ) -> SolverCallSample:
     response = solver.response_proto
     has_solution = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
@@ -652,7 +676,11 @@ def _solver_call_sample(
         budget_s=budget_s,
         cp_sat_status=solver.status_name(status),
         outcome=_solver_outcome(status),
-        objective=float(response.objective_value) if has_solution and phase == "tier" else None,
+        objective=(
+            float(exact_objective)
+            if has_solution and phase == "tier" and exact_objective is not None
+            else None
+        ),
         bound=float(response.best_objective_bound) if has_solution and phase == "tier" else None,
         response_size_phase="solver_response_after_presolve",
         response_num_integers=int(response.num_integers),

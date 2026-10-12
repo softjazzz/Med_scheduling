@@ -532,6 +532,8 @@ Run:
 
 运行新增测试和现有 `test_trace_reports_reconcilable_template_model_deltas`、严格重编译 validator 测试。再串行复测同一 30 人输入，报告开启/关闭统计的真实耗时和相同模型规模；耗时只作诊断记录，不作为易抖动的 CI 断言。
 
+200 人恢复运行首次进入真实质量搜索后，严格 validator 发现 CP-SAT response 的 high objective 元数据与同一次返回解的精确 measures 不一致，因而拒绝产物。新增失败测试注入这种不一致，要求 `StageResult.objective`、solver-call objective 和下一层词典序上界均取返回解的精确整数 measures；response 的 bound、状态和其他统计仍照实记录。不得放宽 solver/checker/roster 一致性校验。
+
 **Step 4: 冻结 200 人恢复验收**
 
 等待机器无其他 CPU 密集任务后，使用冻结 baseline、data/search seed 0、8 workers、60 秒总墙钟预算串行运行一次新 source commit。必须记录 `build_time_s`、首次 feasibility 的 `budget_s`、solver wall time、状态和模型规模；要求建模低于 60 秒且 CP-SAT 预算为正。产物写入新的恢复目录，不覆盖首轮 24 次筛选。
