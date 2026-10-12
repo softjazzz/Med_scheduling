@@ -1,10 +1,10 @@
-# S18 200 人求解质量可信基线 — 阶段 1–2 报告
+# S18 200 人求解质量可信基线 — 阶段 1–2 完成、阶段 3 实施中
 
 | 项目 | 内容 |
 |---|---|
 | 日期 | 2026-10-12 |
-| 状态 | **阶段 1–2 完成；S18 整体仍实施中** |
-| 范围 | T1.1–T2.3：压力输入与供需下界；平衡/受压构造 witness 与 CI 质量门槛 |
+| 状态 | **阶段 1–2 完成；阶段 3 代码检查点待固化产物验收** |
+| 范围 | T1.1–T2.3 已完成；T3.1–T3.3 的观测代码、独立报告和严格 validator 已实现，尚未勾选 |
 | 分支 | `codex/s18-quality-baseline` |
 
 ## 1. 交付物
@@ -20,6 +20,10 @@
 | 含长期缺勤、中途入职和正供需下界的中等规模 CI 输入及 witness | `docs/results/s18-ci-pressure-30.json`、`docs/results/s18-ci-pressure-30-witness.json` |
 | 非求解的构造器、witness 绑定/评分/固定适配器 | `tools/bench/s18_cases.py`、`tools/bench/s18_witness.py` |
 | witness 安全边界、solver/checker 一致性和 CI 质量门槛测试 | `engine/tests/bench/test_s18_witness.py` |
+| opt-in 求解轨迹、stats v3、诊断子求解计时 | `engine/src/nsched_engine/solve.py`、`engine/src/nsched_engine/diagnose.py` |
+| 独立 T09/T10/下界质量报告 | `tools/bench/s18_quality.py` |
+| 观测运行器与严格 validator | `tools/bench/s18_observe.py` |
+| 阶段 3 聚焦测试 | `engine/tests/solve/test_observability.py`、`engine/tests/bench/test_s18_quality.py`、`engine/tests/bench/test_s18_observability.py` |
 
 ## 2. 验收对照
 
@@ -40,6 +44,35 @@
 实际观察到的红灯包括：输入模块不存在、固化文件不存在、审计报告缺少序列化合同、fingerprint 篡改未有入口校验、不可行硬覆盖被误报为受支持，以及资质子集未进入去重依据。每项均先出现失败，再加入最小实现。
 
 阶段 2 另实际观察到：构造与认证模块缺失、跨输入时错误顺序未先暴露 fingerprint、四份冻结文件缺失、全固定适配器缺失、分层目标的公开重算入口缺失。对应测试分别先红灯，再加入最小实现。构造器只用确定性交替排班和 4 个中途入职替换格，没有导入或调用 CP-SAT。
+
+阶段 3 已实际观察到的红灯包括：观测模块和 `capture_trace` 缺失；首次 callback、阶段/最终快照、首次解耗时、活动层生命周期和模型样本缺失；stats 未区分原始 boolean/integer、结构基线和模板增量；诊断子求解耗时混在主口径；异常 tier 状态未转为错误；输入 fingerprint、阶段目标、快照 measures、沿用来源和每个中间层的已固定高层上界可被篡改而未拒绝。实现与复审修正后，严格 validator 会重新编译同一问题，独立复算每份 roster，并绑定求解状态、outcome、objective/bound、快照来源、活动层和模型计数。
+
+阶段 3 当前已运行的代码检查点聚焦验证：
+
+```text
+uv run ruff check src tests ../tools/bench/s18_observe.py ../tools/bench/s18_quality.py
+uv run pyright
+uv run pytest tests/solve/test_observability.py tests/solve/test_solve.py tests/solve/test_soft.py tests/diagnose/test_diagnose.py tests/bench/test_s18_quality.py tests/bench/test_s18_observability.py -q
+Ruff、Pyright 通过；60 passed in 5.54s
+
+uv run pytest tests/test_solve_jobs.py -q  # api 目录
+16 passed in 18.34s
+
+uv run ruff check . ../tools && uv run ruff format --check . ../tools && uv run pyright && uv run pytest  # engine 目录
+Ruff、格式、Pyright 通过；247 passed in 96.59s
+
+./tools/check.ps1  # 阶段 3 实现检查点首次完整检查
+engine: Ruff、格式、Pyright 通过；247 passed in 97.00s
+api: Ruff、格式、Pyright 通过；298 passed in 193.16s
+web: TypeScript、6 项单元测试、Vite 构建、97 项浏览器检查通过
+harness: 未运行；本轮 Windows 无法访问 F:\，DSH-Ubuntu 注册的 F:\WSL\DSH-Ubuntu\ext4.vhdx 挂载返回 ERROR_PATH_NOT_FOUND
+完整检查因此失败，未提交
+
+F:\ 恢复挂载后补跑：wsl -d DSH-Ubuntu -- bash -l /mnt/d/LLM/nurse-scheduling/harness/check.sh
+harness: 8 passed；受控提交脚本仍将重新执行完整检查
+```
+
+本节证明实现检查点的 engine、API、web 和 harness 分项合同通过；受控提交脚本的端到端完整检查、实现提交和冻结观测产物尚未完成，不能据此勾选 T3.1–T3.3。
 
 已运行：
 
@@ -85,7 +118,8 @@ CI 聚焦运行使用 1 worker、搜索 seed 0、10 秒预算，实测为 `optim
 
 ## 5. 未完成项与边界
 
-- S18 阶段 3–5 未开始：尚无阶段快照、预算/hint 对照或新的 200 人 CP-SAT 质量结果。
+- S18 阶段 3 尚未完成：代码和聚焦测试已就绪，但尚无绑定干净实现提交的冻结观测产物；T3.1–T3.3 仍未勾选。
+- S18 阶段 4–5 未开始：尚无预算/hint 对照或新的 200 人 CP-SAT 质量结果。
 - `21,321` 是已认证的工时罚分安全下界，不是最优排班质量，也不证明剩余 `3,995` 分钟一定可消除。
 - 30 人 witness 只证明自身 fingerprint 对应的可达上界，不是 200 人压力案例的 hint 或上界。原 200 人案例仍明确没有同输入合法 witness。
 - 第一版对跨多个班种的覆盖下限返回“不支持”，不会用不安全的拆分或简单相加制造下界。

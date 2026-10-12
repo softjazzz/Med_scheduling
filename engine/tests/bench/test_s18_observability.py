@@ -1,0 +1,290 @@
+"""S18 stage-3 run identity and lifecycle artifact contract."""
+
+from __future__ import annotations
+
+import sys
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+from factories import base_problem, rule
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools" / "bench"))
+
+from s18_cases import ci_pressure_input_bundle  # noqa: E402
+from s18_observe import build_run_bundle, validate_run_bundle  # noqa: E402
+
+from nsched_engine.problem import fingerprint, parse_problem  # noqa: E402
+from nsched_engine.solve import SolveOptions, solve  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def observed_run() -> tuple[dict, dict]:
+    input_bundle = ci_pressure_input_bundle()
+    parsed = parse_problem(input_bundle["payload"])
+    assert parsed.problem is not None
+    options = SolveOptions(
+        time_limit_s=10,
+        workers=1,
+        seed=7,
+        diagnose=False,
+        capture_trace=True,
+    )
+    result = solve(parsed.problem, options)
+
+    bundle = build_run_bundle(
+        input_bundle,
+        result,
+        options,
+        source_commit="a" * 40,
+    )
+    return input_bundle, bundle
+
+
+def test_run_bundle_separates_input_identity_from_search_options(observed_run) -> None:
+    input_bundle, bundle = observed_run
+
+    assert bundle["schema_version"] == "nsched-s18-run/v1"
+    assert bundle["input"] == {
+        "case_id": "s18-ci-pressure-30",
+        "data_seed": 0,
+        "problem_fingerprint": input_bundle["fingerprint"],
+        "ruleset_fingerprint": bundle["input"]["ruleset_fingerprint"],
+        "input_schema_version": "nsched-benchmark-input/v1",
+    }
+    assert bundle["run"]["search_seed"] == 7
+    assert "data_seed" not in bundle["run"]
+    assert "search_seed" not in bundle["input"]
+    validate_run_bundle(input_bundle, bundle)
+
+    wrong = deepcopy(bundle)
+    wrong["input"]["problem_fingerprint"] = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="problem fingerprint"):
+        validate_run_bundle(input_bundle, wrong)
+
+    wrong_data_seed = deepcopy(bundle)
+    wrong_data_seed["input"]["data_seed"] = 7
+    with pytest.raises(ValueError, match="input identity"):
+        validate_run_bundle(input_bundle, wrong_data_seed)
+
+    missing_schema = deepcopy(input_bundle)
+    del missing_schema["schema_version"]
+    with pytest.raises(ValueError, match="schema version"):
+        validate_run_bundle(missing_schema, bundle)
+
+    wrong_workers = deepcopy(bundle)
+    wrong_workers["run"]["workers"] = 8
+    with pytest.raises(ValueError, match="workers"):
+        validate_run_bundle(input_bundle, wrong_workers)
+
+    wrong_status = deepcopy(bundle)
+    wrong_status["run"]["status"] = "time_limit"
+    with pytest.raises(ValueError, match="status"):
+        validate_run_bundle(input_bundle, wrong_status)
+
+
+@pytest.mark.parametrize(
+    ("field", "expected_message"),
+    [
+        ("first_roster", "roster"),
+        ("checker_measure", "checker"),
+        ("stage_objective", "objective"),
+        ("final_roster", "roster"),
+    ],
+)
+def test_validator_recomputes_snapshot_and_stage_quality(
+    observed_run, field: str, expected_message: str
+) -> None:
+    input_bundle, bundle = observed_run
+    wrong = deepcopy(bundle)
+
+    if field == "first_roster":
+        first = next(item for item in wrong["snapshots"] if item["kind"] == "first_feasible")
+        first["roster"].pop()
+    elif field == "checker_measure":
+        first = wrong["snapshots"][0]
+        rule_id = next(iter(first["checker_measures"]))
+        first["checker_measures"][rule_id] += 1
+    elif field == "stage_objective":
+        wrong["stage_quality"][0]["solver_objective_at_stage_end"] += 1
+    else:
+        final = next(item for item in wrong["snapshots"] if item["kind"] == "final")
+        final["roster"].pop()
+
+    with pytest.raises(ValueError, match=expected_message):
+        validate_run_bundle(input_bundle, wrong)
+
+
+def test_stage_quality_has_solver_checker_and_final_objectives(observed_run) -> None:
+    input_bundle, bundle = observed_run
+    validate_run_bundle(input_bundle, bundle)
+
+    assert bundle["stage_quality"]
+    for stage in bundle["stage_quality"]:
+        assert stage["solver_objective_at_stage_end"] == stage["checker_objective_at_stage_end"]
+        assert stage["objective_in_final_roster"] <= stage["solver_objective_at_stage_end"]
+        assert set(stage) >= {
+            "best_objective_bound",
+            "optimal",
+            "budget_s",
+            "engine_elapsed_s",
+            "solver_wall_time_s",
+            "cp_sat_status",
+            "end_reason",
+        }
+        assert stage["budget_s"] > 0
+        assert stage["solver_wall_time_s"] >= 0
+        assert stage["engine_elapsed_s"] >= 0
+        assert (
+            stage["engine_elapsed_s"] + max(0.01, stage["solver_wall_time_s"] * 0.01)
+            >= stage["solver_wall_time_s"]
+        )
+        assert stage["end_reason"] in {
+            "proven_optimal",
+            "feasible_not_proven",
+            "no_solution_or_proof",
+            "solver_error",
+        }
+
+
+def test_every_snapshot_declares_zero_independently_checked_hard_violations(
+    observed_run,
+) -> None:
+    _, bundle = observed_run
+
+    assert bundle["snapshots"]
+    assert all(snapshot["hard_violations"] == 0 for snapshot in bundle["snapshots"])
+
+
+def test_validator_rejects_deleted_tier_lifecycle(observed_run) -> None:
+    input_bundle, bundle = observed_run
+    wrong = deepcopy(bundle)
+    wrong["snapshots"] = [item for item in wrong["snapshots"] if item["kind"] != "tier_end"]
+    wrong["stage_quality"] = []
+
+    with pytest.raises(ValueError, match="tier"):
+        validate_run_bundle(input_bundle, wrong)
+
+
+def test_validator_rejects_missing_model_samples(observed_run) -> None:
+    input_bundle, bundle = observed_run
+    wrong = deepcopy(bundle)
+    wrong["model_samples"] = []
+
+    with pytest.raises(ValueError, match="model samples"):
+        validate_run_bundle(input_bundle, wrong)
+
+    wrong_delta = deepcopy(bundle)
+    wrong_delta["model_samples"][0]["template_deltas"][0]["model_constraints_total"] += 1
+    with pytest.raises(ValueError, match="per-template"):
+        validate_run_bundle(input_bundle, wrong_delta)
+
+    wrong_split = deepcopy(bundle)
+    wrong_split["model_samples"][0]["model_boolean_variables"] -= 1
+    wrong_split["model_samples"][0]["model_integer_variables"] += 1
+    wrong_split["engine_stats"]["model_boolean_variables"] -= 1
+    wrong_split["engine_stats"]["model_integer_variables"] += 1
+    with pytest.raises(ValueError, match="boolean or integer"):
+        validate_run_bundle(input_bundle, wrong_split)
+
+
+def test_validator_binds_tier_solver_outcome_objective_and_snapshot_source(observed_run) -> None:
+    input_bundle, bundle = observed_run
+
+    wrong_objective = deepcopy(bundle)
+    wrong_objective["solver_calls"][1]["objective"] += 1
+    with pytest.raises(ValueError, match="solver-call objective"):
+        validate_run_bundle(input_bundle, wrong_objective)
+
+    false_carry = deepcopy(bundle)
+    call = false_carry["solver_calls"][1]
+    call.update(
+        {
+            "cp_sat_status": "UNKNOWN",
+            "outcome": "no_solution_or_proof",
+            "objective": None,
+            "bound": None,
+        }
+    )
+    false_carry["engine_stats"]["cp_sat_status"] = "UNKNOWN"
+    snapshot = false_carry["snapshots"][1]
+    snapshot["source"] = "carried_forward"
+    stage = false_carry["stage_quality"][0]
+    stage.update(
+        {
+            "best_objective_bound": None,
+            "optimal": False,
+            "cp_sat_status": "UNKNOWN",
+            "end_reason": "no_solution_or_proof",
+        }
+    )
+    false_carry["run"]["status"] = "time_limit"
+    with pytest.raises(ValueError, match="carried-forward"):
+        validate_run_bundle(input_bundle, false_carry)
+
+
+def test_validator_checks_fixed_lexicographic_bounds_at_every_tier() -> None:
+    payload = base_problem(
+        rules=[
+            rule(
+                "high-A",
+                "T02",
+                {"shifts": {"codes": ["A"]}, "min": 1},
+                priority="high",
+            ),
+            rule(
+                "normal-P",
+                "T02",
+                {"shifts": {"codes": ["P"]}, "min": 1},
+                priority="normal",
+            ),
+            rule(
+                "low-N",
+                "T02",
+                {"shifts": {"codes": ["N"]}, "min": 1},
+                priority="low",
+            ),
+        ]
+    )
+    parsed = parse_problem(payload)
+    assert parsed.problem is not None
+    input_bundle = {
+        "schema_version": "nsched-benchmark-input/v1",
+        "case_id": "s18-validator-three-tiers",
+        "data_seed": 0,
+        "fingerprint": fingerprint(parsed.problem),
+        "payload": payload,
+    }
+    options = SolveOptions(
+        time_limit_s=10,
+        workers=1,
+        seed=0,
+        diagnose=False,
+        capture_trace=True,
+    )
+    result = solve(parsed.problem, options)
+    bundle = build_run_bundle(input_bundle, result, options, source_commit="b" * 40)
+    assert (
+        bundle["snapshots"][0]["objective_vector"]["high"]
+        > bundle["snapshots"][1]["objective_vector"]["high"]
+    )
+
+    wrong = deepcopy(bundle)
+    replacement = deepcopy(wrong["snapshots"][0])
+    replacement.update({"kind": "tier_end", "tier": "normal", "source": "solver_result"})
+    wrong["snapshots"][2] = replacement
+    normal_objective = replacement["objective_vector"]["normal"]
+    normal_call = wrong["solver_calls"][2]
+    normal_call.update({"objective": float(normal_objective), "bound": float(normal_objective)})
+    normal_stage = wrong["stage_quality"][1]
+    normal_stage.update(
+        {
+            "solver_objective_at_stage_end": normal_objective,
+            "checker_objective_at_stage_end": normal_objective,
+            "best_objective_bound": normal_objective,
+        }
+    )
+
+    with pytest.raises(ValueError, match="fixed high objective"):
+        validate_run_bundle(input_bundle, wrong)

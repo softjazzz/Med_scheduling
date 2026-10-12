@@ -247,18 +247,26 @@ def test_stats_describe_the_run() -> None:
     for key in (
         "assignment_variables",
         "model_variables_total",
+        "model_boolean_variables",
+        "model_integer_variables",
         "num_variables",
         "num_constraints",
         "stats_schema_version",
+        "legacy_fields_version",
         "model_size_phase",
         "solver_wall_time_scope",
+        "diagnosis_solver_wall_time_scope",
         "build_time_s",
         "solver_wall_time_s",
+        "diagnosis_wall_time_s",
+        "diagnosis_solver_wall_time_s",
+        "diagnosis_solver_calls",
         "check_time_s",
         "engine_wall_time_s",
         "wall_time_s",
         "ortools_version",
         "workers",
+        "search_seed",
         "seed",
         "feasibility_cp_sat_status",
         "cp_sat_status",
@@ -266,11 +274,18 @@ def test_stats_describe_the_run() -> None:
         assert key in result.stats
     assert result.stats["assignment_variables"] == len(expected_model.x)
     assert result.stats["model_variables_total"] == len(expected_model.model.proto.variables)
+    assert (
+        result.stats["model_boolean_variables"] + result.stats["model_integer_variables"]
+        == result.stats["model_variables_total"]
+    )
     assert result.stats["num_variables"] == result.stats["model_variables_total"]
     assert result.stats["num_constraints"] == len(expected_model.model.proto.constraints)
-    assert result.stats["stats_schema_version"] == "nsched-solve-stats/v2"
+    assert result.stats["stats_schema_version"] == "nsched-solve-stats/v3"
+    assert result.stats["legacy_fields_version"] == "nsched-solve-stats/v2"
     assert result.stats["model_size_phase"] == "compiled_before_tier_bounds"
     assert result.stats["solver_wall_time_scope"] == "main_schedule_solves"
+    assert result.stats["diagnosis_solver_wall_time_scope"] == "diagnostic_subsolves"
+    assert result.stats["search_seed"] == result.stats["seed"] == 7
     assert result.stats["wall_time_s"] == result.stats["engine_wall_time_s"]
     assert result.stats["engine_wall_time_s"] >= result.stats["build_time_s"]
     assert result.stats["engine_wall_time_s"] >= result.stats["check_time_s"]

@@ -17,7 +17,8 @@
 - `SolveResult.stats` 升级为 `nsched-solve-stats/v3`，保留 `seed`、`num_variables`、`num_constraints`、`wall_time_s` 兼容别名，并用 `legacy_fields_version=nsched-solve-stats/v2` 固定旧字段语义。
 - 完整轨迹是 benchmark-only 合同：不增加数据库列，不让 `api/src/nsched_api/jobs.py` 持久化 roster 快照，不在普通 API worker 中设置 `capture_trace=True`。
 - 首次可行必须来自 CP-SAT 的第一次 solution callback，不能把可行性阶段结束解重命名为“首次可行”。回调只在显式采集时安装。
-- 模型统计至少区分 `compiled_before_tier_bounds` 和每个 `after_tier_bound`；presolve 后口径只使用 `CpSolverResponse` 的实际字段，并标为 `solver_response_after_presolve`，不能与原始 proto 数量混称。
+- 模型统计至少区分 `compiled_before_tier_bounds` 和每个 `after_tier_bound`；原始 proto 变量按精确 `[0, 1]` domain 区分 boolean/integer，并保存结构基线及 T09/T10/T11/T13 等实际出现模板的聚合增量。presolve 后口径只使用 `CpSolverResponse` 的实际字段，并标为 `solver_response_after_presolve`，不能与原始 proto 数量混称。
+- 首次可行耗时来自第一次 solution callback；阶段状态、outcome、objective/bound、快照来源和沿用 roster 必须彼此绑定。优化层只有 `UNKNOWN` 可沿用上一合法解，`INFEASIBLE`、`MODEL_INVALID` 等异常状态必须结束为不可发布错误。
 - 诊断计时单独累计实际诊断 CP-SAT 调用；缓存命中不算 solver call，主排班 `solver_wall_time_s` 继续只表示 `main_schedule_solves`。
 - 阶段 3 的固化运行使用现有 30 人 CI 受压输入、1 worker、搜索 seed 0、10 秒预算。200 人压力实验留到阶段 4，避免在观测实现阶段提前形成算法结论。
 - 不引入新依赖，不读取 `.env`，不连接本机 PostgreSQL 5432，不修改任何医院硬规则、目标权重或总预算。
@@ -57,7 +58,7 @@
 }
 ```
 
-每个 snapshot 必须包含 `kind`、可空 `tier`、完整按人员/日期排序的 roster、solver measures、checker measures、硬违规数和 `high/normal/low` 目标向量。`stage_quality` 必须同时保存 `objective_at_stage_end` 与 `objective_in_final_roster`。
+每个 snapshot 必须包含 `kind`、可空 `tier`、完整按人员/日期排序的 roster、solver measures、checker measures、硬违规数和 `high/normal/low` 目标向量。`stage_quality` 必须同时保存 `objective_at_stage_end` 与 `objective_in_final_roster`。严格 validator 重新编译模型以核对活动层生命周期、原始模型计数和模板增量，独立复算每个 roster，并在每个中间层检查此前所有 lexicographic 上界，而不是只检查最终解。
 
 ### Task 1: 先冻结阶段 3 schema 与默认边界
 

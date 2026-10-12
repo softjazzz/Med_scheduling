@@ -28,6 +28,8 @@
 - 分开记录主排班 CP-SAT 与诊断子求解耗时；`SolveResult.stats` 只增加可由现有 API 完整保存的标量字段并升级为 v3，完整轨迹/list/dict 只进入显式启用的 benchmark 文件，不进入 API 持久化合同。
 - 首次可行解、阶段结束解、最终解分别保存去标识化 roster；每次都通过独立质量函数重算。
 - 首次可行解必须来自 CP-SAT 的第一次 solution callback；默认生产求解不安装回调、不保留历史 roster。模型 proto 样本、solver response/presolve 统计和 roster 快照分开命名，不能混用口径。
+- 原始 proto 统计精确区分 boolean/integer，另存结构基线和按规则模板聚合的模型增量；观测 validator 重新编译同一输入逐项核对，不能信任结果 JSON 自报的计数。
+- 优化层的原始 CP-SAT 状态、稳定 outcome、objective/bound、快照来源和 roster 必须一致；只有 `UNKNOWN` 可以明确标记为 `carried_forward`。每个中间层 roster 都要满足此前已经固定的全部词典序上界。
 - 历史结果文件不改写；新 schema 使用新版本号和字段说明，避免把旧 `num_variables`、`wall_time_s` 误解为新口径。
 - 阶段 3 先用已固化的 30 人 CI 受压输入验证完整合同；200 人压力案例与多 seed 对照仍属于阶段 4 非 CI 实验。
 

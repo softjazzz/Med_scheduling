@@ -218,6 +218,41 @@ def test_worker_writes_an_adopted_roster(app: FastAPI, head: Api, world: World) 
     assert head.get(f"{ward.base}/periods/{period['id']}/rosters/1").json()["stale"] is True
 
 
+def test_worker_keeps_benchmark_trace_disabled_and_persists_only_scalar_stats(
+    app: FastAPI, head: Api, world: World
+) -> None:
+    """S18: production jobs keep full traces out of the worker and database."""
+    ward = small_ward(head, world)
+    period = make_period(ward)
+    created = solve_job(ward, period).json()
+    seen: dict[str, bool] = {}
+
+    def fake_solve(problem, options):
+        seen["capture_trace"] = options.capture_trace
+        return SolveResult(
+            "error",
+            None,
+            False,
+            "synthetic solver error",
+            stats={
+                "stats_schema_version": "nsched-solve-stats/v3",
+                "search_seed": 0,
+                "nested_trace_data": {"snapshots": 1},
+            },
+        )
+
+    assert worker(app, solve_fn=fake_solve).run_once() == uuid.UUID(created["id"])
+    result = job(ward, created["id"])["result"]
+
+    assert seen == {"capture_trace": False}
+    assert result["stats"] == {
+        "stats_schema_version": "nsched-solve-stats/v3",
+        "search_seed": 0,
+    }
+    assert "trace" not in result
+    assert head.get(f"{ward.base}/periods/{period['id']}/rosters").json() == []
+
+
 def test_result_is_a_candidate_when_the_roster_moved(
     app: FastAPI, head: Api, world: World, owner: psycopg.Connection
 ) -> None:
