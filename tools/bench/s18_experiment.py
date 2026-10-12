@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
@@ -12,8 +13,9 @@ from pathlib import Path
 from statistics import median
 from typing import Any, Literal
 
+from s18_cases import ci_pressure_input_bundle, ci_pressure_witness_bundle
 from s18_observe import build_run_bundle, validate_run_bundle
-from s18_witness import ruleset_fingerprint
+from s18_witness import certify_witness, ruleset_fingerprint
 
 from nsched_engine.problem import fingerprint, parse_problem
 from nsched_engine.solve import BudgetStrategy, HintMode, Roster, SolveOptions, solve
@@ -95,6 +97,201 @@ class TrialSpec:
             ),
             "diagnostic_only": self.diagnostic_only,
         }
+
+
+def _soft_ids_by_template(input_bundle: Mapping[str, Any], template: str) -> frozenset[str]:
+    payload = input_bundle.get("payload")
+    if not isinstance(payload, Mapping):
+        raise ValueError("experiment input bundle has no object payload")
+    parsed = parse_problem(payload)
+    if parsed.problem is None:
+        raise ValueError(f"experiment input bundle is invalid: {parsed.issues!r}")
+    return frozenset(
+        rule.id
+        for rule in parsed.problem.rules
+        if rule.priority != "hard" and rule.template == template
+    )
+
+
+def ci_mechanism_specs() -> tuple[TrialSpec, ...]:
+    """Declare the eight 30-person mechanism arms, including a certified witness."""
+    input_bundle = ci_pressure_input_bundle()
+    certificate = certify_witness(input_bundle, ci_pressure_witness_bundle())
+    witness_binding = {
+        "case_id": certificate.case_id,
+        "problem_fingerprint": certificate.problem_fingerprint,
+        "ruleset_fingerprint": certificate.ruleset_fingerprint,
+        "witness_version": certificate.witness_version,
+    }
+    workload_ids = _soft_ids_by_template(input_bundle, "T09")
+    fairness_ids = _soft_ids_by_template(input_bundle, "T10")
+    common: dict[str, Any] = {
+        "input_bundle": input_bundle,
+        "search_seed": 0,
+        "workers": 1,
+        "time_limit_s": 10.0,
+        "repetition": 0,
+    }
+    return (
+        TrialSpec(
+            trial_id="ci-budget-current",
+            factor="budget",
+            arm_id="budget-current",
+            baseline_arm_id="budget-current",
+            **common,
+        ),
+        TrialSpec(
+            trial_id="ci-budget-high-first",
+            factor="budget",
+            arm_id="budget-high-first",
+            baseline_arm_id="budget-current",
+            budget_strategy="high_first",
+            **common,
+        ),
+        TrialSpec(
+            trial_id="ci-hint-none",
+            factor="hint",
+            arm_id="hint-none",
+            baseline_arm_id="hint-current-assignment",
+            hint_mode="none",
+            **common,
+        ),
+        TrialSpec(
+            trial_id="ci-hint-current-assignment",
+            factor="hint",
+            arm_id="hint-current-assignment",
+            baseline_arm_id="hint-current-assignment",
+            **common,
+        ),
+        TrialSpec(
+            trial_id="ci-hint-certified-witness",
+            factor="hint",
+            arm_id="hint-certified-witness",
+            baseline_arm_id="hint-current-assignment",
+            hint_mode="certified_witness",
+            initial_hint=certificate.roster,
+            hint_binding=witness_binding,
+            **common,
+        ),
+        TrialSpec(
+            trial_id="ci-objective-full",
+            factor="objective",
+            arm_id="objective-full",
+            baseline_arm_id="objective-full",
+            **common,
+        ),
+        TrialSpec(
+            trial_id="ci-objective-workload",
+            factor="objective",
+            arm_id="objective-workload",
+            baseline_arm_id="objective-full",
+            optimized_rule_ids=workload_ids,
+            diagnostic_only=True,
+            **common,
+        ),
+        TrialSpec(
+            trial_id="ci-objective-fairness",
+            factor="objective",
+            arm_id="objective-fairness",
+            baseline_arm_id="objective-full",
+            optimized_rule_ids=fairness_ids,
+            diagnostic_only=True,
+            **common,
+        ),
+    )
+
+
+def screening_specs(
+    base_input: Mapping[str, Any], variants: Mapping[str, Mapping[str, Any]]
+) -> tuple[TrialSpec, ...]:
+    """Declare the 24 serial 200-person screening trials in stable order."""
+    if set(variants) != {"monthly", "rolling", "combined"}:
+        raise ValueError("screening requires monthly, rolling, and combined T13 variants")
+    workload_ids = _soft_ids_by_template(base_input, "T09")
+    fairness_ids = _soft_ids_by_template(base_input, "T10")
+    arms: tuple[dict[str, Any], ...] = (
+        {"arm_id": "baseline", "factor": "baseline", "input_bundle": base_input},
+        {
+            "arm_id": "budget-high-first",
+            "factor": "budget",
+            "input_bundle": base_input,
+            "budget_strategy": "high_first",
+        },
+        {
+            "arm_id": "hint-none",
+            "factor": "hint",
+            "input_bundle": base_input,
+            "hint_mode": "none",
+        },
+        {
+            "arm_id": "objective-workload",
+            "factor": "objective",
+            "input_bundle": base_input,
+            "optimized_rule_ids": workload_ids,
+            "diagnostic_only": True,
+        },
+        {
+            "arm_id": "objective-fairness",
+            "factor": "objective",
+            "input_bundle": base_input,
+            "optimized_rule_ids": fairness_ids,
+            "diagnostic_only": True,
+        },
+        *(
+            {
+                "arm_id": f"t13-{name}",
+                "factor": "t13",
+                "input_bundle": variants[name],
+                "diagnostic_only": True,
+            }
+            for name in ("monthly", "rolling", "combined")
+        ),
+    )
+    specs: list[TrialSpec] = []
+    for arm in arms:
+        for repetition in range(SCREEN_REPETITIONS):
+            arm_id = str(arm["arm_id"])
+            specs.append(
+                TrialSpec(
+                    trial_id=f"{arm_id}-r{repetition}",
+                    factor=arm["factor"],
+                    arm_id=arm_id,
+                    baseline_arm_id="baseline",
+                    input_bundle=arm["input_bundle"],
+                    search_seed=0,
+                    workers=8,
+                    time_limit_s=60.0,
+                    repetition=repetition,
+                    budget_strategy=arm.get("budget_strategy", "current"),
+                    hint_mode=arm.get("hint_mode", "current_assignment"),
+                    optimized_rule_ids=arm.get("optimized_rule_ids"),
+                    diagnostic_only=bool(arm.get("diagnostic_only", False)),
+                )
+            )
+    return tuple(specs)
+
+
+def run_ci_mechanism(*, source_commit: str) -> dict[str, Any]:
+    """Run all eight 30-person mechanism arms serially and return one bound bundle."""
+    specs = ci_mechanism_specs()
+    trials = []
+    for spec in specs:
+        artifact = run_trial(spec, source_commit=source_commit)
+        if artifact["publishable"] is not True:
+            raise ValueError(f"CI mechanism arm {spec.arm_id} did not publish a roster")
+        trials.append({"arm_id": spec.arm_id, "artifact": artifact})
+    input_identity = specs[0].identity(source_commit=source_commit)
+    return {
+        "schema_version": "nsched-s18-ci-mechanism/v1",
+        "source_commit": source_commit,
+        "input": {
+            "case_id": input_identity["case_id"],
+            "data_seed": input_identity["data_seed"],
+            "problem_fingerprint": input_identity["problem_fingerprint"],
+            "ruleset_fingerprint": input_identity["ruleset_fingerprint"],
+        },
+        "trials": trials,
+    }
 
 
 def run_trial(spec: TrialSpec, *, source_commit: str) -> dict[str, Any]:
@@ -208,6 +405,29 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
         raise ValueError("nonpublishable trial has no status summary")
 
 
+def write_trial_artifact(spec: TrialSpec, path: Path, *, source_commit: str) -> dict[str, Any]:
+    """Write one validated trial atomically, or safely reuse the exact existing trial."""
+    if path.exists():
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(existing, Mapping):
+            raise ValueError("existing trial artifact must contain an object")
+        validate_trial(spec, existing)
+        if existing["spec"]["source_commit"] != source_commit:
+            raise ValueError("existing trial artifact source commit differs")
+        return dict(existing)
+
+    artifact = run_trial(spec, source_commit=source_commit)
+    validate_trial(spec, artifact)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(artifact, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    return artifact
+
+
 def _changed_factor_controls(baseline: Mapping[str, Any], arm: Mapping[str, Any]) -> frozenset[str]:
     controls = (
         "case_id",
@@ -241,10 +461,39 @@ def _trial_metrics(artifact: Mapping[str, Any]) -> dict[str, Any] | None:
         bound = high_stage.get("best_objective_bound")
         if isinstance(objective, int) and isinstance(bound, int):
             high_gap = objective - bound
+    final_quality = run_bundle["final_quality"]
+    engine_stats = run_bundle["engine_stats"]
     return {
         "objective_vector": dict(vector),
         "high_gap": high_gap,
         "first_feasible_time_s": run_bundle["solver_calls"][0]["first_solution_wall_time_s"],
+        "tier_results": [
+            {
+                "tier": stage["tier"],
+                "objective": stage["solver_objective_at_stage_end"],
+                "bound": stage["best_objective_bound"],
+                "optimal": stage["optimal"],
+            }
+            for stage in run_bundle["stage_quality"]
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+            rule_id: detail["gap_to_lower_bound_minutes"]
+            for rule_id, detail in final_quality["workload"].items()
+        },
+        "fairness_actual_spread": {
+            rule_id: detail["actual_spread"]
+            for rule_id, detail in final_quality["fairness"].items()
+        },
+        "model": {
+            "variables": engine_stats["model_variables_total"],
+            "constraints": engine_stats["model_constraints_total"],
+        },
+        "timing_s": {
+            "build": engine_stats["build_time_s"],
+            "solver": engine_stats["solver_wall_time_s"],
+            "check": engine_stats["check_time_s"],
+            "engine": engine_stats["engine_wall_time_s"],
+        },
     }
 
 
@@ -381,3 +630,125 @@ def select_for_matrix(manifest: Mapping[str, Any]) -> tuple[str, ...]:
         )
     eligible.sort()
     return tuple(item[-1] for item in eligible[:2])
+
+
+def _screening_summary(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    grouped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in manifest["trials"]:
+        grouped[row["arm_id"]].append(row)
+    summary: dict[str, Any] = {}
+    for arm_id, rows in sorted(grouped.items()):
+        status_counts = {status: 0 for status in sorted(ALL_STATUSES)}
+        for row in rows:
+            status_counts[row["status"]] += 1
+        publishable_metrics = [row["metrics"] for row in rows if row["metrics"] is not None]
+        summary[arm_id] = {
+            "status_counts": status_counts,
+            "publishable": len(publishable_metrics),
+            "first_feasible_time_s": [
+                metrics["first_feasible_time_s"] for metrics in publishable_metrics
+            ],
+            "objective_vectors": [metrics["objective_vector"] for metrics in publishable_metrics],
+            "tier_results": [metrics["tier_results"] for metrics in publishable_metrics],
+            "workload_gap_to_lower_bound_minutes": [
+                metrics["workload_gap_to_lower_bound_minutes"] for metrics in publishable_metrics
+            ],
+            "fairness_actual_spread": [
+                metrics["fairness_actual_spread"] for metrics in publishable_metrics
+            ],
+            "model": [metrics["model"] for metrics in publishable_metrics],
+            "timing_s": [metrics["timing_s"] for metrics in publishable_metrics],
+        }
+    return summary
+
+
+def _write_bound_json(path: Path, value: Mapping[str, Any]) -> None:
+    if path.exists():
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if existing != value:
+            raise ValueError(f"existing artifact differs from recomputed content: {path}")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
+def run_screening(
+    specs: Sequence[TrialSpec],
+    *,
+    source_commit: str,
+    out_dir: Path,
+    manifest_path: Path,
+) -> dict[str, Any]:
+    """Run or resume every screening trial serially, then freeze its manifest."""
+    paths: list[Path] = []
+    for position, spec in enumerate(specs, start=1):
+        path = out_dir / f"{spec.trial_id}.json"
+        artifact = write_trial_artifact(spec, path, source_commit=source_commit)
+        paths.append(path)
+        print(
+            f"[{position}/{len(specs)}] {spec.trial_id}: {artifact['status']}",
+            flush=True,
+        )
+    manifest = build_experiment_manifest(specs, paths)
+    manifest["summary"] = _screening_summary(manifest)
+    manifest["unavailable_arms"] = [
+        {
+            "arm_id": "hint-certified-witness",
+            "status": "unavailable",
+            "reason": "no same-input certified witness",
+        }
+    ]
+    manifest["selected_for_matrix"] = list(select_for_matrix(manifest))
+    _write_bound_json(manifest_path, manifest)
+    return manifest
+
+
+def _read_json_object(path: Path) -> Mapping[str, Any]:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, Mapping):
+        raise ValueError(f"JSON file must contain an object: {path}")
+    return value
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    ci = subparsers.add_parser("ci-mechanism")
+    ci.add_argument("--source-commit", required=True)
+    ci.add_argument("--out", type=Path, required=True)
+    screening = subparsers.add_parser("screening")
+    screening.add_argument("--source-commit", required=True)
+    screening.add_argument("--base", type=Path, required=True)
+    screening.add_argument("--monthly", type=Path, required=True)
+    screening.add_argument("--rolling", type=Path, required=True)
+    screening.add_argument("--combined", type=Path, required=True)
+    screening.add_argument("--out-dir", type=Path, required=True)
+    screening.add_argument("--manifest", type=Path, required=True)
+    args = parser.parse_args()
+
+    if args.command == "ci-mechanism":
+        bundle = run_ci_mechanism(source_commit=args.source_commit)
+        _write_bound_json(args.out, bundle)
+        return
+
+    base = _read_json_object(args.base)
+    variants = {
+        "monthly": _read_json_object(args.monthly),
+        "rolling": _read_json_object(args.rolling),
+        "combined": _read_json_object(args.combined),
+    }
+    run_screening(
+        screening_specs(base, variants),
+        source_commit=args.source_commit,
+        out_dir=args.out_dir,
+        manifest_path=args.manifest,
+    )
+
+
+if __name__ == "__main__":
+    main()

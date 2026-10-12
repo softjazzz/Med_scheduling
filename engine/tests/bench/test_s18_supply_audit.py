@@ -58,6 +58,15 @@ def test_frozen_pressure_input_matches_the_generator_exactly() -> None:
     assert frozen == pressure_input_bundle(data_seed=0)
 
 
+def test_frozen_pressure_inputs_cover_the_planned_data_seeds_exactly() -> None:
+    for data_seed in range(5):
+        path = ROOT / "docs" / "results" / f"s18-pressure-200-seed-{data_seed}.json"
+
+        frozen = json.loads(path.read_text(encoding="utf-8"))
+
+        assert frozen == pressure_input_bundle(data_seed=data_seed)
+
+
 def test_input_bundle_fingerprint_is_checked_before_audit() -> None:
     bundle = deepcopy(pressure_input_bundle(data_seed=0))
     bundle["fingerprint"] = "sha256:" + "0" * 64

@@ -145,6 +145,8 @@ CI 聚焦运行使用 1 worker、搜索 seed 0、10 秒预算，实测为 `optim
 - `nsched-s18-run/v2` 用逐人员行压缩 roster；严格 validator 重新检查人员集、天数、起始日、班种和完整质量。已提交的 v1 产物继续兼容。
 - monthly、rolling、combined 三份 T13 输入只在原 seed 0 payload 末尾增加预注册 hard 规则，各有独立 problem/ruleset fingerprint；witness 均明确为 unavailable。
 - 串行 trial 将外层声明与内层 run 的输入、预算、hint、目标范围、seed、worker、时限和 source commit 逐项绑定；非发布状态不允许携带 roster/quality。矩阵筛选要求 3/3 可发布、完整目标向量不劣、满足预注册改善条件，并排除 T13/partial-objective 诊断 arm，最多选择两个策略。
+- 阶段 4 runner 已预注册 8 个 30 人机制 arm，以及 8 个 200 人筛选 arm × 3 次重复；runner 不提供并行入口。单个 trial 通过严格 validator 后原子写入，恢复运行时只复用身份和 source commit 完全一致的既有产物，不能重跑非发布结果来挑选更好结果。
+- 200 人 data seed 1–4 已由原冻结生成器生成；seed 0–4 均有逐字段等于生成器输出的确定性回归。它们只作为后续矩阵输入，当前未用于筛选结论。
 
 本检查点实际运行：
 
@@ -166,9 +168,18 @@ harness: 8 passed
 
 受控提交脚本第一次复跑时，engine 277 项和 API 298 项再次通过；Web 浏览器检查在已通过前 44 步后，等待既有个体规则文案 `S005 不能上大夜班` 超过 30 秒，脚本按约定拒绝提交。未修改生产代码或放宽断言；随即单独重跑同一 `node e2e/run.mjs`，97 项全部通过，确认该次为瞬时 UI 等待超时。随后从完整门禁重新提交。
 
+阶段 4 runner 与 seed 冻结的聚焦检查：
+
+```text
+uv run ruff check ../tools/bench/s18_experiment.py tests/bench/test_s18_experiment.py tests/bench/test_s18_supply_audit.py
+uv run pyright
+uv run pytest tests/bench/test_s18_experiment.py tests/bench/test_s18_observability.py tests/bench/test_s18_supply_audit.py -q
+Ruff、Pyright 通过；44 passed in 20.33s
+```
+
 ## 6. 未完成项与边界
 
-- S18 阶段 4 的 30 人机制验收、200 人三次单变量筛选、data/search seed 5×5 矩阵尚未运行；仍无新的 200 人 CP-SAT 质量结果。
+- S18 阶段 4 的 30 人机制验收、200 人三次单变量筛选、data/search seed 5×5 矩阵尚未运行；runner 与 seed 0–4 输入已就绪，但仍无新的 200 人 CP-SAT 质量结果。
 - `21,321` 是已认证的工时罚分安全下界，不是最优排班质量，也不证明剩余 `3,995` 分钟一定可消除。
 - 30 人 witness 只证明自身 fingerprint 对应的可达上界，不是 200 人压力案例的 hint 或上界。原 200 人案例仍明确没有同输入合法 witness。
 - 第一版对跨多个班种的覆盖下限返回“不支持”，不会用不安全的拆分或简单相加制造下界。
