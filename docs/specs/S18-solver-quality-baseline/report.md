@@ -1,10 +1,10 @@
-# S18 200 人求解质量可信基线 — 阶段 1–2 完成、阶段 3 实施中
+# S18 200 人求解质量可信基线 — 阶段 1–3 报告
 
 | 项目 | 内容 |
 |---|---|
 | 日期 | 2026-10-12 |
-| 状态 | **阶段 1–2 完成；阶段 3 代码检查点待固化产物验收** |
-| 范围 | T1.1–T2.3 已完成；T3.1–T3.3 的观测代码、独立报告和严格 validator 已实现，尚未勾选 |
+| 状态 | **阶段 1–3 完成；S18 整体仍实施中** |
+| 范围 | T1.1–T3.3：供需下界、合法 witness/CI 门槛、可观测求解生命周期和独立质量报告 |
 | 分支 | `codex/s18-quality-baseline` |
 
 ## 1. 交付物
@@ -24,6 +24,7 @@
 | 独立 T09/T10/下界质量报告 | `tools/bench/s18_quality.py` |
 | 观测运行器与严格 validator | `tools/bench/s18_observe.py` |
 | 阶段 3 聚焦测试 | `engine/tests/solve/test_observability.py`、`engine/tests/bench/test_s18_quality.py`、`engine/tests/bench/test_s18_observability.py` |
+| 绑定实现提交的 30 人冻结观测产物 | `docs/results/s18-observability-ci-pressure-30-search-0.json` |
 
 ## 2. 验收对照
 
@@ -34,6 +35,9 @@
 | AC-03 | seed 0 的 T09 安全下界复算为 `21,321` 分钟 | 必需工时 `1,443,360`，折算目标 `1,330,839`，有效容差 `91,200`；固化审计结果和字面量断言 |
 | AC-04 | 审计器不依赖编译/求解；覆盖重叠、T09 人员范围、硬资格、固定班次、长期缺勤、中途入职和容差有效性有边界测试 | `s18_supply_audit.py` 的导入边界；11 项聚焦测试 |
 | AC-05 | 平衡 witness 绑定问题 fingerprint、完整规则集 fingerprint 和版本；独立校验硬违规为零，一份 roster 同时生成全部 soft measures 和分层加权向量 | 平衡向量 `high=0, normal=0, low=0`；跨输入、规则集/版本错误、硬违规和拼接向量均有拒绝测试 |
+| AC-06、AC-07 | 保存真实 callback 首次解、每个活动层结束解和最终解；每份 roster 独立复算，并绑定阶段 objective/bound/预算/耗时/结束原因 | `test_trace_captures_callback_first_solution_tier_ends_and_final_roster`、`test_stage_quality_has_solver_checker_and_final_objectives`、冻结产物 3 个快照 |
+| AC-08 | stats v3 分离搜索 seed、原始 proto boolean/integer、结构基线、模板增量以及主排班/诊断子求解时间；response/presolve 口径独立 | `test_stats_v3_names_search_seed_and_keeps_v2_aliases`、`test_trace_reports_reconcilable_template_model_deltas`、严格重编译核对测试 |
+| AC-09 | 独立报告逐人工时、实际公平极差、罚分、解析下界和差距，不用 measure 冒充实际极差 | 冻结结果工时 `11,520`、下界 `11,520`、差距 0；两项实际极差均 1、阈值均 1、罚分均 0 |
 | AC-13 | 两份 witness 在全固定后均由 CP-SAT 证明最优，solver 与 checker 的三条 soft measure 逐条一致 | `test_fully_fixed_witness_has_identical_solver_and_checker_soft_measures` |
 | AC-14 | CI 案例保留 1 人全期缺勤、1 人第 8 天入职和正的供需下界；门槛比较已验证质量上界而不是耗时/状态 | `94,080 - 82,560 = 11,520` 分钟；witness 与当前求解均为 `hours=11,520, fair-shifts=0, fair-weekends=0` |
 
@@ -70,9 +74,19 @@ harness: 未运行；本轮 Windows 无法访问 F:\，DSH-Ubuntu 注册的 F:\W
 
 F:\ 恢复挂载后补跑：wsl -d DSH-Ubuntu -- bash -l /mnt/d/LLM/nurse-scheduling/harness/check.sh
 harness: 8 passed；受控提交脚本仍将重新执行完整检查
+
+受控实现提交：tools/commit-checked.sh -F <仓库外消息文件>
+engine: Ruff、格式、Pyright 通过；247 passed in 85.58s
+api: Ruff、格式、Pyright 通过；298 passed in 222.81s
+web: TypeScript、6 项单元测试、Vite 构建、97 项浏览器检查通过
+harness: 8 passed
+提交：b8033758034df69d9a658c3537a05524ca4e251a
+
+uv run pytest tests/bench/test_s18_observability.py -q  # 冻结产物加入后
+12 passed in 5.36s；Ruff、Pyright 通过
 ```
 
-本节证明实现检查点的 engine、API、web 和 harness 分项合同通过；受控提交脚本的端到端完整检查、实现提交和冻结观测产物尚未完成，不能据此勾选 T3.1–T3.3。
+实现提交的端到端完整检查和冻结产物严格验证均已通过，因此 T3.1–T3.3 已逐项勾选。收尾文档提交仍会通过同一受控脚本再跑完整检查。
 
 已运行：
 
@@ -107,7 +121,7 @@ api: Ruff、格式、Pyright 通过；296 passed，1 项既有性能门槛失败
 
 补交上述环境说明时，受控脚本两次稳定暴露既有 `test_published_cells_are_fixed` 的夹具前提错误：测试假定任意求解结果都存在“删除一个白班仍合法”的松弛格，CP-SAT 返回紧覆盖班表时该前提不成立；每次均为 296 通过、1 失败，脚本按约定拒绝提交。目标用例单独连续 6 次均通过，加入前置套件后复现失败。修复只改测试夹具：交换两名同标签人员的完整班表行，按构造保留覆盖、资质和个人序列，并仍由服务端独立校验确认硬违规为零；没有修改生产代码、断言强度或排除用例。原 65 项复现套件和 `test_publishing.py` 7 项随后通过。
 
-## 4. 阶段 2 固化身份与质量
+## 4. 阶段 2–3 固化身份与质量
 
 | 案例 | problem fingerprint | ruleset fingerprint | 已验证 soft 向量 |
 |---|---|---|---|
@@ -116,9 +130,10 @@ api: Ruff、格式、Pyright 通过；296 passed，1 项既有性能门槛失败
 
 CI 聚焦运行使用 1 worker、搜索 seed 0、10 秒预算，实测为 `optimal`，端到端约 0.281 秒。门槛断言是“分层加权向量不差于已认证 witness”，求解状态只做诚实记录，不单独充当质量证据。
 
+阶段 3 观测产物使用同一 CI 受压输入、1 worker、搜索 seed 0、10 秒预算，绑定实现提交 `b8033758034df69d9a658c3537a05524ca4e251a`。本次活动 soft tier 只有 `high`，保存 `first_feasible`、`tier_end(high)`、`final` 三份完整 roster；每份硬违规为 0，solver/checker measures 一致。最终工时罚分 `11,520` 等于解析下界，差距 0；全期班次数和周末次数的实际极差均为 1，均未超过阈值，罚分为 0。状态实测为 `optimal`，但质量门槛由独立复算数值和下界/上界证明，不依赖该状态字样。
+
 ## 5. 未完成项与边界
 
-- S18 阶段 3 尚未完成：代码和聚焦测试已就绪，但尚无绑定干净实现提交的冻结观测产物；T3.1–T3.3 仍未勾选。
 - S18 阶段 4–5 未开始：尚无预算/hint 对照或新的 200 人 CP-SAT 质量结果。
 - `21,321` 是已认证的工时罚分安全下界，不是最优排班质量，也不证明剩余 `3,995` 分钟一定可消除。
 - 30 人 witness 只证明自身 fingerprint 对应的可达上界，不是 200 人压力案例的 hint 或上界。原 200 人案例仍明确没有同输入合法 witness。
@@ -127,4 +142,4 @@ CI 聚焦运行使用 1 worker、搜索 seed 0、10 秒预算，实测为 `optim
 
 ## 6. 数据与环境
 
-所有内容由 `tools/synth/ward.py` 或 `tools/bench/s18_cases.py` 生成，只含人员代号；未读取 `.env`，未访问本机 PostgreSQL 5432，未启动服务或容器。聚焦求解均前台结束，无后台任务。
+所有内容由 `tools/synth/ward.py` 或 `tools/bench/s18_cases.py` 生成，只含人员代号；未读取 `.env`，未访问本机 PostgreSQL 5432，未启动服务或容器。完整检查期间 F:\ 曾短暂不可见，导致第一次 harness 挂载失败；F:\ 恢复后 harness 分项和受控提交脚本中的完整检查均通过。聚焦求解和检查均前台结束，无后台任务。

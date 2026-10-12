@@ -245,7 +245,11 @@ engine/                    纯 Python 库，不依赖 Web 框架和数据库
 
 每张规则卡和规则卡组合都要纳入性能基准测试。超过门槛时，先调整建模方式，不放宽规则。
 
-性能结果必须区分 assignment 变量与完整模型变量，约束数使用完整模型口径；建模、CP-SAT 累计、独立校验和引擎端到端耗时分别记录。当前统计 schema 为 `nsched-solve-stats/v2`：模型规模采样阶段标为 `compiled_before_tier_bounds`，表示首次求解时的编译模型、尚未追加后续分层目标边界；`solver_wall_time_s` 的范围标为 `main_schedule_solves`，只累计主排班的可行性和质量层 CP-SAT 调用，不包含诊断子求解。`wall_time_s` 作为兼容字段表示未截断的端到端耗时，不能再标成求解器耗时；历史同名字段不按新语义重释。
+性能结果必须区分 assignment 变量与完整模型变量，约束数使用完整模型口径；建模、CP-SAT 累计、独立校验和引擎端到端耗时分别记录。当前统计 schema 为 `nsched-solve-stats/v3`：`search_seed` 明确表示搜索 seed；`seed`、`num_variables`、`num_constraints`、`wall_time_s` 作为 v2 兼容别名，`legacy_fields_version=nsched-solve-stats/v2` 固定其语义。原始 proto 变量按精确 `[0, 1]` domain 区分 boolean/integer，模型规模采样阶段标为 `compiled_before_tier_bounds`；`solver_wall_time_s` 的范围为 `main_schedule_solves`，只累计主排班调用，诊断子求解以 `diagnosis_solver_calls` 和 `diagnosis_solver_wall_time_s` 单独记录。历史同名字段不按新语义重释。
+
+完整生命周期轨迹使用 `nsched-solve-trace/v1`，仅在 `SolveOptions.capture_trace=True` 的 benchmark 路径启用：首次可行来自真实 solution callback，随后记录每个活动 tier 的结束解、追加词典序边界后的模型计数和最终解；solver response 中的 presolve 后数量单独标为 `solver_response_after_presolve`。结构基线及按实际模板聚合的变量/约束增量用于复算 T09/T10/T11/T13 等模板成本。默认 API worker 不启用或持久化该轨迹。
+
+S18 观测产物 `nsched-s18-run/v1` 由 `tools/bench/s18_observe.py` 生成并严格验证：重新编译冻结输入核对活动层、原始模型计数和模板增量，独立复算每个 roster 的硬违规与 soft measures，并在每个中间层检查此前全部已固定的词典序上界。30 人固化样本位于 `docs/results/s18-observability-ci-pressure-30-search-0.json`；它验证观测合同，不是 200 人性能或质量结论。
 
 S18 的 200 人压力输入以 `data_seed=0`、完整 payload 和问题 fingerprint 固化。供需下界由 `tools/bench/s18_supply_audit.py` 独立审计：只读取已验证问题、选择器和 `ProblemIndex` 的结构事实，不调用 CP-SAT 编译器、求解器目标或求解结果。审计按 T09 人员范围计算，重叠的总覆盖与资质子集覆盖取安全下界而不重复累计；无法安全归属的多班种覆盖或已知不可行覆盖返回结构化“不支持”，不得猜值。正式固化结果见 `docs/results/s18-supply-audit-200-seed-0.json`。
 

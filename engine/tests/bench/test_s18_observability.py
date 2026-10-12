@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from copy import deepcopy
 from pathlib import Path
@@ -288,3 +289,37 @@ def test_validator_checks_fixed_lexicographic_bounds_at_every_tier() -> None:
 
     with pytest.raises(ValueError, match="fixed high objective"):
         validate_run_bundle(input_bundle, wrong)
+
+
+def test_frozen_ci_observability_artifact_is_bound_and_meets_quality_gate() -> None:
+    input_bundle = json.loads(
+        (ROOT / "docs" / "results" / "s18-ci-pressure-30.json").read_text(encoding="utf-8")
+    )
+    bundle = json.loads(
+        (ROOT / "docs" / "results" / "s18-observability-ci-pressure-30-search-0.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    validate_run_bundle(input_bundle, bundle)
+
+    assert bundle["schema_version"] == "nsched-s18-run/v1"
+    assert bundle["input"]["case_id"] == "s18-ci-pressure-30"
+    assert bundle["input"]["data_seed"] == 0
+    assert bundle["run"]["search_seed"] == 0
+    assert bundle["run"]["workers"] == 1
+    assert bundle["run"]["source_commit"] == ("b8033758034df69d9a658c3537a05524ca4e251a")
+    assert [snapshot["kind"] for snapshot in bundle["snapshots"]] == [
+        "first_feasible",
+        "tier_end",
+        "final",
+    ]
+    assert all(snapshot["hard_violations"] == 0 for snapshot in bundle["snapshots"])
+
+    quality = bundle["final_quality"]
+    assert quality["workload"]["hours"]["measure_minutes"] <= 11_520
+    assert quality["workload"]["hours"]["lower_bound_minutes"] == 11_520
+    assert quality["workload"]["hours"]["gap_to_lower_bound_minutes"] == 0
+    assert quality["fairness"]["fair-shifts"]["penalty"] == 0
+    assert quality["fairness"]["fair-weekends"]["penalty"] == 0
+    assert quality["soft_consistency"]["matches"] is True

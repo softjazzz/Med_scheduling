@@ -16,9 +16,9 @@
 
 ## 阶段 3：可观测求解生命周期
 
-- [ ] T3.1 结果 schema 测试：区分 data/search seed、输入身份、模型采样阶段、主求解/诊断耗时及历史字段版本（AC-01、AC-08；计划测试 `test_stats_v3_names_search_seed_and_keeps_v2_aliases`、`test_run_bundle_separates_input_identity_from_search_options`）
-- [ ] T3.2 首个可行、阶段快照、最终班表保存与独立重算测试（AC-06、AC-07；计划测试 `test_trace_captures_callback_first_solution_tier_ends_and_final_roster`、`test_every_saved_snapshot_is_independently_recomputed`）
-- [ ] T3.3 逐人工时、实际公平极差、下界差距和 soft 一致性报告（AC-09、AC-13；计划测试 `test_workload_details_sum_to_checker_measure_and_lower_bound_gap`、`test_fairness_reports_actual_spread_not_only_penalty`）
+- [x] T3.1 结果 schema 区分 data/search seed、输入身份、原始模型阶段/boolean/integer/模板增量、主求解/诊断耗时及历史字段版本（AC-01、AC-08；`test_stats_v3_names_search_seed_and_keeps_v2_aliases`、`test_run_bundle_separates_input_identity_from_search_options`、`test_trace_reports_reconcilable_template_model_deltas`）
+- [x] T3.2 首个可行、阶段快照、最终班表保存与独立重算；状态/outcome/source、沿用 roster 和每层词典序上界严格绑定（AC-06、AC-07；`test_trace_captures_callback_first_solution_tier_ends_and_final_roster`、`test_validator_recomputes_snapshot_and_stage_quality`、`test_validator_checks_fixed_lexicographic_bounds_at_every_tier`）
+- [x] T3.3 逐人工时、实际公平极差、下界差距和 soft 一致性报告，并固化提交绑定的 30 人观测产物（AC-09、AC-13；`test_workload_report_expands_every_staff_penalty_from_the_roster`、`test_fairness_report_distinguishes_actual_spread_from_penalty`、`test_frozen_ci_observability_artifact_is_bound_and_meets_quality_gate`）
 
 ## 阶段 4：受控实验
 
