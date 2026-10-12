@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from itertools import combinations
 from typing import Any
 
 import psycopg
@@ -42,18 +43,32 @@ def night_day(roster: dict[str, Any]) -> tuple[int, list[str]]:
     raise AssertionError("no nights")
 
 
-def valid_change(head: Api, base: str, roster: dict[str, Any]):
-    """One day shift turned into a rest day that the server confirms keeps the roster valid."""
-    for i in range(len(roster["dates"])):
-        for code, row in sorted(roster["cells"].items()):
-            if row[i] != "A":
+def valid_symmetric_change(
+    head: Api, base: str, roster: dict[str, Any], ward: Ward
+) -> tuple[dict[str, list[str]], list[tuple[str, int]]]:
+    """Swap complete rows of equivalent staff, preserving every hard rule by construction."""
+    groups: dict[tuple[str, ...], list[str]] = {}
+    for member in ward.staff:
+        groups.setdefault(tuple(sorted(member["labels"])), []).append(member["code"])
+    for group in groups.values():
+        for first, second in combinations(sorted(group), 2):
+            if roster["cells"][first] == roster["cells"][second]:
                 continue
-            cells = {c: list(r) for c, r in roster["cells"].items()}
-            cells[code][i] = "休"
+            cells = {code: list(row) for code, row in roster["cells"].items()}
+            cells[first], cells[second] = cells[second], cells[first]
             check = head.post(base + "/rosters/validate", {"base_version": 1, "cells": cells})
-            if check.json()["hard_violations"] == 0:
-                return cells, code, i
-    raise AssertionError("no valid single-cell change found")
+            assert check.json()["hard_violations"] == 0, check.text
+            changed = [
+                (code, day)
+                for code in sorted((first, second))
+                for day, (before, after) in enumerate(
+                    zip(roster["cells"][code], cells[code], strict=True)
+                )
+                if before != after
+            ]
+            assert changed
+            return cells, changed
+    raise AssertionError("no different rows among equivalent staff")
 
 
 def test_publish_records_and_notifies(app: FastAPI, head: Api, world: World) -> None:
@@ -139,7 +154,7 @@ def test_published_cells_are_fixed(app: FastAPI, head: Api, world: World, owner)
     publish(ward, base, 1)
     assert_problem(head.post(base + "/solve-jobs", {}), 409, "PERIOD_PUBLISHED")
 
-    cells, who, day = valid_change(head, base, roster)
+    cells, changed = valid_symmetric_change(head, base, roster, ward)
     body = assert_problem(
         head.post(base + "/rosters", {"expected_version": 1, "cells": cells}),
         422,
@@ -150,6 +165,7 @@ def test_published_cells_are_fixed(app: FastAPI, head: Api, world: World, owner)
             "path": f"cells.{who}[{day}]",
             "message": f"{who} {roster['dates'][day]} 已发布为 {roster['cells'][who][day]}",
         }
+        for who, day in changed
     ]
     saved = head.post(
         base + "/rosters",
@@ -161,11 +177,14 @@ def test_published_cells_are_fixed(app: FastAPI, head: Api, world: World, owner)
     ).fetchone()
     assert detail is not None
     assert detail[0]["reason"] == "临时调整，已与本人沟通"
-    assert detail[0]["cells"] == [{"staff": who, "date": roster["dates"][day]}]
+    assert detail[0]["cells"] == [
+        {"staff": who, "date": roster["dates"][day]} for who, day in changed
+    ]
     assert saved.json()["publishable"] is True
     republished = publish(ward, base, 2).json()
-    assert republished["kind"] == "change" and republished["notify"] == [who]
-    assert republished["changed_cells"] == 1
+    assert republished["kind"] == "change"
+    assert republished["notify"] == sorted({who for who, _day in changed})
+    assert republished["changed_cells"] == len(changed)
 
 
 def test_export_watermark_follows_publication(app: FastAPI, head: Api, world: World) -> None:
