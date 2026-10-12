@@ -23,10 +23,13 @@
 
 ### 1.3 观测与结果格式
 
+- 阶段 3 的详细 TDD 执行步骤见 [S18 Stage 3 Solver Observability Implementation Plan](../../plans/2026-10-12-s18-stage3-observability.md)。
 - 扩展 benchmark 结果 schema 并提升 schema 版本，明确 `data_seed`、`search_seed`、输入身份、模型规模采样阶段、阶段快照、最终重算质量和求解日志计数。
-- 分开记录主排班 CP-SAT 与诊断子求解耗时；先决定轨迹/list/dict 是 benchmark 文件还是 API 持久化合同，若进入 API 则同步扩展序列化测试。
+- 分开记录主排班 CP-SAT 与诊断子求解耗时；`SolveResult.stats` 只增加可由现有 API 完整保存的标量字段并升级为 v3，完整轨迹/list/dict 只进入显式启用的 benchmark 文件，不进入 API 持久化合同。
 - 首次可行解、阶段结束解、最终解分别保存去标识化 roster；每次都通过独立质量函数重算。
+- 首次可行解必须来自 CP-SAT 的第一次 solution callback；默认生产求解不安装回调、不保留历史 roster。模型 proto 样本、solver response/presolve 统计和 roster 快照分开命名，不能混用口径。
 - 历史结果文件不改写；新 schema 使用新版本号和字段说明，避免把旧 `num_variables`、`wall_time_s` 误解为新口径。
+- 阶段 3 先用已固化的 30 人 CI 受压输入验证完整合同；200 人压力案例与多 seed 对照仍属于阶段 4 非 CI 实验。
 
 ### 1.4 受控策略接口
 

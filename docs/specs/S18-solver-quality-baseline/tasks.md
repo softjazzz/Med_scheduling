@@ -16,9 +16,9 @@
 
 ## 阶段 3：可观测求解生命周期
 
-- [ ] T3.1 结果 schema 测试：区分 data/search seed、输入身份、模型采样阶段、主求解/诊断耗时及历史字段版本（AC-01、AC-08）
-- [ ] T3.2 首个可行、阶段快照、最终班表保存与独立重算测试（AC-06、AC-07）
-- [ ] T3.3 逐人工时、实际公平极差、下界差距和 soft 一致性报告（AC-09、AC-13）
+- [ ] T3.1 结果 schema 测试：区分 data/search seed、输入身份、模型采样阶段、主求解/诊断耗时及历史字段版本（AC-01、AC-08；计划测试 `test_stats_v3_names_search_seed_and_keeps_v2_aliases`、`test_run_bundle_separates_input_identity_from_search_options`）
+- [ ] T3.2 首个可行、阶段快照、最终班表保存与独立重算测试（AC-06、AC-07；计划测试 `test_trace_captures_callback_first_solution_tier_ends_and_final_roster`、`test_every_saved_snapshot_is_independently_recomputed`）
+- [ ] T3.3 逐人工时、实际公平极差、下界差距和 soft 一致性报告（AC-09、AC-13；计划测试 `test_workload_details_sum_to_checker_measure_and_lower_bound_gap`、`test_fairness_reports_actual_spread_not_only_penalty`）
 
 ## 阶段 4：受控实验
 
