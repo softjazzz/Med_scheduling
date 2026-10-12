@@ -4,9 +4,9 @@
 
 ## 阶段 1：输入身份与供需下界
 
-- [ ] T1.1 固化原 200 人压力 payload、数据 seed、fingerprint 和生成元数据（AC-01、AC-02）
-- [ ] T1.2 seed 0 供需算术失败测试 → 按 T09 人员范围与安全去重的独立审计器复现 `21,321` 分钟（AC-03）
-- [ ] T1.3 重叠总覆盖/资质子集、班次集合、固定班次、长期缺勤、中途入职和有效容差边界失败测试 → 审计器实现；不支持结构返回原因（AC-04）
+- [x] T1.1 固化原 200 人压力 payload、数据 seed、fingerprint 和生成元数据（AC-01、AC-02；`test_pressure_input_is_deterministic_and_identified_by_data_seed`、`test_frozen_pressure_input_matches_the_generator_exactly`）
+- [x] T1.2 seed 0 供需算术失败测试 → 按 T09 人员范围与安全去重的独立审计器复现 `21,321` 分钟（AC-03；`test_seed_zero_supply_audit_reproduces_the_workload_lower_bound`）
+- [x] T1.3 重叠总覆盖/资质子集、班次集合、固定班次、长期缺勤、中途入职和有效容差边界失败测试 → 审计器实现；不支持结构返回原因（AC-04；`engine/tests/bench/test_s18_supply_audit.py`）
 
 ## 阶段 2：合法 witness 与 CI 基线
 

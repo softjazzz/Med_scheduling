@@ -1,0 +1,2168 @@
+{
+  "schema_version": "nsched-supply-audit/v1",
+  "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+  "workload_rules": [
+    {
+      "rule_id": "hours",
+      "supported": true,
+      "unsupported_reasons": [],
+      "required_minutes": 1443360,
+      "target_minutes": 1330839,
+      "effective_tolerance_minutes": 91200,
+      "lower_bound_minutes": 21321,
+      "coverage_requirements": [
+        {
+          "day": "2026-12-01",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-01",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-01",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-02",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-02",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-02",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-03",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-03",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-03",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-04",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-04",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-04",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-05",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-05",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-05",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-06",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-06",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-06",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-07",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-07",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-07",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-08",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-08",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-08",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-09",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-09",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-09",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-10",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-10",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-10",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-11",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-11",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-11",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-12",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-12",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-12",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-13",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-13",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-13",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-14",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-14",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-14",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-15",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-15",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-15",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-16",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-16",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-16",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-17",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-17",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-17",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-18",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-18",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-18",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-19",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-19",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-19",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-20",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-20",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-20",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-21",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-21",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-21",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-22",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-22",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-22",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-23",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-23",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-23",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-24",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-24",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-24",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-25",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-25",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-25",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-26",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-26",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-26",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-27",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-27",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-27",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-28",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-28",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-28",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-29",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-29",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-29",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-30",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-30",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-30",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-31",
+          "shift_code": "A",
+          "rule_ids": [
+            "cov-A"
+          ],
+          "required_staff": 55,
+          "paid_minutes": 480,
+          "required_minutes": 26400
+        },
+        {
+          "day": "2026-12-31",
+          "shift_code": "N",
+          "rule_ids": [
+            "cov-N",
+            "cov-N-senior"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        },
+        {
+          "day": "2026-12-31",
+          "shift_code": "P",
+          "rule_ids": [
+            "cov-P"
+          ],
+          "required_staff": 21,
+          "paid_minutes": 480,
+          "required_minutes": 10080
+        }
+      ],
+      "staff_capacity": [
+        {
+          "staff_id": "S003",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S004",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S005",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S006",
+          "target_minutes": 3484,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S007",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S008",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S009",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S010",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S011",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S012",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S013",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S014",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S015",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S016",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S017",
+          "target_minutes": 0,
+          "tolerance_minutes": 480,
+          "can_contribute": false
+        },
+        {
+          "staff_id": "S018",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S019",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S020",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S021",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S022",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S023",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S024",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S025",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S026",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S027",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S028",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S029",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S030",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S031",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S032",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S033",
+          "target_minutes": 3019,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S034",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S035",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S036",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S037",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S038",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S039",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S040",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S041",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S042",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S043",
+          "target_minutes": 0,
+          "tolerance_minutes": 480,
+          "can_contribute": false
+        },
+        {
+          "staff_id": "S044",
+          "target_minutes": 0,
+          "tolerance_minutes": 480,
+          "can_contribute": false
+        },
+        {
+          "staff_id": "S045",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S046",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S047",
+          "target_minutes": 1394,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S048",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S049",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S050",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S051",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S052",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S053",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S054",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S055",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S056",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S057",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S058",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S059",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S060",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S061",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S062",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S063",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S064",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S065",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S066",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S067",
+          "target_minutes": 0,
+          "tolerance_minutes": 480,
+          "can_contribute": false
+        },
+        {
+          "staff_id": "S068",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S069",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S070",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S071",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S072",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S073",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S074",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S075",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S076",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S077",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S078",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S079",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S080",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S081",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S082",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S083",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S084",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S085",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S086",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S087",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S088",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S089",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S090",
+          "target_minutes": 0,
+          "tolerance_minutes": 480,
+          "can_contribute": false
+        },
+        {
+          "staff_id": "S091",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S092",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S093",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S094",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S095",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S096",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S097",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S098",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S099",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S100",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S101",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S102",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S103",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S104",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S105",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S106",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S107",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S108",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S109",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S110",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S111",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S112",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S113",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S114",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S115",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S116",
+          "target_minutes": 2323,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S117",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S118",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S119",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S120",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S121",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S122",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S123",
+          "target_minutes": 3252,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S124",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S125",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S126",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S127",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S128",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S129",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S130",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S131",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S132",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S133",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S134",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S135",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S136",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S137",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S138",
+          "target_minutes": 0,
+          "tolerance_minutes": 480,
+          "can_contribute": false
+        },
+        {
+          "staff_id": "S139",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S140",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S141",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S142",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S143",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S144",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S145",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S146",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S147",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S148",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S149",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S150",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S151",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S152",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S153",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S154",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S155",
+          "target_minutes": 1858,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S156",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S157",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S158",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S159",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S160",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S161",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S162",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S163",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S164",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S165",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S166",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S167",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S168",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S169",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S170",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S171",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S172",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S173",
+          "target_minutes": 3948,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S174",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S175",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S176",
+          "target_minutes": 0,
+          "tolerance_minutes": 480,
+          "can_contribute": false
+        },
+        {
+          "staff_id": "S177",
+          "target_minutes": 1161,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S178",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S179",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S180",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S181",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S182",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S183",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S184",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S185",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S186",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S187",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S188",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S189",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S190",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S191",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S192",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S193",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S194",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S195",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S196",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S197",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S198",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        },
+        {
+          "staff_id": "S199",
+          "target_minutes": 0,
+          "tolerance_minutes": 480,
+          "can_contribute": false
+        },
+        {
+          "staff_id": "S200",
+          "target_minutes": 7200,
+          "tolerance_minutes": 480,
+          "can_contribute": true
+        }
+      ]
+    }
+  ]
+}

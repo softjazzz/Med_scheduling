@@ -247,6 +247,8 @@ engine/                    纯 Python 库，不依赖 Web 框架和数据库
 
 性能结果必须区分 assignment 变量与完整模型变量，约束数使用完整模型口径；建模、CP-SAT 累计、独立校验和引擎端到端耗时分别记录。当前统计 schema 为 `nsched-solve-stats/v2`：模型规模采样阶段标为 `compiled_before_tier_bounds`，表示首次求解时的编译模型、尚未追加后续分层目标边界；`solver_wall_time_s` 的范围标为 `main_schedule_solves`，只累计主排班的可行性和质量层 CP-SAT 调用，不包含诊断子求解。`wall_time_s` 作为兼容字段表示未截断的端到端耗时，不能再标成求解器耗时；历史同名字段不按新语义重释。
 
+S18 的 200 人压力输入以 `data_seed=0`、完整 payload 和问题 fingerprint 固化。供需下界由 `tools/bench/s18_supply_audit.py` 独立审计：只读取已验证问题、选择器和 `ProblemIndex` 的结构事实，不调用 CP-SAT 编译器、求解器目标或求解结果。审计按 T09 人员范围计算，重叠的总覆盖与资质子集覆盖取安全下界而不重复累计；无法安全归属的多班种覆盖或已知不可行覆盖返回结构化“不支持”，不得猜值。正式固化结果见 `docs/results/s18-supply-audit-200-seed-0.json`。
+
 ## 9. 风险
 
 | 风险 | 缓解 |

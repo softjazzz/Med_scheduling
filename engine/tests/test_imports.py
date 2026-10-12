@@ -8,6 +8,7 @@ from pathlib import Path
 import nsched_engine
 
 PACKAGE_ROOT = Path(nsched_engine.__file__).parent
+REPO_ROOT = PACKAGE_ROOT.parents[2]
 FORBIDDEN = ("ortools", "nsched_engine.compile", "nsched_engine.solve")
 
 
@@ -31,4 +32,11 @@ def test_checker_does_not_import_compilation_code() -> None:
         for name in imported_modules(path)
         if name.startswith(FORBIDDEN)
     }
+    assert not offenders
+
+
+def test_s18_supply_auditor_does_not_import_compilation_or_solver_code() -> None:
+    path = REPO_ROOT / "tools" / "bench" / "s18_supply_audit.py"
+    assert path.is_file(), "S18 supply auditor not found"
+    offenders = {name for name in imported_modules(path) if name.startswith(FORBIDDEN)}
     assert not offenders
