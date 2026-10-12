@@ -33,12 +33,29 @@ def violations_of(head: Api, base: str, cells: dict[str, list[str]]) -> set[tupl
     return {(v["rule_id"], v["staff"], tuple(v["dates"])) for v in check["violations"]}
 
 
+def repairable_absence(head: Api, base: str, roster: dict[str, Any], index: int) -> str:
+    """Choose an on-duty person with a concrete hard-valid one-cell replacement."""
+    baseline = violations_of(head, base, roster["cells"])
+    for absent in working(roster, index):
+        shift = roster["cells"][absent][index]
+        gap = {code: list(row) for code, row in roster["cells"].items()}
+        gap[absent][index] = "休"
+        for replacement in sorted(gap):
+            if replacement == absent or gap[replacement][index] == shift:
+                continue
+            candidate = {code: list(row) for code, row in gap.items()}
+            candidate[replacement][index] = shift
+            if violations_of(head, base, candidate) == baseline:
+                return absent
+    raise AssertionError("published synthetic roster has no repairable day-7 absence")
+
+
 def test_repair_produces_a_minimal_candidate(app: FastAPI, head: Api, world: World) -> None:
     """AC-07, AC-08, AC-09."""
     ward = small_ward(head, world)
     base, roster = published(app, ward)
     day = 6
-    absent = working(roster, day)[0]
+    absent = repairable_absence(head, base, roster, day)
     date = roster["dates"][day]
     resp = head.post(
         base + "/repairs",

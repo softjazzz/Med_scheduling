@@ -249,6 +249,8 @@ engine/                    纯 Python 库，不依赖 Web 框架和数据库
 
 S18 的 200 人压力输入以 `data_seed=0`、完整 payload 和问题 fingerprint 固化。供需下界由 `tools/bench/s18_supply_audit.py` 独立审计：只读取已验证问题、选择器和 `ProblemIndex` 的结构事实，不调用 CP-SAT 编译器、求解器目标或求解结果。审计按 T09 人员范围计算，重叠的总覆盖与资质子集覆盖取安全下界而不重复累计；无法安全归属的多班种覆盖或已知不可行覆盖返回结构化“不支持”，不得猜值。正式固化结果见 `docs/results/s18-supply-audit-200-seed-0.json`。
 
+S18 witness 以“输入 fingerprint + 完整规则集 fingerprint + witness 版本”绑定。`tools/bench/s18_witness.py` 只用独立 `evaluate()` 从一份完整 roster 重算全部 soft measures 和 `high / normal / low` 加权向量；任何字段与重算结果不符都拒绝，因此不能跨输入借用或拼接多份班表的局部最优值。全固定 roster 的 CP-SAT 运行只作为编译侧 measure 与 checker 的二次交叉验证，不是 witness 生成器或合法性 owner。CI 使用 30 人、14 天的中等规模供需受压案例，保留长期缺勤、中途入职和正的工时供需下界；已验证 witness 的分层质量向量是防退化上界，不用单纯耗时或求解状态代替质量断言。
+
 ## 9. 风险
 
 | 风险 | 缓解 |

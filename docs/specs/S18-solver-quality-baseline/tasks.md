@@ -10,9 +10,9 @@
 
 ## 阶段 2：合法 witness 与 CI 基线
 
-- [ ] T2.1 设计平衡合成输入和构造 witness，先写 fingerprint/规则集绑定与独立校验失败测试（AC-05）
-- [ ] T2.2 固化同一班表的完整 witness 质量向量及 solver/checker soft 一致性；拒绝跨输入借用或多 witness 拼接（AC-05、AC-13）
-- [ ] T2.3 缩小为中等规模同结构 CI 案例，建立质量防退化门槛（AC-14）
+- [x] T2.1 设计平衡合成输入和构造 witness，先写 fingerprint/规则集绑定与独立校验失败测试（AC-05；`test_constructed_witness_is_bound_to_the_balanced_input`、`test_witness_rejects_wrong_ruleset_version_and_cross_input_borrowing`）
+- [x] T2.2 固化同一班表的完整 witness 质量向量及 solver/checker soft 一致性；拒绝跨输入借用或多 witness 拼接（AC-05、AC-13；`test_witness_rejects_hard_violations_and_spliced_quality`、`test_fully_fixed_witness_has_identical_solver_and_checker_soft_measures`）
+- [x] T2.3 缩小为中等规模同结构 CI 案例，建立质量防退化门槛（AC-14；`test_medium_pressure_case_cannot_regress_past_its_verified_witness_upper_bound`）
 
 ## 阶段 3：可观测求解生命周期
 

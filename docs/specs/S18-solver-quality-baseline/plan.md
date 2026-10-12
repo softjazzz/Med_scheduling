@@ -17,6 +17,9 @@
 - 用构造算法生成完整 witness 班表；独立 `check/evaluate` 是验收 owner，求解器不能生成后再把同一结果冒充已知 witness。
 - 固化 witness 的输入 fingerprint、完整规则集、版本和由同一班表得到的完整 soft 向量，作为 CI 可达上界；任何后续等价优化都必须保留该合法班表。
 - 压力案例和每个 T13 变体只接受绑定自身 fingerprint 的 witness；缺少时记录缺失，不借用平衡案例或拼接多个 witness 的单项最好值。
+- 阶段 2 使用 30 人、14 天的确定性交替轮转：28 人全期在册，1 人全期长期缺勤，1 人在第 8 天入职；每日固定 14 个 8 小时班次。入职人员在后半期替换 4 个原有排班格，不调用求解器。
+- 平衡案例的逐人目标与该构造班表一致，所有 soft measure 可同时为零。CI 案例保留同一硬结构，将全期人员目标预先声明为 6 班，导致覆盖需求比折算目标多 24 个班次（`11,520` 分钟）；构造 witness 达到该独立下界且公平超额为零。
+- witness 公开验收边界为“冻结输入 bundle + 冻结 witness bundle”：验证输入 fingerprint、规则集 fingerprint 和 witness 版本，再由独立校验器从单一 roster 重算全部 soft measures 与分层加权目标向量。全固定 roster 的求解只用于校对编译侧 measure，不参与 witness 构造或合法性判定。
 
 ### 1.3 观测与结果格式
 
