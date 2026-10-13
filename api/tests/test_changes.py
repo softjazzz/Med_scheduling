@@ -33,29 +33,39 @@ def violations_of(head: Api, base: str, cells: dict[str, list[str]]) -> set[tupl
     return {(v["rule_id"], v["staff"], tuple(v["dates"])) for v in check["violations"]}
 
 
-def repairable_absence(head: Api, base: str, roster: dict[str, Any], index: int) -> str:
-    """Choose an on-duty person with a concrete hard-valid one-cell replacement."""
-    baseline = violations_of(head, base, roster["cells"])
-    for absent in working(roster, index):
-        shift = roster["cells"][absent][index]
-        gap = {code: list(row) for code, row in roster["cells"].items()}
-        gap[absent][index] = "休"
-        for replacement in sorted(gap):
-            if replacement == absent or gap[replacement][index] == shift:
-                continue
-            candidate = {code: list(row) for code, row in gap.items()}
-            candidate[replacement][index] = shift
-            if violations_of(head, base, candidate) == baseline:
-                return absent
-    raise AssertionError("published synthetic roster has no repairable day-7 absence")
+def constructed_repair_roster(ward: Ward) -> tuple[str, dict[str, Any]]:
+    """Publish the AC-09 case with a known two-cell cover, keeping every ward rule."""
+    period = make_period(ward)
+    base = f"{ward.base}/periods/{period['id']}"
+    weeks = (
+        "NN休休休休休",
+        "A休A休A休A",
+        "A休A休A休A",
+        "休休NN休休休",
+        "休A休A休A休",
+        "休A休A休A休",
+        "休休休休NNN",
+        "休休休休休休休",
+    )
+    assert len(ward.staff) == len(weeks)
+    cells = {ward.code_of(i): list(week) * 2 for i, week in enumerate(weeks)}
+    checked = ward.api.post(base + "/rosters/validate", {"base_version": 0, "cells": cells})
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["violations"] == []
+    saved = ward.api.post(base + "/rosters", {"expected_version": 0, "cells": cells})
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["version"] == 1 and saved.json()["publishable"] is True
+    confirmed = ward.api.post(base + "/publish", {"expected_version": 1})
+    assert confirmed.status_code == 200, confirmed.text
+    return base, ward.api.get(base + "/rosters/1").json()
 
 
 def test_repair_produces_a_minimal_candidate(app: FastAPI, head: Api, world: World) -> None:
     """AC-07, AC-08, AC-09."""
     ward = small_ward(head, world)
-    base, roster = published(app, ward)
+    base, roster = constructed_repair_roster(ward)
     day = 6
-    absent = repairable_absence(head, base, roster, day)
+    absent = ward.code_of(1)
     date = roster["dates"][day]
     resp = head.post(
         base + "/repairs",

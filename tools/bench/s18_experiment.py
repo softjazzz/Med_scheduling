@@ -588,6 +588,7 @@ def write_trial_artifact(spec: TrialSpec, path: Path, *, source_commit: str) -> 
     temporary.write_text(
         json.dumps(artifact, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
     temporary.replace(path)
     return artifact
@@ -888,6 +889,7 @@ def _write_bound_json(path: Path, value: Mapping[str, Any]) -> None:
     temporary.write_text(
         json.dumps(value, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
     temporary.replace(path)
 

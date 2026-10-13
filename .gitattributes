@@ -2,3 +2,6 @@
 *.ps1 text eol=crlf
 *.png binary
 *.csv text eol=crlf
+# This frozen batch binds SHA-256 to its original CRLF bytes, not parsed JSON.
+# Preserve those bytes through Git; future S18 writers emit explicit UTF-8/LF.
+/docs/results/s18-stage4-rescreen-20261013/** -text
