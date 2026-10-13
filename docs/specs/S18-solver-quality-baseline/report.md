@@ -2,12 +2,20 @@
 
 | 项目 | 内容 |
 |---|---|
-| 日期 | 2026-10-12 |
-| 状态 | **阶段 1–3、阶段 4A 建模恢复完成；新提交单变量筛选与 5×5 矩阵待执行** |
-| 范围 | T1.1–T4.0；阶段 4 工具链、30 人机制验收、旧 200 人筛选、建模恢复及预算口径决策 |
+| 日期 | 2026-10-13 |
+| 状态 | **新提交8×3筛选完成、无策略达到原晋级门槛；200人整体质量仍未解决，5×5未执行** |
+| 范围 | T1.1–T4.0c；阶段4工具链、结果加固、30人机制及新旧200人筛选；T4.1–T4.5部分完成 |
 | 分支 | `codex/s18-quality-baseline` |
 
 ## 1. 交付物
+
+### 2026-10-13：重新筛选完成，但没有整体改善方案（T4.0c）
+
+详见[重新筛选完整报告](rescreen-2026-10-13.md)及[24次清单](../../results/s18-stage4-rescreen-20261013/manifest.json)。实现提交 `6c30817` 完整检查通过（engine421/API433/Web6+134/harness8）；其后30人8-arm均optimal，200人原注册8×3全部串行完成，15个time_limit、9个T13 unknown。每份结果严格验证，全部三次分布和失败如实保留，旧结果未覆盖。冻结保护测试2 passed/48.27s。
+
+baseline工时/夜班/周末极差中位数为34,669分钟/7/6。high-first工时降至27,407，但normal从8退化到299，不满足原门槛；关闭hint退化。workload-only工时中位数22,978，fairness-only夜班/周末均1/1，但二者不能拼成同一份班表，也不能当作完整目标改善。T13首次feasibility实际搜索约29秒即unknown，现行策略未使用其余约半分钟预算；不是证明无解。`selected_for_matrix=[]`，5×5未运行。完整解hint仅为待用户设计选择的新假设，尚未实现。
+
+下方旧日期章节保留其发生时的事实；当前状态以上述新批次为准，不再使用“旧零预算导致无法比较”描述本次有效搜索。
 
 ### 2026-10-13：质量恢复前的最小证据加固（T4.0b）
 
@@ -72,11 +80,11 @@
 | AC-09 | 独立报告逐人工时、实际公平极差、罚分、解析下界和差距，不用 measure 冒充实际极差 | 冻结结果工时 `11,520`、下界 `11,520`、差距 0；两项实际极差均 1、阈值均 1、罚分均 0 |
 | AC-13 | 两份 witness 在全固定后均由 CP-SAT 证明最优，solver 与 checker 的三条 soft measure 逐条一致 | `test_fully_fixed_witness_has_identical_solver_and_checker_soft_measures` |
 | AC-14 | CI 案例保留 1 人全期缺勤、1 人第 8 天入职和正的供需下界；门槛比较已验证质量上界而不是耗时/状态 | `94,080 - 82,560 = 11,520` 分钟；witness 与当前求解均为 `hours=11,520, fair-shifts=0, fair-weekends=0` |
-| AC-10 | **未完成。** current 与 high-first 的 200 人三次对照已按计划运行，但建模先耗尽总预算，实际 CP-SAT 预算均为 0，不能形成搜索策略分布结论 | 6 份 budget trial 均为 `unknown`；manifest 未选择矩阵策略 |
-| AC-11 | 30 人三种 hint 路径已验证且 hint 不固定变量；200 人同输入 witness 明确 unavailable。200 人无 hint 对照因零搜索预算不能比较首次 incumbent 或最终质量 | 30 人 certified 来源序列为 `certified_witness,current_assignment`；200 人 `unavailable_arms` 与 3 份 `hint-none` trial |
-| AC-12 | 四组 T13 身份、规则集、witness 缺失和真实初始模型规模已记录；因零搜索预算，没有首次可行或最终质量，故未完成 | baseline `32,078/47,797` 变量/约束；monthly `32,846/50,293`；rolling `37,881/68,669`；combined `38,649/71,165` |
-| AC-13 | 30 人 8 个返回班表均硬违规 0、solver/checker 一致；200 人 24 次如实保留为 `unknown`，没有伪造 roster/quality 或改标 `time_limit` | 冻结产物 validator 回归 |
-| AC-15 | 单变量 arm、三次重复和晋级门槛均按运行前声明执行；当前 `selected_for_matrix=[]`。5×5 因预算口径失效暂停，不能机械运行后制造分布结论 | 筛选 manifest、阶段 4 计划的停止门槛 |
+| AC-10 | **部分完成。** `6c30817`上current/high-first各三次有真实搜索；high-first工时改善但normal退化，未晋级。多搜索seed分布未完成 | 新筛选6份budget结果及完整三次分布 |
+| AC-11 | 新30人三种hint通过；200人assignment/none各三次完成，关闭hint退化；同输入认证witness明确unavailable | 新机制包、24次manifest及3份hint-none |
+| AC-12 | 四组身份/规则集/模型齐全；新3组T13各三次都有约29秒实际搜索但未找到解，保留unknown；无最终质量不补造 | 新变体trial；原始模型仍为baseline32,078/47,797，monthly32,846/50,293，rolling37,881/68,669，combined38,649/71,165 |
+| AC-13 | 新30人8份和200人15份可发布班表硬违规0、solver/checker一致；另9份T13 unknown不改标；旧24份unknown保留 | `test_s18_rescreen.py`全量重验及新manifest |
+| AC-15 | 原注册24次均完成，完整评分与失败保留，`selected_for_matrix=[]`；5×5未执行，S18未完成 | 新筛选报告、manifest；下一完整hint仅为待确认假设 |
 | AC-16 | **完成。** 初始编译逐规则统计只扫描新增 proto 项，trace 不改变模型；阶段 objective/上界绑定返回解整数 measures；200 人建模恢复到 `1.703` 秒且 solver 获得正预算 | 3 项结构/目标回归；`96fc52e` 恢复产物及严格 validator |
 
 审计器对同日同班的总覆盖与资质子集覆盖取安全最大值，并在结果中保留参与去重的规则 ID。多班种集合无法安全归属时返回“不支持”；已知硬覆盖在结构容量上不可行时也不输出伪下界。

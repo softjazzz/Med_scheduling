@@ -8,6 +8,8 @@
 
 **Tech Stack:** Python3.12、OR-Tools9.15.6755、pytest、PowerShell、Git Bash。
 
+**执行状态（2026-10-13）：** Task1已提交`6c30817`并通过完整门禁；Task2的30人机制及200人24次全部完成，15个可发布time_limit、9个T13 unknown、无策略晋级。Task3的结果报告和冻结回归已形成，结果提交走完整门禁；5×5未执行、S18未完成。[结果报告](../specs/S18-solver-quality-baseline/rescreen-2026-10-13.md)。完整解hint单变量实验已提出设计问题，未实施；不混入本批结论。
+
 ## 执行边界
 
 - 继续D:/LLM/nurse-scheduling，基线0fe1317；不新建worktree、不推送。
