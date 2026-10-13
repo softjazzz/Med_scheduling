@@ -627,6 +627,10 @@ def _workload(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
 
 def _fairness(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(p, FairnessParams)
+    if p.dates.monthly_nth_weekdays:
+        monthly_only = DateSelector(monthly_nth_weekdays=p.dates.monthly_nth_weekdays)
+        if not resolve_dates(monthly_only, b.problem):
+            return
     shifts = resolve_shifts(p.shifts, b.problem)
     days = [b.index.day(d) for d in resolve_dates(p.dates, b.problem)]
     ledger = b.problem.model.history.ledgers.get(p.ledger_key or "", {})

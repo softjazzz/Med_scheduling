@@ -500,6 +500,10 @@ def _workload(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[
 
 def _fairness(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
     assert isinstance(p, FairnessParams)
+    if p.dates.monthly_nth_weekdays:
+        monthly_only = DateSelector(monthly_nth_weekdays=p.dates.monthly_nth_weekdays)
+        if not resolve_dates(monthly_only, ctx.problem):
+            return
     shifts = resolve_shifts(p.shifts, ctx.problem)
     days = resolve_dates(p.dates, ctx.problem)
     ledger = ctx.problem.model.history.ledgers.get(p.ledger_key or "", {})

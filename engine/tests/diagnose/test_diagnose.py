@@ -6,6 +6,7 @@ import dataclasses
 from datetime import date
 from typing import Any
 
+import pytest
 from factories import base_problem, rule, validated
 
 from nsched_engine.diagnose import Diagnosis, diagnose
@@ -245,3 +246,71 @@ def test_soft_rules_never_appear_in_conflicts() -> None:
     diagnosis = diagnose(validated(payload), OPTS)
 
     assert all("soft-max-A" not in c.rule_ids for c in diagnosis.conflicts)
+
+
+@pytest.mark.parametrize("priority", ["high", "normal", "low"])
+def test_soft_coverage_never_creates_a_static_resource_gap(priority: str) -> None:
+    payload = base_problem(
+        horizon={"start": "2026-11-02", "end": "2026-11-02"},
+        rules=[
+            rule("hard-gap", "T02", {"shifts": {"codes": ["A"]}, "min": 7}),
+            rule("soft-gap", "T02", {"shifts": {"codes": ["P"]}, "min": 8}, priority=priority),
+        ],
+    )
+
+    diagnosis = infeasible_diagnosis(payload)
+
+    assert [(g.rule_id, g.required, g.available, g.shortfall) for g in diagnosis.gaps] == [
+        ("hard-gap", 7, 6, 1)
+    ]
+    assert diagnosis.conflict is not None and diagnosis.conflict.verified
+    assert diagnosis.conflict.rule_ids == ("hard-gap",)
+
+
+def soft_filter_case(template: str, priority: str) -> dict[str, Any]:
+    params: dict[str, Any] = {"staff": {"ids": ["S01", "S02"]}}
+    if template == "T03":
+        params |= {"shifts": {"codes": ["A"]}, "mode": "deny"}
+    else:
+        params["ranges"] = [{"start": "2026-11-02", "end": "2026-11-02"}]
+    return base_problem(
+        horizon={"start": "2026-11-02", "end": "2026-11-02"},
+        rules=[
+            rule("soft-first", template, params, priority=priority),
+            rule("hard-deny", "T03", {"staff": {"ids": ["S02"]}, "shifts": {"codes": ["A"]}}),
+            rule("hard-coverage", "T02", {"shifts": {"codes": ["A"]}, "min": 6}),
+        ],
+        fixed=[
+            {"staff_id": sid, "date": "2026-11-02", "shift_code": "A", "reason": "locked"}
+            for sid in ("S01", "S02")
+        ],
+    )
+
+
+@pytest.mark.parametrize("template", ["T03", "T04"])
+@pytest.mark.parametrize("priority", ["high", "normal", "low"])
+def test_soft_filters_do_not_reduce_available_or_mask_hard_exclusions(
+    template: str, priority: str
+) -> None:
+    diagnosis = diagnose(validated(soft_filter_case(template, priority)), OPTS)
+
+    assert len(diagnosis.gaps) == 1
+    gap = diagnosis.gaps[0]
+    assert (gap.rule_id, gap.date, gap.available, gap.shortfall) == (
+        "hard-coverage",
+        date(2026, 11, 2),
+        5,
+        1,
+    )
+    assert [(e.staff_id, e.reason) for e in gap.excluded] == [("S02", "hard-deny")]
+
+
+@pytest.mark.parametrize("template", ["T03", "T04"])
+@pytest.mark.parametrize("priority", ["high", "normal", "low"])
+def test_soft_filters_never_create_or_mask_fixed_conflicts(template: str, priority: str) -> None:
+    diagnosis = infeasible_diagnosis(soft_filter_case(template, priority))
+
+    assert [(c.staff_id, c.date, c.shift_code, c.reason) for c in diagnosis.fixed_conflicts] == [
+        ("S02", date(2026, 11, 2), "A", "hard-deny")
+    ]
+    assert "soft-first" not in diagnosis.summary

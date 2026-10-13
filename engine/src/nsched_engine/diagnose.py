@@ -126,6 +126,8 @@ class _Blocker:
         self.fixed = {(f.staff_id, f.date): f.shift_code for f in problem.fixed}
         self.filters: list[tuple[str, EligibilityParams | AvailabilityParams, frozenset[str]]] = []
         for rule in problem.rules:
+            if rule.priority != "hard":
+                continue
             params = problem.params[rule.id]
             if isinstance(params, EligibilityParams | AvailabilityParams):
                 self.filters.append((rule.id, params, resolve_staff(params.staff, problem)))
@@ -165,6 +167,8 @@ class _Blocker:
 
 def _coverage_gaps(problem: ValidatedProblem, blocker: _Blocker):
     for rule in problem.rules:
+        if rule.priority != "hard":
+            continue
         params = problem.params[rule.id]
         if not isinstance(params, CoverageParams) or not params.min:
             continue
