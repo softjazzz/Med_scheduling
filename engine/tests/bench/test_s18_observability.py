@@ -46,7 +46,8 @@ def observed_run() -> tuple[dict, dict]:
 def test_run_bundle_separates_input_identity_from_search_options(observed_run) -> None:
     input_bundle, bundle = observed_run
 
-    assert bundle["schema_version"] == "nsched-s18-run/v1"
+    assert bundle["schema_version"] == "nsched-s18-run/v3"
+    assert bundle["roster_encoding"] == "cells"
     assert bundle["input"] == {
         "case_id": "s18-ci-pressure-30",
         "data_seed": 0,
@@ -390,12 +391,12 @@ def compact_observed_run() -> tuple[dict, dict]:
     return input_bundle, bundle
 
 
-def test_v2_compact_rosters_are_complete_and_v1_remains_supported(
+def test_v3_compact_rosters_are_complete_and_v1_remains_supported(
     compact_observed_run,
 ) -> None:
     input_bundle, bundle = compact_observed_run
 
-    assert bundle["schema_version"] == "nsched-s18-run/v2"
+    assert bundle["schema_version"] == "nsched-s18-run/v3"
     assert bundle["roster_encoding"] == "staff_rows"
     assert len(bundle["snapshots"][0]["roster"]["rows"]) == len(input_bundle["payload"]["staff"])
     validate_run_bundle(input_bundle, bundle)

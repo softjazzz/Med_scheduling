@@ -15,6 +15,7 @@ Status semantics:
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -32,8 +33,8 @@ from nsched_engine.problem.validate import ValidatedProblem
 Status = Literal["optimal", "feasible", "time_limit", "infeasible", "unknown", "error"]
 Roster = dict[tuple[str, date], str]
 BudgetStrategy = Literal["current", "high_first"]
-HintMode = Literal["none", "current_assignment", "certified_witness"]
-HintSource = Literal["none", "current_assignment", "certified_witness"]
+HintMode = Literal["none", "current_assignment", "current_solution", "certified_witness"]
+HintSource = Literal["none", "current_assignment", "current_solution", "certified_witness"]
 SolverOutcome = Literal[
     "proven_optimal",
     "proven_infeasible",
@@ -73,6 +74,9 @@ class SolverCallSample:
     phase: Literal["feasibility", "tier"]
     tier: str | None
     hint_source: HintSource
+    hint_variable_count: int
+    hint_sha256: str | None
+    solution_sha256: str | None
     budget_s: float
     cp_sat_status: str
     outcome: SolverOutcome
@@ -199,7 +203,12 @@ def _finish_stats(stats: dict[str, Any], started: float) -> None:
 
 
 def _validated_initial_hint(problem: ValidatedProblem, options: SolveOptions) -> Roster | None:
-    if options.hint_mode not in ("none", "current_assignment", "certified_witness"):
+    if options.hint_mode not in (
+        "none",
+        "current_assignment",
+        "current_solution",
+        "certified_witness",
+    ):
         raise ValueError(f"unsupported hint mode: {options.hint_mode}")
     if options.hint_mode != "certified_witness":
         if options.initial_hint is not None:
@@ -286,12 +295,23 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     if initial_hint is not None:
         _apply_roster_hint(builder, initial_hint)
         feasibility_hint_source = "certified_witness"
+    feasibility_hint = (
+        _hint_observation(builder, full=options.hint_mode == "current_solution")
+        if options.capture_trace
+        else (0, None)
+    )
     configure(solver, feasibility_budget, options.workers, options.seed)
     first_solution = _FirstSolutionRecorder(builder, soft_rules) if options.capture_trace else None
     status = (
         solver.solve(model, first_solution) if first_solution is not None else solver.solve(model)
     )
     feasibility_status = solver.status_name(status)
+    full_solution = (
+        _full_solution_values(builder, solver)
+        if options.hint_mode == "current_solution"
+        and status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+        else None
+    )
     if options.capture_trace:
         solver_calls.append(
             _solver_call_sample(
@@ -300,6 +320,8 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
                 phase="feasibility",
                 tier=None,
                 hint_source=feasibility_hint_source,
+                hint_observation=feasibility_hint,
+                full_solution=full_solution,
                 budget_s=feasibility_budget,
                 first_solution_wall_time_s=(
                     first_solution.wall_time_s if first_solution is not None else None
@@ -398,7 +420,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
             trace=_trace(options.capture_trace, model_samples, solver_calls, snapshots),
         )
 
-    values = _snapshot(builder, solver, soft_rules)
+    values = _snapshot(builder, solver, soft_rules, full_solution=full_solution)
     if first_solution is not None:
         first_values = first_solution.values
         if first_values is None:  # guarded above; keeps the type narrow
@@ -418,18 +440,31 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         started = time.perf_counter()
         model.clear_hints()
         tier_hint_source: HintSource = "none"
-        if options.hint_mode != "none":
+        if options.hint_mode == "current_solution":
+            _apply_full_solution_hint(builder, values.full_solution)
+            tier_hint_source = "current_solution"
+        elif options.hint_mode != "none":
             _apply_values_hint(builder, values)
             tier_hint_source = "current_assignment"
         model.clear_objective()
         model.minimize(objective)
+        tier_hint = (
+            _hint_observation(builder, full=options.hint_mode == "current_solution")
+            if options.capture_trace
+            else (0, None)
+        )
         budget = budget_plan.budget(position + 1, clock.remaining())
         configure(solver, budget, options.workers, options.seed)
         tier_status = solver.solve(model)
         stats["solver_wall_time_s"] += solver.wall_time
         stats["cp_sat_status"] = solver.status_name(tier_status)
         if tier_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            values = _snapshot(builder, solver, soft_rules)
+            full_solution = (
+                _full_solution_values(builder, solver)
+                if options.hint_mode == "current_solution"
+                else None
+            )
+            values = _snapshot(builder, solver, soft_rules, full_solution=full_solution)
             achieved = _objective_from_values(builder, values, tier, optimized_rule_ids)
             bound = round(solver.best_objective_bound)
             proven = tier_status == cp_model.OPTIMAL
@@ -448,6 +483,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
                         phase="tier",
                         tier=tier,
                         hint_source=tier_hint_source,
+                        hint_observation=tier_hint,
                         budget_s=budget,
                     )
                 )
@@ -469,6 +505,12 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
                     phase="tier",
                     tier=tier,
                     hint_source=tier_hint_source,
+                    hint_observation=tier_hint,
+                    full_solution=(
+                        values.full_solution
+                        if tier_status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+                        else None
+                    ),
                     budget_s=budget,
                     exact_objective=(
                         achieved if tier_status in (cp_model.OPTIMAL, cp_model.FEASIBLE) else None
@@ -486,7 +528,15 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
                     source=snapshot_source,
                 )
             )
-        model.add(objective <= achieved)
+        if options.hint_mode == "current_solution" and isinstance(objective, int):
+            # add(True) can allocate a new constant variable. Keep full response
+            # indices stable without synthesising values absent from that response.
+            if objective <= achieved:
+                model.add_bool_and([])
+            else:
+                model.add_bool_or([])
+        else:
+            model.add(objective <= achieved)
         if options.capture_trace:
             model_samples.append(_model_sample(builder, "after_tier_bound", tier))
     model.clear_objective()
@@ -540,6 +590,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
 class _Values:
     cells: dict[tuple[str, int, str], int]
     measures: dict[str, int]
+    full_solution: tuple[int, ...] | None = None
 
 
 class _FirstSolutionRecorder(cp_model.CpSolverSolutionCallback):
@@ -568,17 +619,31 @@ def _capture_values(
     boolean_value: Callable[[Any], bool],
     value: Callable[[Any], int],
     soft: list[str],
+    full_solution: tuple[int, ...] | None = None,
 ) -> _Values:
     cells = {key: int(boolean_value(var)) for key, var in builder.x.items()}
     measures = {}
     for rule_id in soft:
         expr = builder.measure(rule_id)
         measures[rule_id] = expr if isinstance(expr, int) else int(value(expr))
-    return _Values(cells, measures)
+    return _Values(cells, measures, full_solution)
 
 
-def _snapshot(builder: ModelBuilder, solver: cp_model.CpSolver, soft: list[str]) -> _Values:
-    return _capture_values(builder, solver.boolean_value, solver.value, soft)
+def _snapshot(
+    builder: ModelBuilder,
+    solver: cp_model.CpSolver,
+    soft: list[str],
+    *,
+    full_solution: tuple[int, ...] | None = None,
+) -> _Values:
+    return _capture_values(builder, solver.boolean_value, solver.value, soft, full_solution)
+
+
+def _full_solution_values(builder: ModelBuilder, solver: cp_model.CpSolver) -> tuple[int, ...]:
+    values = tuple(int(value) for value in solver.response_proto.solution)
+    if len(values) != len(builder.model.proto.variables):
+        raise ValueError("full solution does not match the original model variable count")
+    return values
 
 
 def _objective_from_values(
@@ -603,6 +668,33 @@ def _apply_roster_hint(builder: ModelBuilder, roster: Mapping[tuple[str, date], 
 def _apply_values_hint(builder: ModelBuilder, values: _Values) -> None:
     for key, variable in builder.x.items():
         builder.model.add_hint(variable, values.cells[key])
+
+
+def _apply_full_solution_hint(builder: ModelBuilder, values: tuple[int, ...] | None) -> None:
+    if values is None or len(values) != len(builder.model.proto.variables):
+        raise ValueError("full solution hint does not match the original model variable count")
+    for index, value in enumerate(values):
+        builder.model.add_hint(builder.model.get_int_var_from_proto_index(index), value)
+
+
+def _indexed_values_sha256(values: list[tuple[int, int]]) -> str:
+    encoded = json.dumps(values, separators=(",", ":")).encode("utf-8")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _hint_observation(builder: ModelBuilder, *, full: bool) -> tuple[int, str | None]:
+    hint = builder.model.proto.solution_hint
+    count = len(hint.vars)
+    if len(hint.values) != count or len(set(hint.vars)) != count:
+        raise ValueError("solution hint contains duplicate or unmatched variable indices")
+    if any(index < 0 or index >= len(builder.model.proto.variables) for index in hint.vars):
+        raise ValueError("solution hint index is outside the original model")
+    digest = (
+        _indexed_values_sha256(sorted(zip(hint.vars, hint.values, strict=True)))
+        if full and count
+        else None
+    )
+    return count, digest
 
 
 def _roster(builder: ModelBuilder, values: _Values) -> Roster:
@@ -675,9 +767,11 @@ def _solver_call_sample(
     phase: Literal["feasibility", "tier"],
     tier: str | None,
     hint_source: HintSource,
+    hint_observation: tuple[int, str | None],
     budget_s: float,
     first_solution_wall_time_s: float | None = None,
     exact_objective: int | None = None,
+    full_solution: tuple[int, ...] | None = None,
 ) -> SolverCallSample:
     response = solver.response_proto
     has_solution = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
@@ -693,6 +787,13 @@ def _solver_call_sample(
         phase=phase,
         tier=tier,
         hint_source=hint_source,
+        hint_variable_count=hint_observation[0],
+        hint_sha256=hint_observation[1],
+        solution_sha256=(
+            _indexed_values_sha256(list(enumerate(full_solution)))
+            if has_solution and full_solution is not None
+            else None
+        ),
         budget_s=budget_s,
         cp_sat_status=solver.status_name(status),
         outcome=_solver_outcome(status),

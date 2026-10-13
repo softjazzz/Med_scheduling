@@ -240,7 +240,7 @@ def test_publishable_trial_uses_a_strict_compact_run_bundle() -> None:
 
     assert artifact["status"] in {"feasible", "time_limit", "optimal"}
     assert artifact["publishable"] is True
-    assert artifact["run_bundle"]["schema_version"] == "nsched-s18-run/v2"
+    assert artifact["run_bundle"]["schema_version"] == "nsched-s18-run/v3"
     validate_trial(spec, artifact)
 
     wrong_spec = _spec(

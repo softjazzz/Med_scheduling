@@ -17,22 +17,33 @@ from statistics import median
 from typing import Any, Literal, cast
 
 from s18_cases import ci_pressure_input_bundle, ci_pressure_witness_bundle
-from s18_observe import build_run_bundle, validate_run_bundle
+from s18_observe import (
+    HINT_RUN_SCHEMA_VERSION,
+    build_run_bundle,
+    validate_hint_observations,
+    validate_run_bundle,
+)
 from s18_variants import VariantName, variant_input_bundle
 from s18_witness import certify_witness, ruleset_fingerprint
 
+from nsched_engine.compile import ModelBuilder
 from nsched_engine.problem import fingerprint, parse_problem
 from nsched_engine.solve import BudgetStrategy, HintMode, Roster, SolveOptions, solve
 
 SCREEN_REPETITIONS = 3
 MATRIX_DATA_SEEDS = range(5)
 MATRIX_SEARCH_SEEDS = range(5)
-TRIAL_SCHEMA_VERSION = "nsched-s18-trial/v1"
+TRIAL_SCHEMA_VERSION = "nsched-s18-trial/v2"
+LEGACY_TRIAL_SCHEMA_VERSION = "nsched-s18-trial/v1"
 EXPERIMENT_SCHEMA_VERSION = "nsched-s18-experiment/v1"
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 PUBLISHABLE_STATUSES = frozenset({"feasible", "time_limit", "optimal"})
 ALL_STATUSES = PUBLISHABLE_STATUSES | {"infeasible", "unknown", "error"}
 Factor = Literal["baseline", "budget", "hint", "objective", "t13"]
+FULL_HINT_ARMS: tuple[tuple[str, HintMode], ...] = (
+    ("baseline", "current_assignment"),
+    ("hint-full", "current_solution"),
+)
 
 
 @dataclass(frozen=True)
@@ -281,6 +292,99 @@ def screening_specs(
     return tuple(specs)
 
 
+def full_hint_specs(base_input: Mapping[str, Any]) -> tuple[TrialSpec, ...]:
+    """Separate preregistered comparison; the original 24 trials remain unchanged."""
+    frozen_path = Path(__file__).resolve().parents[2] / "docs/results/s18-pressure-200-seed-0.json"
+    frozen = _read_json_object(frozen_path)
+    if any(
+        base_input.get(key) != frozen[key]
+        for key in (
+            "schema_version",
+            "case_id",
+            "data_seed",
+            "fingerprint",
+            "payload",
+        )
+    ):
+        raise ValueError("registered full hint input must be the frozen 200-person seed-zero case")
+    return tuple(
+        TrialSpec(
+            trial_id=f"{arm}-r{repetition}",
+            factor="baseline" if arm == "baseline" else "hint",
+            arm_id=arm,
+            baseline_arm_id="baseline",
+            input_bundle=base_input,
+            search_seed=0,
+            workers=8,
+            time_limit_s=60.0,
+            repetition=repetition,
+            hint_mode=mode,
+        )
+        for arm, mode in FULL_HINT_ARMS
+        for repetition in range(SCREEN_REPETITIONS)
+    )
+
+
+def full_hint_ci_specs() -> tuple[TrialSpec, ...]:
+    base = ci_pressure_input_bundle()
+    return tuple(
+        TrialSpec(
+            trial_id=f"ci-{arm}",
+            factor="baseline" if arm == "baseline" else "hint",
+            arm_id=arm,
+            baseline_arm_id="baseline",
+            input_bundle=base,
+            search_seed=0,
+            workers=1,
+            time_limit_s=10.0,
+            repetition=0,
+            hint_mode=mode,
+        )
+        for arm, mode in FULL_HINT_ARMS
+    )
+
+
+def run_full_hint_ci(*, source_commit: str) -> dict[str, Any]:
+    trials = []
+    for spec in full_hint_ci_specs():
+        artifact = run_trial(spec, source_commit=source_commit)
+        if artifact["publishable"] is not True:
+            raise ValueError(f"full hint CI arm {spec.arm_id} did not publish a roster")
+        trials.append({"arm_id": spec.arm_id, "artifact": artifact})
+    return {
+        "schema_version": "nsched-s18-full-hint-ci/v1",
+        "source_commit": source_commit,
+        "trials": trials,
+    }
+
+
+def run_full_hint_screening(
+    specs: Sequence[TrialSpec], *, source_commit: str, out_dir: Path, manifest_path: Path
+) -> dict[str, Any]:
+    """Reject any unregistered factor before solving or creating output files."""
+    if len(specs) != 2 * SCREEN_REPETITIONS:
+        raise ValueError("full hint screening requires exactly six trials")
+    registered = full_hint_specs(specs[0].input_bundle)
+    if [spec.identity(source_commit=source_commit) for spec in specs] != [
+        spec.identity(source_commit=source_commit) for spec in registered
+    ]:
+        raise ValueError("full hint controls or order differ from registration")
+    paths = []
+    for position, spec in enumerate(specs, start=1):
+        path = out_dir / f"{spec.trial_id}.json"
+        artifact = write_trial_artifact(
+            spec, path, source_commit=source_commit, required_schema_version=TRIAL_SCHEMA_VERSION
+        )
+        paths.append(path)
+        print(f"[{position}/{len(specs)}] {spec.trial_id}: {artifact['status']}", flush=True)
+    manifest = build_experiment_manifest(specs, paths)
+    manifest["registration"] = "nsched-s18-full-hint-screening/v1"
+    manifest["summary"] = _screening_summary(manifest)
+    manifest["selected_for_matrix"] = list(select_for_matrix(manifest))
+    _write_bound_json(manifest_path, manifest)
+    return manifest
+
+
 def run_ci_mechanism(*, source_commit: str) -> dict[str, Any]:
     """Run all eight 30-person mechanism arms serially and return one bound bundle."""
     specs = ci_mechanism_specs()
@@ -358,8 +462,11 @@ def run_trial(spec: TrialSpec, *, source_commit: str) -> dict[str, Any]:
 
 def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
     """Reject a trial that loses its controls or confuses publishability states."""
-    if artifact.get("schema_version") != TRIAL_SCHEMA_VERSION:
+    if artifact.get("schema_version") not in {TRIAL_SCHEMA_VERSION, LEGACY_TRIAL_SCHEMA_VERSION}:
         raise ValueError("unsupported S18 trial schema version")
+    hint_evidence_required = artifact.get("schema_version") == TRIAL_SCHEMA_VERSION
+    if not hint_evidence_required and spec.hint_mode == "current_solution":
+        raise ValueError("full solution hint requires trial schema v2")
     identity = artifact.get("spec")
     if not isinstance(identity, Mapping):
         raise ValueError("trial artifact has no spec identity")
@@ -397,6 +504,8 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
         run_bundle = artifact.get("run_bundle")
         if not isinstance(run_bundle, Mapping):
             raise ValueError("publishable trial has no run bundle")
+        if hint_evidence_required and run_bundle.get("schema_version") != HINT_RUN_SCHEMA_VERSION:
+            raise ValueError("new trial hint evidence requires run schema v3")
         if run_bundle.get("run", {}).get("status") != status:
             raise ValueError("trial status differs from its run bundle")
         validate_run_bundle(spec.input_bundle, run_bundle)
@@ -439,10 +548,14 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
         raise ValueError("nonpublishable trial has no message")
     if not isinstance(telemetry.get("summary"), str) or not telemetry.get("summary"):
         raise ValueError("nonpublishable trial has no status summary")
-    _validate_failure_telemetry(spec, status, telemetry)
+    _validate_failure_telemetry(
+        spec, status, telemetry, hint_evidence_required=hint_evidence_required
+    )
 
 
-def _validate_failure_telemetry(spec: TrialSpec, status: str, telemetry: Mapping[str, Any]) -> None:
+def _validate_failure_telemetry(
+    spec: TrialSpec, status: str, telemetry: Mapping[str, Any], *, hint_evidence_required: bool
+) -> None:
     stats = telemetry["engine_stats"]
     parsed = parse_problem(spec.input_bundle["payload"])
     assert parsed.problem is not None
@@ -501,6 +614,15 @@ def _validate_failure_telemetry(spec: TrialSpec, status: str, telemetry: Mapping
     calls = telemetry["solver_calls"]
     if not calls or not all(isinstance(call, Mapping) for call in calls):
         raise ValueError("nonpublishable trial status requires solver call telemetry")
+    if hint_evidence_required:
+        builder = ModelBuilder(parsed.problem).build()
+        validate_hint_observations(
+            calls,
+            spec.hint_mode,
+            assignment_variables=len(builder.x),
+            model_variables_total=len(builder.model.proto.variables),
+            required=True,
+        )
     first, last = calls[0], calls[-1]
     if first.get("phase") != "feasibility" or first.get("tier") is not None:
         raise ValueError("nonpublishable trial status has no feasibility call")
@@ -524,7 +646,9 @@ def _validate_failure_telemetry(spec: TrialSpec, status: str, telemetry: Mapping
         if position == 0 and spec.hint_mode == "certified_witness":
             hint = "certified_witness"
         elif position > 0 and spec.hint_mode != "none":
-            hint = "current_assignment"
+            hint = (
+                "current_solution" if spec.hint_mode == "current_solution" else "current_assignment"
+            )
         if call.get("hint_source") != hint:
             raise ValueError("nonpublishable hint controls differ from solver calls")
         if call.get("response_size_phase") != "solver_response_after_presolve":
@@ -570,18 +694,30 @@ def _validate_failure_telemetry(spec: TrialSpec, status: str, telemetry: Mapping
         raise ValueError("nonpublishable solver wall telemetry differs from calls")
 
 
-def write_trial_artifact(spec: TrialSpec, path: Path, *, source_commit: str) -> dict[str, Any]:
+def write_trial_artifact(
+    spec: TrialSpec, path: Path, *, source_commit: str, required_schema_version: str | None = None
+) -> dict[str, Any]:
     """Write one validated trial atomically, or safely reuse the exact existing trial."""
     if path.exists():
         existing = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(existing, Mapping):
             raise ValueError("existing trial artifact must contain an object")
+        if (
+            required_schema_version is not None
+            and existing.get("schema_version") != required_schema_version
+        ):
+            raise ValueError("existing trial schema lacks required hint evidence")
         validate_trial(spec, existing)
         if existing["spec"]["source_commit"] != source_commit:
             raise ValueError("existing trial artifact source commit differs")
         return dict(existing)
 
     artifact = run_trial(spec, source_commit=source_commit)
+    if (
+        required_schema_version is not None
+        and artifact.get("schema_version") != required_schema_version
+    ):
+        raise ValueError("new trial schema lacks required hint evidence")
     validate_trial(spec, artifact)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
@@ -953,6 +1089,14 @@ def main() -> None:
     ci = subparsers.add_parser("ci-mechanism")
     ci.add_argument("--source-commit", required=True)
     ci.add_argument("--out", type=Path, required=True)
+    full_ci = subparsers.add_parser("full-hint-ci")
+    full_ci.add_argument("--source-commit", required=True)
+    full_ci.add_argument("--out", type=Path, required=True)
+    full = subparsers.add_parser("full-hint")
+    full.add_argument("--source-commit", required=True)
+    full.add_argument("--base", type=Path, required=True)
+    full.add_argument("--out-dir", type=Path, required=True)
+    full.add_argument("--manifest", type=Path, required=True)
     screening = subparsers.add_parser("screening")
     screening.add_argument("--source-commit", required=True)
     screening.add_argument("--base", type=Path, required=True)
@@ -964,12 +1108,24 @@ def main() -> None:
     args = parser.parse_args()
     _verify_execution_source(args.source_commit)
 
-    if args.command == "ci-mechanism":
-        bundle = run_ci_mechanism(source_commit=args.source_commit)
+    if args.command in {"ci-mechanism", "full-hint-ci"}:
+        bundle = (
+            run_ci_mechanism(source_commit=args.source_commit)
+            if args.command == "ci-mechanism"
+            else run_full_hint_ci(source_commit=args.source_commit)
+        )
         _write_bound_json(args.out, bundle)
         return
 
     base = _read_json_object(args.base)
+    if args.command == "full-hint":
+        run_full_hint_screening(
+            full_hint_specs(base),
+            source_commit=args.source_commit,
+            out_dir=args.out_dir,
+            manifest_path=args.manifest,
+        )
+        return
     variants = {
         "monthly": _read_json_object(args.monthly),
         "rolling": _read_json_object(args.rolling),

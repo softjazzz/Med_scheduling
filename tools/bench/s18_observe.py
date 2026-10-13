@@ -6,7 +6,7 @@ import argparse
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import date, timedelta
 from math import isfinite
@@ -25,6 +25,7 @@ from nsched_engine.solve import SolveOptions, SolveResult, solve
 
 RUN_SCHEMA_VERSION = "nsched-s18-run/v1"
 COMPACT_RUN_SCHEMA_VERSION = "nsched-s18-run/v2"
+HINT_RUN_SCHEMA_VERSION = "nsched-s18-run/v3"
 TRACE_SCHEMA_VERSION = "nsched-solve-trace/v1"
 OBJECTIVE_OBSERVATION_SCHEMA_VERSION = "nsched-s18-objectives/v1"
 ENGINE_CLOCK_ABSOLUTE_TOLERANCE_S = 0.01
@@ -319,7 +320,8 @@ def build_run_bundle(
         )
 
     bundle: dict[str, Any] = {
-        "schema_version": (COMPACT_RUN_SCHEMA_VERSION if compact_rosters else RUN_SCHEMA_VERSION),
+        "schema_version": HINT_RUN_SCHEMA_VERSION,
+        "roster_encoding": roster_encoding,
         "input": _input_identity(input_bundle, problem),
         "run": {
             "source_commit": source_commit,
@@ -394,13 +396,80 @@ def _validate_objective_observations(
             raise ValueError("response objective delta differs from the recorded objectives")
 
 
+def validate_hint_observations(
+    calls: Sequence[Mapping[str, Any]],
+    mode: object,
+    *,
+    assignment_variables: int,
+    model_variables_total: int,
+    required: bool,
+) -> None:
+    """Check observed counts and full-solution lineage, including failed calls."""
+    if mode not in {"none", "current_assignment", "certified_witness", "current_solution"}:
+        raise ValueError("hint mode is invalid")
+    fields = {"hint_variable_count", "hint_sha256", "solution_sha256"}
+    check_evidence = required or any(fields.intersection(call) for call in calls)
+    last_solution = None
+    for position, call in enumerate(calls):
+        source = "none"
+        if position == 0 and mode == "certified_witness":
+            source = "certified_witness"
+        elif position > 0 and mode != "none":
+            source = "current_solution" if mode == "current_solution" else "current_assignment"
+        if call.get("hint_source") != source:
+            raise ValueError("hint source differs from declared controls")
+        if not check_evidence:
+            continue
+        if not fields.issubset(call):
+            raise ValueError("hint observation fields are required")
+        expected_count = (
+            0
+            if source == "none"
+            else model_variables_total
+            if source == "current_solution"
+            else assignment_variables
+        )
+        if (
+            type(call["hint_variable_count"]) is not int
+            or call["hint_variable_count"] != expected_count
+        ):
+            raise ValueError("hint variable count differs from the compiled model")
+        hint_hash, solution_hash = call["hint_sha256"], call["solution_sha256"]
+        if mode != "current_solution":
+            if hint_hash is not None or solution_hash is not None:
+                raise ValueError("hint hashes are only collected for full solution mode")
+            continue
+        if position == 0:
+            if hint_hash is not None:
+                raise ValueError("initial full solution hint must be absent")
+        elif last_solution is None or hint_hash != last_solution:
+            raise ValueError("hint hash does not carry the latest successful full solution")
+        if call.get("cp_sat_status") in {"OPTIMAL", "FEASIBLE"}:
+            if (
+                not isinstance(solution_hash, str)
+                or FINGERPRINT_RE.fullmatch(solution_hash) is None
+            ):
+                raise ValueError("successful full solution hint requires a solution hash")
+            last_solution = solution_hash
+        elif solution_hash is not None:
+            raise ValueError("unsuccessful call must not claim a full solution hint hash")
+
+
 def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str, Any]) -> None:
     """Recompute every roster-derived value and reject an inconsistent artifact."""
     problem = _identified_problem(input_bundle)
     schema_version = run_bundle.get("schema_version")
-    if schema_version not in {RUN_SCHEMA_VERSION, COMPACT_RUN_SCHEMA_VERSION}:
+    if schema_version not in {
+        RUN_SCHEMA_VERSION,
+        COMPACT_RUN_SCHEMA_VERSION,
+        HINT_RUN_SCHEMA_VERSION,
+    }:
         raise ValueError("unsupported S18 run schema version")
-    if schema_version == COMPACT_RUN_SCHEMA_VERSION:
+    if schema_version == HINT_RUN_SCHEMA_VERSION:
+        roster_encoding = run_bundle.get("roster_encoding")
+        if roster_encoding not in {"staff_rows", "cells"}:
+            raise ValueError("v3 S18 run roster encoding must be explicit")
+    elif schema_version == COMPACT_RUN_SCHEMA_VERSION:
         if run_bundle.get("roster_encoding") != "staff_rows":
             raise ValueError("v2 S18 run roster encoding must be staff_rows")
         roster_encoding = "staff_rows"
@@ -484,10 +553,19 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
             "none",
             "current_assignment",
             "certified_witness",
+            "current_solution",
         }:
             raise ValueError("run hint mode is invalid")
         if stats.get("hint_mode") != run.get("hint_mode"):
             raise ValueError("run hint mode differs from engine stats")
+    if schema_version != HINT_RUN_SCHEMA_VERSION and (
+        run.get("hint_mode") == "current_solution" or stats.get("hint_mode") == "current_solution"
+    ):
+        raise ValueError("full solution hint requires run schema v3")
+    if "hint_mode" not in run and "hint_mode" in stats:
+        raise ValueError("run hint mode is missing while engine stats declare one")
+    if schema_version == HINT_RUN_SCHEMA_VERSION and "hint_mode" not in run:
+        raise ValueError("v3 requires declared hint mode")
 
     all_soft_rule_ids = frozenset(rule.id for rule in problem.rules if rule.priority != "hard")
     if "optimized_rule_ids" in run:
@@ -532,12 +610,13 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
     if [(item.get("phase"), item.get("tier")) for item in solver_calls] != expected_calls:
         raise ValueError("solver calls do not match the problem's active tier lifecycle")
     if "hint_mode" in run:
-        hint_mode = run["hint_mode"]
-        first_hint = "certified_witness" if hint_mode == "certified_witness" else "none"
-        tier_hint = "none" if hint_mode == "none" else "current_assignment"
-        expected_hint_sources = [first_hint, *([tier_hint] * len(expected_tiers))]
-        if [item.get("hint_source") for item in solver_calls] != expected_hint_sources:
-            raise ValueError("solver call hint source does not match the declared hint mode")
+        validate_hint_observations(
+            solver_calls,
+            run["hint_mode"],
+            assignment_variables=len(expected_builder.x),
+            model_variables_total=len(expected_builder.model.proto.variables),
+            required=schema_version == HINT_RUN_SCHEMA_VERSION,
+        )
     elif any("hint_source" in item for item in solver_calls):
         raise ValueError("solver call hint source requires declared run hint mode")
     allowed_outcomes = {
