@@ -5,16 +5,20 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
+import subprocess
+import time
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from statistics import median
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from s18_cases import ci_pressure_input_bundle, ci_pressure_witness_bundle
 from s18_observe import build_run_bundle, validate_run_bundle
+from s18_variants import VariantName, variant_input_bundle
 from s18_witness import certify_witness, ruleset_fingerprint
 
 from nsched_engine.problem import fingerprint, parse_problem
@@ -48,6 +52,7 @@ class TrialSpec:
     hint_binding: Mapping[str, Any] | None = field(default=None, repr=False, compare=False)
     optimized_rule_ids: frozenset[str] | None = None
     diagnostic_only: bool = False
+    hint_preparation_s: float | None = field(default=None, repr=False, compare=False)
 
     def identity(self, *, source_commit: str) -> dict[str, Any]:
         if COMMIT_RE.fullmatch(source_commit) is None:
@@ -116,7 +121,9 @@ def _soft_ids_by_template(input_bundle: Mapping[str, Any], template: str) -> fro
 def ci_mechanism_specs() -> tuple[TrialSpec, ...]:
     """Declare the eight 30-person mechanism arms, including a certified witness."""
     input_bundle = ci_pressure_input_bundle()
+    preparation_started = time.perf_counter()
     certificate = certify_witness(input_bundle, ci_pressure_witness_bundle())
+    hint_preparation_s = time.perf_counter() - preparation_started
     witness_binding = {
         "case_id": certificate.case_id,
         "problem_fingerprint": certificate.problem_fingerprint,
@@ -171,6 +178,7 @@ def ci_mechanism_specs() -> tuple[TrialSpec, ...]:
             hint_mode="certified_witness",
             initial_hint=certificate.roster,
             hint_binding=witness_binding,
+            hint_preparation_s=hint_preparation_s,
             **common,
         ),
         TrialSpec(
@@ -207,6 +215,8 @@ def screening_specs(
     """Declare the 24 serial 200-person screening trials in stable order."""
     if set(variants) != {"monthly", "rolling", "combined"}:
         raise ValueError("screening requires monthly, rolling, and combined T13 variants")
+    for name, variant in variants.items():
+        _validate_t13_variant(base_input, variant, name)
     workload_ids = _soft_ids_by_template(base_input, "T09")
     fairness_ids = _soft_ids_by_template(base_input, "T10")
     arms: tuple[dict[str, Any], ...] = (
@@ -317,6 +327,13 @@ def run_trial(spec: TrialSpec, *, source_commit: str) -> dict[str, Any]:
         "spec": identity,
         "status": result.status,
         "publishable": result.publishable,
+        "preparation": {
+            "schema_version": "nsched-s18-preparation/v1",
+            "hint_construction_and_certification_s": (
+                spec.hint_preparation_s if spec.hint_mode == "certified_witness" else 0.0
+            ),
+            "inside_solve_budget": False,
+        },
     }
     if result.publishable:
         artifact["run_bundle"] = build_run_bundle(
@@ -351,6 +368,25 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
         source_commit=source_commit
     ):
         raise ValueError("trial artifact spec identity does not match its declaration")
+    if "preparation" in artifact:
+        preparation = artifact["preparation"]
+        if (
+            not isinstance(preparation, Mapping)
+            or preparation.get("schema_version") != "nsched-s18-preparation/v1"
+        ):
+            raise ValueError("trial preparation schema is invalid")
+        seconds = preparation.get("hint_construction_and_certification_s")
+        if (
+            isinstance(seconds, bool)
+            or not isinstance(seconds, int | float)
+            or not math.isfinite(seconds)
+            or seconds < 0
+        ):
+            raise ValueError("trial hint preparation time is invalid")
+        if preparation.get("inside_solve_budget") is not False:
+            raise ValueError("trial preparation must be reported outside solve budget")
+        if spec.hint_mode != "certified_witness" and seconds != 0:
+            raise ValueError("trial without witness has unexpected preparation cost")
     status = artifact.get("status")
     if status not in ALL_STATUSES:
         raise ValueError("trial status is invalid")
@@ -403,6 +439,135 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
         raise ValueError("nonpublishable trial has no message")
     if not isinstance(telemetry.get("summary"), str) or not telemetry.get("summary"):
         raise ValueError("nonpublishable trial has no status summary")
+    _validate_failure_telemetry(spec, status, telemetry)
+
+
+def _validate_failure_telemetry(spec: TrialSpec, status: str, telemetry: Mapping[str, Any]) -> None:
+    stats = telemetry["engine_stats"]
+    parsed = parse_problem(spec.input_bundle["payload"])
+    assert parsed.problem is not None
+    ids = spec.optimized_rule_ids
+    if ids is None:
+        ids = frozenset(rule.id for rule in parsed.problem.rules if rule.priority != "hard")
+    expected = {
+        "stats_schema_version": "nsched-solve-stats/v3",
+        "search_seed": spec.search_seed,
+        "seed": spec.search_seed,
+        "workers": spec.workers,
+        "time_limit_s": spec.time_limit_s,
+        "budget_strategy": spec.budget_strategy,
+        "hint_mode": spec.hint_mode,
+        "objective_scope": "all" if spec.optimized_rule_ids is None else "selected",
+        "optimized_rule_count": len(ids),
+        "optimized_rule_ids_sha256": "sha256:"
+        + hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest(),
+        "solver_wall_time_scope": "main_schedule_solves",
+        "diagnosis_solver_calls": 0,
+        "diagnosis_solver_wall_time_s": 0.0,
+    }
+    if any(stats.get(key) != value for key, value in expected.items()):
+        raise ValueError("nonpublishable trial controls differ from engine telemetry")
+    for key in (
+        "build_time_s",
+        "check_time_s",
+        "engine_wall_time_s",
+        "solver_wall_time_s",
+        "wall_time_s",
+    ):
+        value = stats.get(key)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not math.isfinite(value)
+            or value < 0
+        ):
+            raise ValueError("nonpublishable timing telemetry is invalid")
+    for key in (
+        "assignment_variables",
+        "model_variables_total",
+        "model_constraints_total",
+        "num_variables",
+        "num_constraints",
+    ):
+        if type(stats.get(key)) is not int or stats[key] < 0:
+            raise ValueError("nonpublishable model stats are invalid")
+    for alias, key in (
+        ("wall_time_s", "engine_wall_time_s"),
+        ("num_variables", "model_variables_total"),
+        ("num_constraints", "model_constraints_total"),
+    ):
+        if stats[alias] != stats[key]:
+            raise ValueError("nonpublishable legacy stats differ from current telemetry")
+    calls = telemetry["solver_calls"]
+    if not calls or not all(isinstance(call, Mapping) for call in calls):
+        raise ValueError("nonpublishable trial status requires solver call telemetry")
+    first, last = calls[0], calls[-1]
+    if first.get("phase") != "feasibility" or first.get("tier") is not None:
+        raise ValueError("nonpublishable trial status has no feasibility call")
+    if stats.get("feasibility_cp_sat_status") != first.get("cp_sat_status") or stats.get(
+        "cp_sat_status"
+    ) != last.get("cp_sat_status"):
+        raise ValueError("nonpublishable status differs from solver calls")
+    status_outcomes = {
+        "UNKNOWN": "no_solution_or_proof",
+        "INFEASIBLE": "proven_infeasible",
+        "OPTIMAL": "proven_optimal",
+        "FEASIBLE": "feasible_not_proven",
+        "MODEL_INVALID": "solver_error",
+    }
+    for position, call in enumerate(calls):
+        if call.get("cp_sat_status") not in status_outcomes or call.get(
+            "outcome"
+        ) != status_outcomes.get(call.get("cp_sat_status")):
+            raise ValueError("nonpublishable solver status/outcome disagree")
+        hint = "none"
+        if position == 0 and spec.hint_mode == "certified_witness":
+            hint = "certified_witness"
+        elif position > 0 and spec.hint_mode != "none":
+            hint = "current_assignment"
+        if call.get("hint_source") != hint:
+            raise ValueError("nonpublishable hint controls differ from solver calls")
+        if call.get("response_size_phase") != "solver_response_after_presolve":
+            raise ValueError("nonpublishable solver response phase is invalid")
+        for key in (
+            "response_num_integers",
+            "response_num_booleans",
+            "response_num_fixed_booleans",
+            "num_conflicts",
+            "num_branches",
+            "num_binary_propagations",
+            "num_integer_propagations",
+            "num_restarts",
+            "num_lp_iterations",
+        ):
+            if type(call.get(key)) is not int or call[key] < 0:
+                raise ValueError("nonpublishable solver count telemetry is invalid")
+        for key in ("budget_s", "wall_time_s", "deterministic_time_s"):
+            value = call.get(key)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError("nonpublishable solver timing telemetry is invalid")
+        if call["budget_s"] > spec.time_limit_s:
+            raise ValueError("nonpublishable solver budget exceeds declared control")
+    if status in {"unknown", "infeasible"} and (
+        len(calls) != 1 or first.get("cp_sat_status") != status.upper()
+    ):
+        raise ValueError("nonpublishable trial status contradicts its solver evidence")
+    if status in {"unknown", "infeasible"} and any(
+        first.get(key) is not None for key in ("objective", "bound", "first_solution_wall_time_s")
+    ):
+        raise ValueError("nonpublishable solver call cannot claim a solution or quality")
+    if status == "error" and not (
+        last.get("cp_sat_status") == "MODEL_INVALID"
+        or (len(calls) > 1 and last.get("cp_sat_status") == "INFEASIBLE")
+        or (
+            first.get("cp_sat_status") in {"OPTIMAL", "FEASIBLE"}
+            and telemetry["message"].startswith("internal error:")
+        )
+    ):
+        raise ValueError("error status requires solver or internal validation failure evidence")
+    wall = sum(call["wall_time_s"] for call in calls)
+    if not math.isclose(stats.get("solver_wall_time_s", -1), wall, abs_tol=1e-9):
+        raise ValueError("nonpublishable solver wall telemetry differs from calls")
 
 
 def write_trial_artifact(spec: TrialSpec, path: Path, *, source_commit: str) -> dict[str, Any]:
@@ -444,6 +609,17 @@ def _changed_factor_controls(baseline: Mapping[str, Any], arm: Mapping[str, Any]
         "optimized_rule_ids",
     )
     return frozenset(key for key in controls if baseline.get(key) != arm.get(key))
+
+
+def _validate_t13_variant(base: Mapping[str, Any], variant: Mapping[str, Any], name: str) -> None:
+    if name not in {"monthly", "rolling", "combined"}:
+        raise ValueError("unregistered T13 variant")
+    expected = variant_input_bundle(base, cast(VariantName, name))
+    if any(
+        variant.get(key) != expected[key]
+        for key in ("payload", "case_id", "fingerprint", "variant")
+    ):
+        raise ValueError("T13 variant changes more than its registered declaration")
 
 
 def _trial_metrics(artifact: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -503,6 +679,13 @@ def build_experiment_manifest(
     """Bind declared trials to validated files and enforce one changed factor per arm."""
     if len(specs) != len(artifact_paths):
         raise ValueError("trial specs and artifact paths have different lengths")
+    for keys in (
+        [spec.trial_id for spec in specs],
+        [(spec.arm_id, spec.repetition) for spec in specs],
+        [path.resolve() for path in artifact_paths],
+    ):
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate experiment trial, arm repetition, or artifact path")
     artifacts: list[Mapping[str, Any]] = []
     for spec, path in zip(specs, artifact_paths, strict=True):
         raw = path.read_bytes()
@@ -512,8 +695,31 @@ def build_experiment_manifest(
         validate_trial(spec, artifact)
         artifacts.append(artifact)
 
+    commits = {artifact["spec"]["source_commit"] for artifact in artifacts}
+    versions = {
+        artifact.get("run_bundle", artifact.get("telemetry", {}))["engine_stats"].get(
+            "ortools_version"
+        )
+        for artifact in artifacts
+    }
+    if (
+        len(commits) != 1
+        or len(versions) != 1
+        or not all(isinstance(v, str) and v for v in versions)
+    ):
+        raise ValueError("experiment mixes source commits or OR-Tools versions")
+    arm_controls: dict[str, Mapping[str, Any]] = {}
+    for artifact in artifacts:
+        identity = artifact["spec"]
+        controls = {
+            key: value for key, value in identity.items() if key not in {"trial_id", "repetition"}
+        }
+        previous = arm_controls.setdefault(identity["arm_id"], controls)
+        if controls != previous:
+            raise ValueError("experiment arm controls drift across repetitions")
+
     baseline_by_repetition = {
-        spec.repetition: artifact["spec"]
+        (spec.arm_id, spec.repetition): artifact["spec"]
         for spec, artifact in zip(specs, artifacts, strict=True)
         if spec.factor == "baseline" and spec.arm_id == spec.baseline_arm_id
     }
@@ -526,7 +732,7 @@ def build_experiment_manifest(
     for spec, artifact in zip(specs, artifacts, strict=True):
         if spec.factor == "baseline":
             continue
-        baseline = baseline_by_repetition.get(spec.repetition)
+        baseline = baseline_by_repetition.get((spec.baseline_arm_id, spec.repetition))
         if baseline is None:
             raise ValueError("experiment arm has no matching baseline repetition")
         changed = _changed_factor_controls(baseline, artifact["spec"])
@@ -535,6 +741,11 @@ def build_experiment_manifest(
             raise ValueError("experiment arm changes more than its declared factor")
         if spec.factor in {"objective", "t13"} and not spec.diagnostic_only:
             raise ValueError("objective and T13 arms must be diagnostic only")
+        if spec.factor == "t13":
+            base_spec = next(item for item in specs if item.trial_id == baseline["trial_id"])
+            _validate_t13_variant(
+                base_spec.input_bundle, spec.input_bundle, spec.arm_id.removeprefix("t13-")
+            )
 
     rows = []
     for spec, artifact, path in zip(specs, artifacts, artifact_paths, strict=True):
@@ -588,6 +799,10 @@ def select_for_matrix(manifest: Mapping[str, Any]) -> tuple[str, ...]:
         arm_id = row.get("arm_id")
         if isinstance(arm_id, str):
             grouped[arm_id].append(row)
+    for rows in grouped.values():
+        repetitions = [row.get("repetition") for row in rows]
+        if len(set(repetitions)) != len(repetitions):
+            raise ValueError("duplicate experiment arm repetition cannot enter matrix selection")
     baseline_rows = grouped.get("baseline", [])
     if {row.get("repetition") for row in baseline_rows} != set(range(SCREEN_REPETITIONS)):
         raise ValueError("experiment manifest has no complete baseline repetitions")
@@ -685,6 +900,21 @@ def run_screening(
     manifest_path: Path,
 ) -> dict[str, Any]:
     """Run or resume every screening trial serially, then freeze its manifest."""
+    if len(specs) != 8 * SCREEN_REPETITIONS:
+        raise ValueError("screening requires exactly eight arms and three repetitions")
+    base = next((spec.input_bundle for spec in specs if spec.arm_id == "baseline"), None)
+    variants = {
+        spec.arm_id.removeprefix("t13-"): spec.input_bundle
+        for spec in specs
+        if spec.factor == "t13"
+    }
+    if base is None:
+        raise ValueError("screening has no registered baseline")
+    registered = screening_specs(base, variants)
+    if [spec.identity(source_commit=source_commit) for spec in specs] != [
+        spec.identity(source_commit=source_commit) for spec in registered
+    ]:
+        raise ValueError("screening controls or order differ from registration")
     paths: list[Path] = []
     for position, spec in enumerate(specs, start=1):
         path = out_dir / f"{spec.trial_id}.json"
@@ -730,6 +960,7 @@ def main() -> None:
     screening.add_argument("--out-dir", type=Path, required=True)
     screening.add_argument("--manifest", type=Path, required=True)
     args = parser.parse_args()
+    _verify_execution_source(args.source_commit)
 
     if args.command == "ci-mechanism":
         bundle = run_ci_mechanism(source_commit=args.source_commit)
@@ -748,6 +979,34 @@ def main() -> None:
         out_dir=args.out_dir,
         manifest_path=args.manifest,
     )
+
+
+def _verify_execution_source(source_commit: str) -> None:
+    """Bind execution to real committed implementation; offline validation stays portable."""
+    root = Path(__file__).resolve().parents[2]
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    if head != source_commit:
+        raise ValueError("source commit must equal the current checkout HEAD")
+    changed = subprocess.run(
+        [
+            "git",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            "engine",
+            "tools/bench",
+            "tools/synth",
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    if changed.strip():
+        raise ValueError("source commit cannot identify modified or untracked implementation files")
 
 
 if __name__ == "__main__":

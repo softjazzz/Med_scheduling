@@ -77,6 +77,8 @@ class SolverCallSample:
     cp_sat_status: str
     outcome: SolverOutcome
     objective: float | None
+    response_objective: float | None
+    objective_delta: float | None
     bound: float | None
     response_size_phase: Literal["solver_response_after_presolve"]
     response_num_integers: int
@@ -248,7 +250,15 @@ def _rule_ids_sha256(rule_ids: frozenset[str]) -> str:
 
 def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> SolveResult:
     options = options or SolveOptions()
+    hint_validation_started = (
+        time.perf_counter() if options.hint_mode == "certified_witness" else None
+    )
     initial_hint = _validated_initial_hint(problem, options)
+    initial_hint_validation_time_s = (
+        time.perf_counter() - hint_validation_started
+        if hint_validation_started is not None
+        else 0.0
+    )
     optimized_rule_ids, objective_scope = _optimized_soft_rule_ids(problem, options)
     run_started = time.monotonic()
     clock = _Clock(options.time_limit_s)
@@ -322,6 +332,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         "time_limit_s": options.time_limit_s,
         "budget_strategy": options.budget_strategy,
         "hint_mode": options.hint_mode,
+        "initial_hint_validation_time_s": initial_hint_validation_time_s,
         "objective_scope": objective_scope,
         "optimized_rule_count": len(optimized_rule_ids),
         "optimized_rule_ids_sha256": _rule_ids_sha256(optimized_rule_ids),
@@ -670,6 +681,14 @@ def _solver_call_sample(
 ) -> SolverCallSample:
     response = solver.response_proto
     has_solution = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    objective = (
+        float(exact_objective)
+        if has_solution and phase == "tier" and exact_objective is not None
+        else None
+    )
+    response_objective = (
+        float(response.objective_value) if has_solution and phase == "tier" else None
+    )
     return SolverCallSample(
         phase=phase,
         tier=tier,
@@ -677,9 +696,11 @@ def _solver_call_sample(
         budget_s=budget_s,
         cp_sat_status=solver.status_name(status),
         outcome=_solver_outcome(status),
-        objective=(
-            float(exact_objective)
-            if has_solution and phase == "tier" and exact_objective is not None
+        objective=objective,
+        response_objective=response_objective,
+        objective_delta=(
+            response_objective - objective
+            if response_objective is not None and objective is not None
             else None
         ),
         bound=float(response.best_objective_bound) if has_solution and phase == "tier" else None,

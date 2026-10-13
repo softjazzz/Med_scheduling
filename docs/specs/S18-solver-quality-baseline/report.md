@@ -9,6 +9,25 @@
 
 ## 1. 交付物
 
+### 2026-10-13：质量恢复前的最小证据加固（T4.0b）
+
+用户在200人质量问题讨论后要求继续，本批优先恢复S18可信筛选；UI/业务剩余整改暂挂且仍未完成。基线0fe1317，仍在D:/LLM/nurse-scheduling，不推送。详细计划见[质量恢复计划](../../plans/2026-10-13-s18-quality-resumption.md)。
+
+实际交付：非发布trial核对真实solver调用、状态、控制、有限计时和计数；清单拒绝混合提交/OR-Tools版本、重复trial/arm重复号/文件、重复间控制漂移及错baseline；T13按完整payload验证仅新增已注册规则；screening入口在写文件前校验完整8×3注册与顺序；CLI执行前绑定当前HEAD并拒绝实现脏状态。旧产物离线validator不要求当前HEAD，旧24次失败记录保留原文件。
+
+新增观测扩展`nsched-s18-objectives/v1`，分别保存精确objective、原始response_objective及两者差值。精确值仍控制下一层上界，原始差异不被覆盖或要求人为归零。认证hint离线构造/认证成本与引擎内部hint校验成本分列，不移动原总预算时钟。历史schema不补写不存在的数据。本批不修改模型、权重、预算分配或默认hint，不声称已有质量改善。
+
+实际TDD（全部真实CP-SAT，主代理串行执行）：
+
+- `uv run pytest tests/bench/test_s18_trial_integrity.py -q --tb=short`：初始8 failed/1.65s（失败trial控制重新标注及unknown冒充证明/错误）→8 passed/0.79s；再加来源/重复/T13/CLI反例，7 failed、8 passed/6.12s→15 passed/2.02s。
+- 非发布调用细节追加6种篡改及真实INFEASIBLE：3 failed、19 passed/1.97s（虚构首次解/目标、负计数）；修正后连原实验回归37 passed/17.42s。
+- 不完整注册和hint成本：2 failed/1.16s→完整性24 passed/2.09s；stats层负数/NaN/别名篡改7 failed/0.99s→完整性加原实验46 passed/17.10s。
+- `uv run pytest tests/bench/test_s18_raw_objective.py -q --tb=short`：原始观测字段1 failed/1.19s→1 passed/1.13s；删除字段和hint校验成本3 failed、1 passed/1.47s；hint计时6 failed/1.64s。其余数值、历史兼容等为保护测试，不追认先红。
+- 相邻回归曾出现2 failed、50 passed/12.99s：新增差值校验前置遮蔽了既有“solver-call objective”和“fixed high objective”的拒绝路径。将新增校验移至既有校验之后，未修改既有断言。
+- 最终 `uv run pytest tests/bench tests/solve -q --tb=short`：**170 passed/45.47s**。Ruff/Pyright均0错误，64文件格式检查通过。中间类型检查发现preparation可空类型已收窄；子代理从根目录格式化导致tools文件采用不同宽度，已由engine目录配置重新格式化。
+
+完整门禁由`tools/commit-checked.sh -F <仓库外消息文件>`执行，成功后才产生包含本记录的实现提交。检查期间不修改文件/不并行测试。此时新200人筛选尚未开始，不得把170项机制/边界测试当成质量结论；实现提交后使用新结果目录运行30人机制及200人原注册8×3。
+
 ### 2026-10-13：S19提交门禁暴露的阶段计时补修
 
 受控提交engine287 passed/1 failed：30人8-arm机制的high层外部计时短于solver wall time。仓库外原链路串行5次第5次复现，分别为0.156与0.1679924秒；当前Python3.12的monotonic使用GetTickCount64，分辨率15.625ms，超过validator的10ms容差。阶段代码完整包住本层solver，没有发现区间漏包或关联错位。仅替换诊断进程时钟为perf_counter的5次对照通过。

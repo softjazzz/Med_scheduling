@@ -212,7 +212,7 @@ def test_trial_identity_binds_every_pre_registered_control() -> None:
 
 
 @pytest.mark.parametrize("status", ["infeasible", "unknown", "error"])
-def test_nonpublishable_trial_statuses_keep_telemetry_without_quality(status: str) -> None:
+def test_nonpublishable_trial_rejects_incomplete_telemetry_without_quality(status: str) -> None:
     spec = _spec()
     artifact = {
         "schema_version": "nsched-s18-trial/v1",
@@ -227,7 +227,8 @@ def test_nonpublishable_trial_statuses_keep_telemetry_without_quality(status: st
         },
     }
 
-    validate_trial(spec, artifact)
+    with pytest.raises(ValueError, match="control"):
+        validate_trial(spec, artifact)
     assert "run_bundle" not in artifact
     assert "quality" not in artifact
     assert "roster" not in artifact

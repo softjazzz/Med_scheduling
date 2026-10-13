@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import date, timedelta
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from nsched_engine.solve import SolveOptions, SolveResult, solve
 RUN_SCHEMA_VERSION = "nsched-s18-run/v1"
 COMPACT_RUN_SCHEMA_VERSION = "nsched-s18-run/v2"
 TRACE_SCHEMA_VERSION = "nsched-solve-trace/v1"
+OBJECTIVE_OBSERVATION_SCHEMA_VERSION = "nsched-s18-objectives/v1"
 ENGINE_CLOCK_ABSOLUTE_TOLERANCE_S = 0.01
 ENGINE_CLOCK_RELATIVE_TOLERANCE = 0.01
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
@@ -321,6 +323,7 @@ def build_run_bundle(
         "input": _input_identity(input_bundle, problem),
         "run": {
             "source_commit": source_commit,
+            "objective_observation_schema_version": OBJECTIVE_OBSERVATION_SCHEMA_VERSION,
             "search_seed": options.seed,
             "workers": options.workers,
             "time_limit_s": options.time_limit_s,
@@ -353,6 +356,42 @@ def _mapping_list(raw: object, *, label: str) -> list[Mapping[str, Any]]:
     if not isinstance(raw, list) or not all(isinstance(item, Mapping) for item in raw):
         raise ValueError(f"{label} must be a list of objects")
     return raw
+
+
+def _validate_objective_observations(
+    run: Mapping[str, Any], solver_calls: list[Mapping[str, Any]]
+) -> None:
+    """Validate additive telemetry without inventing it for historical artifacts."""
+    fields = ("response_objective", "objective_delta")
+    version = run.get("objective_observation_schema_version")
+    if version is None:
+        if "objective_observation_schema_version" in run or any(
+            field in call for call in solver_calls for field in fields
+        ):
+            raise ValueError("response objective observations require a schema version")
+        return
+    if version != OBJECTIVE_OBSERVATION_SCHEMA_VERSION:
+        raise ValueError("unsupported response objective observation schema version")
+
+    for call in solver_calls:
+        if any(field not in call for field in fields):
+            raise ValueError("response objective observation fields are missing")
+        response_objective = call["response_objective"]
+        delta = call["objective_delta"]
+        has_quality_solution = call.get("phase") == "tier" and call.get("outcome") in {
+            "proven_optimal",
+            "feasible_not_proven",
+        }
+        if not has_quality_solution:
+            if response_objective is not None or delta is not None:
+                raise ValueError("response objective requires a quality-stage solution")
+            continue
+        exact_objective = call.get("objective")
+        for value in (response_objective, exact_objective, delta):
+            if isinstance(value, bool) or not isinstance(value, int | float) or not isfinite(value):
+                raise ValueError("response objective observations must be finite numbers")
+        if delta != response_objective - exact_objective:
+            raise ValueError("response objective delta differs from the recorded objectives")
 
 
 def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str, Any]) -> None:
@@ -441,7 +480,11 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
         if stats.get("budget_strategy") != run.get("budget_strategy"):
             raise ValueError("run budget strategy differs from engine stats")
     if "hint_mode" in run:
-        if run.get("hint_mode") not in {"none", "current_assignment", "certified_witness"}:
+        if run.get("hint_mode") not in {
+            "none",
+            "current_assignment",
+            "certified_witness",
+        }:
             raise ValueError("run hint mode is invalid")
         if stats.get("hint_mode") != run.get("hint_mode"):
             raise ValueError("run hint mode differs from engine stats")
@@ -482,7 +525,10 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
         if expected_builder.tier_objective(tier, optimized_rule_ids) is not None
     ]
     solver_calls = _mapping_list(run_bundle.get("solver_calls"), label="solver calls")
-    expected_calls = [("feasibility", None), *(("tier", tier) for tier in expected_tiers)]
+    expected_calls = [
+        ("feasibility", None),
+        *(("tier", tier) for tier in expected_tiers),
+    ]
     if [(item.get("phase"), item.get("tier")) for item in solver_calls] != expected_calls:
         raise ValueError("solver calls do not match the problem's active tier lifecycle")
     if "hint_mode" in run:
@@ -783,6 +829,19 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
     ):
         if stats.get(stats_key) != initial_sample.get(stats_key):
             raise ValueError(f"engine stats {stats_key} differs from the compiled model sample")
+
+    _validate_objective_observations(run, solver_calls)
+    if "objective_observation_schema_version" in run or "initial_hint_validation_time_s" in stats:
+        hint_time = stats.get("initial_hint_validation_time_s")
+        if (
+            isinstance(hint_time, bool)
+            or not isinstance(hint_time, int | float)
+            or not isfinite(hint_time)
+            or hint_time < 0
+        ):
+            raise ValueError("initial hint validation time must be finite and non-negative")
+        if run.get("hint_mode") != "certified_witness" and hint_time != 0:
+            raise ValueError("initial hint validation time must be zero without a witness hint")
 
 
 def _parse_args() -> argparse.Namespace:

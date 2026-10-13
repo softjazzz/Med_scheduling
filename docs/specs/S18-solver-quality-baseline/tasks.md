@@ -22,6 +22,8 @@
 
 ## 阶段 4：受控实验
 
+- [x] T4.0b 新筛选前结果可信性补修：非发布状态/控制/telemetry、来源提交、跨arm一致性、T13差分、重复唯一性、原始response目标、hint准备成本（AC-01、07、11、13、15；2026-10-13质量恢复计划；真实公开入口逐项先红后绿，bench+solve170通过；完整门禁以包含本记录的成功受控提交为凭证，未等同实验完成）
+
 2026-10-12 运行记录：30 人 8 个机制 arm 已全部通过；旧提交上的 200 人 8 个 arm × 3 次已完整串行执行并冻结，24 次均因建模时间 `231.08–541.31` 秒先耗尽预算。阶段 4A 已把冻结 baseline 建模降至 `1.703` 秒并取得正 solver 预算，但旧筛选不能冒充新实现的策略结果；5×5 继续等待新提交三次单变量筛选，不得覆盖旧结果。
 
 - [x] T4.0 优化 trace 建模统计：逐规则只统计新增 proto 项，开启/关闭 trace 的最终 proto 相同；质量层 objective/上界使用返回解的精确整数 measures；冻结 200 人 baseline 建模 `1.703` 秒、feasibility 预算 `28.625` 秒，严格 validator 通过（AC-08、AC-16；`test_trace_model_stats_scan_full_proto_only_once`、`test_trace_model_stats_match_full_proto_without_changing_model`、`test_tier_objective_uses_returned_solution_when_response_metadata_disagrees`、`test_frozen_200_person_build_recovery_has_positive_solver_budget`）
