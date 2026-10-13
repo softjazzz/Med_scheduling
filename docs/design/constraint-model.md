@@ -237,6 +237,8 @@ engine/                    纯 Python 库，不依赖 Web 框架和数据库
 
 ## 8. 性能目标
 
+质量阶段的StageResult.seconds使用高分辨率单调perf_counter包住本层求解调用，避免Windows Python3.12的15.625ms monotonic时钟跳变导致外层耗时短于solver wall time。预算口径及严格观测validator容差不因这项精度修复改变。
+
 | 规模 | 周期 | 首个可行解 | 完整返回（含质量阶段） |
 |---|---|---|---|
 | 50 人 | 28–31 天 | ≤ 10 秒 | ≤ 30 秒 |

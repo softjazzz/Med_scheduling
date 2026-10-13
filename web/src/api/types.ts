@@ -349,6 +349,12 @@ export interface AiSession {
   last_user_message_at: string | null;
 }
 
+export interface AiMessagePreview {
+  id: string;
+  model_text: string;
+  expires_at: string;
+}
+
 export interface Proposal {
   id: string;
   ai_session_id: string;
@@ -359,6 +365,8 @@ export interface Proposal {
   quote: string;
   draft: RuleEntry | null;
   preview: { readback: string; description: string; before: string | null; warnings: RuleIssue[] };
+  resolved_entry?: RuleEntry | null;
+  resolved_preview?: Proposal["preview"] | null;
   base_version: number;
   status: "pending" | "accepted" | "accepted_modified" | "rejected" | "stale" | "expired";
   status_text: string;

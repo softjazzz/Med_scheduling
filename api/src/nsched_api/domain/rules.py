@@ -23,6 +23,7 @@ from nsched_api.db import Conn
 from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
 from nsched_api.domain.issue_text import translate
 from nsched_api.domain.ledgers import definitions
+from nsched_api.domain.rule_privacy import hydrate_version
 from nsched_api.errors import ApiError
 
 WARNING_CODES = frozenset(
@@ -228,10 +229,13 @@ def validate_entries(
     return errors, warnings
 
 
-def head_entries(conn: Conn, ward_id: uuid.UUID) -> tuple[int, list[RuleEntry]]:
+def head_entries(
+    conn: Conn, ward_id: uuid.UUID, *, private: bool = False
+) -> tuple[int, list[RuleEntry]]:
     row = conn.execute(
         """
-        SELECT r.version, r.rules FROM rule_set_version r
+        SELECT r.tenant_id, r.ward_id, r.version, r.rules, r.note, r.private_fields, r.public_note
+        FROM rule_set_version r
         JOIN ward w ON w.id = r.ward_id AND w.rule_set_version = r.version
         WHERE r.ward_id = %s
         """,
@@ -239,6 +243,7 @@ def head_entries(conn: Conn, ward_id: uuid.UUID) -> tuple[int, list[RuleEntry]]:
     ).fetchone()
     if row is None:
         return 0, []
+    row = hydrate_version(conn, row, private=private)
     return row["version"], [RuleEntry.model_validate(e) for e in row["rules"]]
 
 

@@ -28,6 +28,7 @@ from nsched_api.domain.rosters import (
     period_dates,
 )
 from nsched_api.domain.snapshot import build
+from nsched_api.domain.wards import lock_config
 from nsched_api.domain.workbench import cell_sources, export_workbook, validation
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
@@ -150,6 +151,7 @@ def adopt_version(
     body: Adopt,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         ensure_planned(period)
         load_version(conn, period_id, version)
@@ -256,6 +258,7 @@ def save_manual_version(
     """A head-nurse edit becomes a new immutable version (S08 AC-02)."""
 
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         ensure_planned(period)
         if period["roster_version"] != body.expected_version:
@@ -341,6 +344,12 @@ def save_manual_version(
             locks=locks,
             created_by=scope.principal.user_id,
             note=body.note,
+            change_authorization={
+                "base_version": period["published_version"],
+                "cells": [{"staff": s, "date": dates[i].isoformat()} for s, i, _code in unlocked],
+            }
+            if unlocked
+            else None,
         )
         moved = move_head(conn, period_id, body.expected_version, version)
         assert moved

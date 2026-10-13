@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -11,6 +12,26 @@ from ortools.sat.python import cp_model
 from nsched_engine.compile import model_builder as model_builder_module
 from nsched_engine.compile.model_builder import ModelBuilder, model_counts
 from nsched_engine.solve import SolveOptions, solve
+
+
+def test_stage_elapsed_encloses_solver_when_coarse_clock_does_not_tick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A short solve can begin and end within one coarse Windows clock tick.
+    monkeypatch.setattr(time, "monotonic", lambda: 100.0)
+    payload = base_problem()
+    payload["rules"] = [rule("hours", "T09", {"target_minutes": 480}, priority="high")]
+    result = solve(
+        validated(payload),
+        SolveOptions(workers=1, seed=0, diagnose=False, capture_trace=True),
+    )
+
+    assert result.publishable
+    assert result.trace is not None
+    assert len(result.stages) == 1
+    call = next(call for call in result.trace.solver_calls if call.phase == "tier")
+    assert call.wall_time_s > 0
+    assert result.stages[0].seconds >= call.wall_time_s
 
 
 def test_stats_v3_names_search_seed_and_keeps_v2_aliases() -> None:

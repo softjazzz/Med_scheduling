@@ -63,7 +63,8 @@ def history_fixture(out: Path) -> str:
     days are left blank.
     """
     rng = random.Random(11)
-    first = date(2026, 6, 1)
+    # A historical import must be strictly in the past, not a future plan.
+    first = date(2025, 6, 1)
     days = [first + timedelta(days=i) for i in range(183)]
     grid: dict[int, list[str]] = {}
     for n in range(1, 31):

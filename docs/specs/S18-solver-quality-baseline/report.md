@@ -9,6 +9,12 @@
 
 ## 1. 交付物
 
+### 2026-10-13：S19提交门禁暴露的阶段计时补修
+
+受控提交engine287 passed/1 failed：30人8-arm机制的high层外部计时短于solver wall time。仓库外原链路串行5次第5次复现，分别为0.156与0.1679924秒；当前Python3.12的monotonic使用GetTickCount64，分辨率15.625ms，超过validator的10ms容差。阶段代码完整包住本层solver，没有发现区间漏包或关联错位。仅替换诊断进程时钟为perf_counter的5次对照通过。
+
+公开solve回归模拟同一粗时钟tick内不跳变，真实求解未模拟：先1 failed/0.80s，外层0、solver0.0097891秒。最小实现仅把质量阶段起止采样改为perf_counter，未改预算时钟、策略、校验容差、历史产物。相关solve观测/实验28项和bundle观测20项通过；最终check.ps1引擎289/API433/Web6+134/harness8全部通过。此前S19失败记录保留，最终受控提交身份查Git。并未恢复200人筛选，也未完成其他结果验证加固；其他统计/预算时钟的系统性评审仍留后续，不夸大为200人质量改善。
+
 | 交付物 | 位置 |
 |---|---|
 | 固化的 200 人完整合成 payload、data seed、生成参数、基线提交和 fingerprint | `docs/results/s18-pressure-200-seed-0.json` |

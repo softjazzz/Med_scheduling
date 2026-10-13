@@ -17,7 +17,7 @@ from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database, trusted
 from nsched_api.domain.config import STAFF_COLUMNS, load_staff
 from nsched_api.domain.rules import ensure_rules_still_valid
-from nsched_api.domain.wards import bump_config_version, site_codes
+from nsched_api.domain.wards import bump_config_version, lock_config, site_codes
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.ids import uuid7
@@ -206,9 +206,9 @@ def create_staff(
     request: Request, scope: WriteScope, key: IdempotencyKey, body: StaffCreate
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         values = body.model_dump(exclude={"code"})
         check_fields(conn, scope.ward_id, values)
-        conn.execute("SELECT 1 FROM ward WHERE id = %s FOR UPDATE", (scope.ward_id,))
         values["code"] = body.code or next_code(conn, scope.ward_id)
         row = insert_staff(conn, scope.tenant_id, scope.ward_id, values)
         bump_config_version(conn, scope.ward_id)
@@ -229,6 +229,7 @@ def patch_staff(
     body: StaffPatch,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         values = body.model_dump(exclude={"expected_version"}, exclude_unset=True)
         nullable = {"employment_start", "employment_end", "target_minutes"}
         for field, value in list(values.items()):
@@ -260,6 +261,7 @@ def archive_staff(
     request: Request, scope: WriteScope, key: IdempotencyKey, staff_id: uuid.UUID, body: Expected
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         row = update_staff(conn, scope.ward_id, staff_id, body.expected_version, {})
         row = conn.execute(
             f"UPDATE staff SET archived_at = now() WHERE id = %s RETURNING {STAFF_COLUMNS}",

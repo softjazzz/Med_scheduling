@@ -22,7 +22,7 @@ Cells = dict[str, list[str]]
 VERSION_COLUMNS = (
     "id, period_id, version, source, parent_version, cells, cell_sources, locks, input_id, "
     "job_id, rule_set_version, config_version, requests_version, hard_violations, publishable, "
-    "note, created_at"
+    "note, created_at, change_authorization"
 )
 
 
@@ -78,6 +78,7 @@ def insert_version(
     locks: list[Any] | None = None,
     created_by: uuid.UUID | None = None,
     note: str | None = None,
+    change_authorization: Mapping[str, Any] | None = None,
 ) -> int:
     """Append the next version of the period (the period row must be locked)."""
     row = conn.execute(
@@ -91,8 +92,9 @@ def insert_version(
         INSERT INTO roster_version
             (id, tenant_id, ward_id, period_id, version, source, parent_version, cells,
              cell_sources, locks, input_id, job_id, rule_set_version, config_version,
-             requests_version, hard_violations, publishable, note, created_by)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             requests_version, hard_violations, publishable, note, created_by,
+             change_authorization)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             uuid7(),
@@ -114,6 +116,7 @@ def insert_version(
             hard_violations == 0,
             note,
             created_by,
+            Jsonb(dict(change_authorization)) if change_authorization is not None else None,
         ),
     )
     return version

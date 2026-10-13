@@ -173,7 +173,7 @@ test('the control port needs the service token and queues prompts with their con
   assert.equal(tokenMatches('Bearer secret', ''), false)
 })
 
-test('the plugin registers exactly the catalog tools and hides all others (AC-17)', async () => {
+test('the plugin restricts tools and injects the current privacy instructions (AC-17, S19)', async () => {
   process.env.NSCHED_BRIDGE_TOKEN = 'tok'
   process.env.NSCHED_API_URL = 'http://127.0.0.1:9'
   process.env.NSCHED_BRIDGE_PORT = '0'
@@ -234,8 +234,20 @@ test('the plugin registers exactly the catalog tools and hides all others (AC-17
     assert.equal(guards[0]({ name: 'bash' }), 'nsched: tool bash is not available')
     assert.equal(guards[0]({ name: 'rule_search' }), undefined)
     const [section, status] = contexts
-    assert.equal(section.text(), INSTRUCTIONS)
-    assert.match(INSTRUCTIONS, /不能直接修改规则/)
+    const injected = section.text()
+    assert.equal(injected, INSTRUCTIONS)
+    assert.match(injected, /不能直接修改规则/)
+    assert.match(injected, /已识别的本科室人员/)
+    assert.match(injected, /〔待确认人员：S001、S002〕/)
+    assert.match(injected, /〔待确认人员组：[a-f0-9]{64}〕/)
+    assert.match(injected, /完整的候选标记作为 query 传给 staff_lookup/)
+    assert.match(injected, /不得猜测或自行选定单人/)
+    assert.match(injected, /保留现有的 reason_sensitive 标记/)
+    assert.match(injected, /私密备注和拒绝理由只在业务侧保存，模型看不到/)
+    assert.match(injected, /不得据此捏造原因/)
+    assert.match(injected, /不要追问疾病或家庭详情/)
+    assert.doesNotMatch(injected, /〔待确认：/)
+    assert.doesNotMatch(injected, /用户消息里的人名已被系统换成代号/)
     assert.equal(status.text({ scope: { session: { id: 'unknown' } } }), '')
   } finally {
     for (const fn of listeners.dispose ?? []) fn()

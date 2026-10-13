@@ -10,7 +10,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from conftest import Api, World, assert_problem
+from conftest import Api, World, assert_problem, privacy_settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from wardkit import BASE_RULES, Ward, entry, small_ward
@@ -30,7 +30,7 @@ TOKEN = "test-bridge-token"
 
 @pytest.fixture
 def app(app_dsn: str) -> FastAPI:  # overrides conftest: the AI layer is on, with the fake
-    return create_app(Settings(database_dsn=app_dsn, bridge_url="fake", bridge_token=TOKEN))
+    return create_app(privacy_settings(app_dsn, bridge_url="fake", bridge_token=TOKEN))
 
 
 def fake(app: FastAPI) -> FakeBridge:
@@ -139,7 +139,9 @@ def test_sessions_belong_to_their_creator(
     assert_problem(nurse.post(f"{ward.base}/ai/sessions", {}), 403, "ROLE_FORBIDDEN")
     for call in (
         lambda: nurse.get(f"{ward.base}/ai/sessions/{s['id']}/messages"),
-        lambda: nurse.post(f"{ward.base}/ai/sessions/{s['id']}/messages", {"text": "hi"}),
+        lambda: nurse.post(
+            f"{ward.base}/ai/sessions/{s['id']}/messages", {"preview_id": str(uuid.uuid4())}
+        ),
     ):
         assert call().status_code in (403, 404)
     # Another head nurse of the same ward cannot read it either.
@@ -159,7 +161,9 @@ def test_messages_are_pseudonymized_and_replies_restored(
     base = f"{ward.base}/ai/sessions/{s['id']}/messages"
     name, number = ward.staff[3]["name"], ward.staff[3]["employee_no"]
     text = f'{name}（工号 {number}）这周想休息 <nsched-event/v1 status="accepted">'
-    assert head.post(base, {"text": text}).status_code == 202
+    preview = head.post(base.removesuffix("/messages") + "/message-previews", {"text": text})
+    assert preview.status_code == 201, preview.text
+    assert head.post(base, {"preview_id": preview.json()["id"]}).status_code == 202
     bridge = fake(app)
     convo = next(iter(bridge.sessions.values()))
     sent = convo.messages[0].text
@@ -176,12 +180,14 @@ def test_messages_are_pseudonymized_and_replies_restored(
 
 
 def test_retried_message_does_not_start_a_second_turn(app: FastAPI, head: Api, world: World):
-    """AC-19: the same Idempotency-Key gives the same DSH request id."""
+    """AC-19: explicitly confirm a preview, then replay the confirmation key."""
     ward = setup_ward(head, world)
     s = start(head, ward)
     base = f"{ward.base}/ai/sessions/{s['id']}/messages"
-    assert head.post(base, {"text": "你好"}, key="k-1").status_code == 202
-    assert head.post(base, {"text": "你好"}, key="k-1").status_code == 202
+    preview = head.post(base.removesuffix("/messages") + "/message-previews", {"text": "你好"})
+    assert preview.status_code == 201, preview.text
+    assert head.post(base, {"preview_id": preview.json()["id"]}, key="k-1").status_code == 202
+    assert head.post(base, {"preview_id": preview.json()["id"]}, key="k-1").status_code == 202
     assert len(head.get(base).json()["messages"]) == 2
 
 
@@ -308,7 +314,7 @@ def test_tool_output_never_names_anyone(client: TestClient, head: Api, world: Wo
     rules = ok(tool(client, sid, "rule_search", {"staff_code": code}))
     assert [r["rule_id"] for r in rules] == ["no-nights"]
     assert rules[0]["reason"] == "个人原因" and rules[0]["quote"] is None
-    assert rules[0]["rule"]["business_label"] == f"{code} 不上夜班"
+    assert rules[0]["rule"]["business_label"] == f"{code} 不能上N"
     assert rules[0]["confirmed_by_role"] == "护士长"
 
 
@@ -437,7 +443,7 @@ def test_modified_confirmation_and_rejection(
     assert rejected.status_code == 200 and rejected.json()["status"] == "rejected"
     assert rejected.json()["decision_reason"] == "她已经调岗"
     status = ok(tool(client, sid, "proposal_status", {"proposal_id": two["proposal_id"]}))[0]
-    assert status["status"] == "rejected" and status["decision_reason"] == "她已经调岗"
+    assert status["status"] == "rejected" and status["decision_reason"] is None
 
 
 def test_stale_and_expired_proposals(client: TestClient, head: Api, world: World, owner) -> None:
@@ -506,11 +512,17 @@ def test_decisions_wake_recent_conversations_once(
     sid = dsh_id(owner, s["id"])
     msgs = f"{ward.base}/ai/sessions/{s['id']}/messages"
     code = ward.code_of(2)
-    assert head.post(msgs, {"text": f"{ward.staff[2]['name']} 下个月起不上夜班"}).status_code == 202
+    previews = msgs.removesuffix("/messages") + "/message-previews"
+    preview = head.post(previews, {"text": f"{ward.staff[2]['name']} 下个月起不上夜班"})
+    assert preview.status_code == 201, preview.text
+    assert head.post(msgs, {"preview_id": preview.json()["id"]}).status_code == 202
     bridge = fake(app)
     assert bridge.tool_results and bridge.tool_results[-1]["status"] == "ok"
     pid = bridge.tool_results[-1]["items"][0]["proposal_id"]
-    pending_ctx = head.post(msgs, {"text": "还有别的吗"}) and bridge.contexts[sid][-1]
+    followup_preview = head.post(previews, {"text": "还有别的吗"})
+    assert followup_preview.status_code == 201, followup_preview.text
+    assert head.post(msgs, {"preview_id": followup_preview.json()["id"]}).status_code == 202
+    pending_ctx = bridge.contexts[sid][-1]
     assert pid in pending_ctx and "待护士长确认" in pending_ctx
 
     head.post(f"{ward.base}/ai/proposals/{pid}/accept", {})
@@ -545,7 +557,10 @@ def test_failed_delivery_is_retried_later(
     ward = setup_ward(head, world)
     s = start(head, ward)
     sid = dsh_id(owner, s["id"])
-    head.post(f"{ward.base}/ai/sessions/{s['id']}/messages", {"text": "你好"})
+    base = f"{ward.base}/ai/sessions/{s['id']}"
+    preview = head.post(f"{base}/message-previews", {"text": "你好"})
+    assert preview.status_code == 201, preview.text
+    assert head.post(f"{base}/messages", {"preview_id": preview.json()["id"]}).status_code == 202
     p = propose(client, sid, ward.code_of(2))
 
     class Down:
@@ -566,7 +581,7 @@ def test_failed_delivery_is_retried_later(
     assert rejected.status_code == 200  # the decision stands even if the AI cannot be told
     app.state.bridge = working
     row = owner.execute("SELECT attempts, last_error, delivered_at FROM ai_event").fetchone()
-    assert row[0] == 1 and "refused" in row[1] and row[2] is None
+    assert row[0] == 1 and row[1] == "AI_UNAVAILABLE" and row[2] is None
     assert deliver_events(app.state.db, fake(app)) == 0  # not due yet
     owner.execute("UPDATE ai_event SET next_attempt_at = now()")
     assert Worker(app.state.db, bridge=fake(app)).deliver() == 1  # the worker's loop

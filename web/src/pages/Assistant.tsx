@@ -1,6 +1,7 @@
 // AI assistant: conversations and rule-change proposals (S05 AC-20). The server
 // pseudonymizes what goes to the model and restores names in what comes back; this
-// page only shows it. Nothing here writes rules except confirming a proposal.
+// page only shows it. S19 requires a server preview before sending any model text.
+// Nothing here writes rules except confirming a proposal.
 
 import { PlusOutlined, SendOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Card, Empty, Input, List, Modal, Select, Space, Spin, Tag, Typography } from "antd";
@@ -9,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type {
   AiConversation,
+  AiMessagePreview,
   AiSession,
   Proposal,
   RuleEntry,
@@ -42,6 +44,10 @@ function ProposalCard(props: {
 }) {
   const p = props.proposal;
   const pending = p.status === "pending";
+  const accepted = p.status === "accepted" || p.status === "accepted_modified";
+  const preview = accepted && p.resolved_preview ? p.resolved_preview : p.preview;
+  const entry = accepted && p.resolved_preview ? p.resolved_entry : p.draft;
+  const historical = p.status === "accepted_modified" && !p.resolved_preview;
   return (
     <Card
       size="small"
@@ -72,23 +78,24 @@ function ProposalCard(props: {
           : undefined
       }
     >
-      <div className="proposal-readback">{p.preview.readback}</div>
-      <div className="muted">{p.preview.description}</div>
-      {p.preview.before && <div className="muted">原来：{p.preview.before}</div>}
+      {historical && <Alert type="warning" title="历史原提议；实际采用版本请查看规则历史" />}
+      <div className="proposal-readback">{preview.readback}</div>
+      <div className="muted">{preview.description}</div>
+      {preview.before && <div className="muted">原来：{preview.before}</div>}
       <div className="muted">
         原话：“{p.quote}”（{ORIGIN_TEXT[p.origin] ?? p.origin}）
       </div>
-      {p.draft?.meta.valid_from || p.draft?.meta.valid_until ? (
+      {entry?.meta.valid_from || entry?.meta.valid_until ? (
         <div className="muted">
-          有效期：{p.draft.meta.valid_from ?? "现在"} 至 {p.draft.meta.valid_until ?? "长期"}
+          有效期：{entry.meta.valid_from ?? "现在"} 至 {entry.meta.valid_until ?? "长期"}
         </div>
       ) : null}
-      {p.preview.warnings.length > 0 && (
+      {preview.warnings.length > 0 && (
         <Alert
           className="mt"
           type="warning"
           showIcon
-          title={p.preview.warnings.map((w) => w.message).join("；")}
+          title={preview.warnings.map((w) => w.message).join("；")}
         />
       )}
       {p.decision_reason && <div className="mt">理由：{p.decision_reason}</div>}
@@ -116,15 +123,31 @@ export function Assistant() {
   const [current, setCurrent] = useState<string | null>(null);
   const [convo, setConvo] = useState<AiConversation | null>(null);
   const [text, setText] = useState("");
+  const [privateNote, setPrivateNote] = useState("");
   const [sending, setSending] = useState(false);
+  const [preview, setPreview] = useState<(AiMessagePreview & { sessionId: string }) | null>(null);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [modifying, setModifying] = useState<Proposal | null>(null);
   const [rejecting, setRejecting] = useState<Proposal | null>(null);
   const [reason, setReason] = useState("");
   const [disabled, setDisabled] = useState(false);
+  const requestGeneration = useRef(0);
   const bottom = useRef<HTMLDivElement>(null);
   const sessions = sessionsQ.data ?? [];
   const active = current ?? sessions[0]?.id ?? null;
+
+  // The app keys this page by ward. Unmount/context changes invalidate responses
+  // still in flight; an automatically created session within a preview does not.
+  useEffect(() => () => { requestGeneration.current += 1; }, [base]);
+
+  const selectSession = (id: string) => {
+    if (sending || id === active) return;
+    requestGeneration.current += 1;
+    setPreview(null);
+    setText("");
+    setPrivateNote("");
+    setCurrent(id);
+  };
 
   const loadConvo = useCallback(async (id: string | null = active) => {
     if (!id) return;
@@ -157,36 +180,75 @@ export function Assistant() {
   };
 
   const newSession = async () => {
+    if (sending) return;
+    const generation = ++requestGeneration.current;
+    setPreview(null);
+    setSending(true);
     try {
       const created = await api.post<AiSession>(`${base}/ai/sessions`);
+      if (generation !== requestGeneration.current) return;
       await sessionsQ.reload();
+      if (generation !== requestGeneration.current) return;
+      setText("");
+      setPrivateNote("");
       setCurrent(created.id);
     } catch (err) {
+      if (generation !== requestGeneration.current) return;
       if (err instanceof ApiError && err.status === 503) setDisabled(true);
       message.error(errorText(err));
+    } finally {
+      if (generation === requestGeneration.current) setSending(false);
     }
   };
 
-  const send = async () => {
+  const preparePreview = async () => {
     const value = text.trim();
-    if (!value) return;
+    if (!value || sending) return;
+    const generation = ++requestGeneration.current;
     setSending(true);
     try {
       let target = active;
       if (!target) {
         const created = await api.post<AiSession>(`${base}/ai/sessions`);
+        if (generation !== requestGeneration.current) return;
         target = created.id;
         setCurrent(target);
       }
-      await api.post(`${base}/ai/sessions/${target}/messages`, { text: value });
-      setText("");
-      // ``target`` may be a session created just now, newer than ``loadConvo``'s closure.
-      await Promise.all([sessionsQ.reload(), loadConvo(target), proposalsQ.reload()]);
-      window.dispatchEvent(new Event("nsched:proposals-changed"));
+      const created = await api.post<AiMessagePreview>(`${base}/ai/sessions/${target}/message-previews`, {
+        text: value,
+        private_note: privateNote.trim() || null,
+      });
+      if (generation !== requestGeneration.current) return;
+      setPreview({ ...created, sessionId: target });
+      await sessionsQ.reload();
     } catch (err) {
+      if (generation !== requestGeneration.current) return;
       message.error(errorText(err));
     } finally {
-      setSending(false);
+      if (generation === requestGeneration.current) setSending(false);
+    }
+  };
+
+  const confirmPreview = async () => {
+    if (!preview || sending) return;
+    const generation = ++requestGeneration.current;
+    setSending(true);
+    try {
+      await api.post(`${base}/ai/sessions/${preview.sessionId}/messages`, { preview_id: preview.id });
+      if (generation !== requestGeneration.current) return;
+      setText("");
+      setPrivateNote("");
+      setPreview(null);
+      await Promise.all([sessionsQ.reload(), loadConvo(preview.sessionId), proposalsQ.reload()]);
+      window.dispatchEvent(new Event("nsched:proposals-changed"));
+    } catch (err) {
+      if (generation !== requestGeneration.current) return;
+      if (err instanceof ApiError && (err.code === "AI_PREVIEW_EXPIRED" || err.code === "AI_SESSION_PRIVACY_UPGRADE_REQUIRED")) {
+        setPreview(null);
+      }
+      message.error(errorText(err));
+    } finally {
+      if (generation === requestGeneration.current) setSending(false);
     }
   };
 
@@ -262,14 +324,15 @@ export function Assistant() {
       ) : (
         <div className="assistant-layout">
           <div className="assistant-sessions">
-            <Button block icon={<PlusOutlined />} onClick={() => void newSession()} className="mb">
+            <Button block icon={<PlusOutlined />} disabled={sending} onClick={() => void newSession()} className="mb">
               新对话
             </Button>
             <Select
               className="assistant-session-select"
               value={active ?? undefined}
               placeholder="还没有对话"
-              onChange={(id: string) => setCurrent(id)}
+              disabled={sending}
+              onChange={selectSession}
               options={sessions.map((s) => ({ value: s.id, label: s.title ?? "新对话" }))}
               aria-label="选择对话"
             />
@@ -281,7 +344,8 @@ export function Assistant() {
               renderItem={(s) => (
                 <List.Item
                   className={s.id === active ? "active" : undefined}
-                  onClick={() => setCurrent(s.id)}
+                  aria-disabled={sending}
+                  onClick={() => selectSession(s.id)}
                 >
                   <Typography.Text ellipsis>{s.title ?? "新对话"}</Typography.Text>
                 </List.Item>
@@ -321,24 +385,44 @@ export function Assistant() {
               )}
               <div ref={bottom} />
             </div>
+            <Typography.Text type="secondary">排班指令（将发送给 AI，请勿填写敏感原因）</Typography.Text>
             <div className="assistant-input">
               <Input.TextArea
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setPreview(null);
+                }}
                 onPressEnter={(e) => {
                   if (!e.shiftKey) {
                     e.preventDefault();
-                    void send();
+                    void preparePreview();
                   }
                 }}
                 maxLength={2000}
                 autoSize={{ minRows: 1, maxRows: 5 }}
-                placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+                placeholder="仅写排班指令，Enter 预览，Shift+Enter 换行"
                 aria-label="消息"
+                disabled={sending}
               />
-              <Button type="primary" icon={<SendOutlined />} loading={sending} onClick={() => void send()}>
-                发送
+              <Button type="primary" icon={<SendOutlined />} aria-label="预览发送内容" disabled={!text.trim()} loading={sending} onClick={() => void preparePreview()}>
+                预览发送内容
               </Button>
+            </div>
+            <div className="mt">
+              <Typography.Text type="secondary">私密备注（仅在业务侧加密留存，不发送给 AI）</Typography.Text>
+              <Input.TextArea
+                value={privateNote}
+                onChange={(e) => {
+                  setPrivateNote(e.target.value);
+                  setPreview(null);
+                }}
+                disabled={sending}
+                maxLength={2000}
+                autoSize={{ minRows: 1, maxRows: 4 }}
+                aria-label="私密备注（不发送给 AI）"
+                placeholder="可选；健康、家庭等私密原因请只填写在此处"
+              />
             </div>
             {elsewhere.length > 0 && (
               <div className="mt">
@@ -351,6 +435,32 @@ export function Assistant() {
           </div>
         </div>
       )}
+
+      <Modal
+        open={preview !== null}
+        title="确认发送给 AI 的内容"
+        onCancel={() => { if (!sending) setPreview(null); }}
+        closable={!sending}
+        keyboard={!sending}
+        maskClosable={!sending}
+        footer={[
+          <Button key="cancel" disabled={sending} onClick={() => setPreview(null)}>取消</Button>,
+          <Button key="edit" disabled={sending} onClick={() => setPreview(null)}>返回修改</Button>,
+          <Button key="confirm" type="primary" loading={sending} onClick={() => void confirmPreview()}>确认发送</Button>,
+        ]}
+        destroyOnHidden
+      >
+        <Alert
+          type="warning"
+          showIcon
+          title="请逐字检查以下实际发送内容"
+          description="本科室人员已代号化。请移除患者、外科室人员的姓名，以及疾病、孕期、家庭等敏感原因；系统不能自动识别所有敏感信息。"
+        />
+        <Typography.Paragraph className="mt" aria-label="实际发送内容" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {preview?.model_text}
+        </Typography.Paragraph>
+        <Typography.Text type="secondary">预览有效至 {preview ? new Date(preview.expires_at).toLocaleTimeString("zh-CN") : ""}；修改内容后须重新预览。</Typography.Text>
+      </Modal>
 
       <Modal
         open={rejecting !== null}
@@ -371,7 +481,7 @@ export function Assistant() {
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           maxLength={200}
-          placeholder="理由（可选），AI 助手会据此调整"
+          placeholder="私密拒绝理由（可选，仅业务侧留存）"
           aria-label="拒绝理由"
         />
       </Modal>

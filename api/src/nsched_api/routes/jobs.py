@@ -14,6 +14,7 @@ from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.publishing import changes_between
 from nsched_api.domain.rosters import load_version
+from nsched_api.domain.wards import lock_config
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.jobs import JOB_COLUMNS, create_job, job_out, load_job, load_result
@@ -45,6 +46,7 @@ def start_job(
     body: JobCreate,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         row = create_job(
             conn,

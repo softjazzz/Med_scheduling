@@ -403,7 +403,8 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         )
     stages: list[StageResult] = []
     for position, (tier, objective) in enumerate(tiers):
-        started = time.monotonic()
+        # Windows monotonic() can have a 15.625ms tick on Python 3.12.
+        started = time.perf_counter()
         model.clear_hints()
         tier_hint_source: HintSource = "none"
         if options.hint_mode != "none":
@@ -463,7 +464,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
                     ),
                 )
             )
-        stages.append(StageResult(tier, achieved, bound, proven, time.monotonic() - started))
+        stages.append(StageResult(tier, achieved, bound, proven, time.perf_counter() - started))
         if options.capture_trace:
             snapshots.append(
                 _solution_snapshot(

@@ -26,7 +26,7 @@ def test_compound_surnames() -> None:
 def test_names_numbers_and_unique_addresses_become_codes() -> None:
     text = "刘小红和王建国下周不上夜班，工号E003也是，欧阳老师同意，陈姐知道"
     assert P.outbound(text) == "S001和S003下周不上夜班，工号S003也是，S004同意，S006知道"
-    assert P.outbound("老王") == "〔待确认：老王〕"  # 王建国 and 王建
+    assert P.outbound("老王") == "〔待确认人员：S003、S007〕"  # 王建国 and 王建
 
 
 def test_longest_match_wins() -> None:
@@ -38,8 +38,8 @@ def test_longest_match_wins() -> None:
 
 
 def test_shared_addresses_are_marked_for_confirmation() -> None:
-    assert P.outbound("小刘明天上白班") == "〔待确认：小刘〕明天上白班"
-    assert P.outbound("刘老师") == "〔待确认：刘老师〕"
+    assert P.outbound("小刘明天上白班") == "〔待确认人员：S001、S002〕明天上白班"
+    assert P.outbound("刘老师") == "〔待确认人员：S001、S002〕"
 
 
 def test_common_words_are_not_people() -> None:
@@ -66,3 +66,13 @@ def test_replies_restore_names() -> None:
 def test_leak_check() -> None:
     assert P.leaks("S001 和 S003") == []
     assert P.leaks("刘小红、E002、E0021") == ["E002", "刘小红"]
+
+
+def test_duplicate_full_names_require_candidate_codes_without_leaking_the_name() -> None:
+    """S19 AC-06: full names do not silently choose the last registered person."""
+    people = [Person("S101", "合成同名甲", "TEST101"), Person("S102", "合成同名甲", "TEST102")]
+    pseudo = Pseudonymizer(people)
+    assert pseudo.outbound("合成同名甲明天休息") == "〔待确认人员：S101、S102〕明天休息"
+    assert pseudo.outbound("TEST101明天休息") == "S101明天休息"
+    assert pseudo.outbound("S102明天休息") == "S102明天休息"
+    assert pseudo.leaks(pseudo.outbound("合成同名甲明天休息")) == []

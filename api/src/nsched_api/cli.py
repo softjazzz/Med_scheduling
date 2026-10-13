@@ -85,8 +85,9 @@ def seed_demo(conn: Conn, n_staff: int, template: str, seed: int) -> dict:
     seeded = [RuleEntry.model_validate(e) for e in t["rules"]]
     entries = [e.model_dump(mode="json") for e in stamp(seeded, [], str(head), datetime.now(UTC))]
     conn.execute(
-        "INSERT INTO rule_set_version (tenant_id, ward_id, version, rules, note, created_by) "
-        "VALUES (%s, %s, 1, %s, %s, %s)",
+        "INSERT INTO rule_set_version "
+        "(tenant_id, ward_id, version, rules, note, created_by, public_note) "
+        "VALUES (%s, %s, 1, %s, %s, %s, true)",
         (tenant, ward, Jsonb(entries), f"套用模板：{t['name']}", head),
     )
     conn.execute("UPDATE ward SET rule_set_version = 1, config_version = 1 WHERE id = %s", (ward,))

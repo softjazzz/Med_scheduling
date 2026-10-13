@@ -17,9 +17,11 @@ from nsched_api import errors
 from nsched_api.ai.bridge import FakeBridge, make_bridge
 from nsched_api.ai.gateway import call_tool
 from nsched_api.db import Database
+from nsched_api.privacy_crypto import PrivacyCipher
 from nsched_api.routes import (
     ai,
     ai_internal,
+    ai_previews,
     history,
     jobs,
     ledgers,
@@ -64,7 +66,14 @@ class TraceMiddleware:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
-    db = Database(settings.database_dsn, settings.pool_min, settings.pool_max)
+    db = Database(
+        settings.database_dsn,
+        settings.pool_min,
+        settings.pool_max,
+        privacy=PrivacyCipher(
+            active_key_id=settings.privacy_active_key_id, keys=settings.privacy_keys
+        ),
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -99,6 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         publishing,
         history,
         ai,
+        ai_previews,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     app.include_router(ai_internal.router, prefix=ai_internal.PREFIX)

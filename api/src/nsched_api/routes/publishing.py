@@ -23,6 +23,7 @@ from nsched_api.domain.rosters import (
     period_dates,
 )
 from nsched_api.domain.snapshot import build
+from nsched_api.domain.wards import lock_config
 from nsched_api.domain.workbench import validation
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
@@ -101,6 +102,7 @@ def publish_version(
     request: Request, scope: WriteScope, key: IdempotencyKey, period_id: uuid.UUID, body: Publish
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         ensure_planned(period)
         version = body.version or period["roster_version"]
@@ -140,6 +142,7 @@ def start_repair(
     """Record the absence as leave and start a minimal-change repair (S10 AC-07)."""
 
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         ensure_planned(period)
         published = _published(period, body.expected_version)
@@ -272,6 +275,7 @@ def execute_swap(
     """Head nurse executes an agreed swap: re-check, new version, publish (AC-14)."""
 
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         ensure_planned(period)
         published = _published(period, body.expected_version)
@@ -330,6 +334,13 @@ def execute_swap(
             locks=base["locks"],
             created_by=scope.principal.user_id,
             note=body.note,
+            change_authorization={
+                "base_version": published,
+                "cells": [
+                    {"staff": staff, "date": body.date.isoformat()}
+                    for staff in (body.staff_a, body.staff_b)
+                ],
+            },
         )
         assert move_head(conn, period_id, published, version)
         period = load_period(conn, scope.ward_id, period_id)

@@ -44,10 +44,7 @@ const TRI = [
   { value: "no", label: "不计入" },
 ];
 
-interface Segment {
-  start: string;
-  end: string;
-}
+type Segment = ShiftType["segments"][number];
 
 interface Draft {
   id: string | null;
@@ -88,7 +85,7 @@ function draftOf(s: ShiftType | null): Draft {
       display_name: "",
       color: "#4096ff",
       state: "work",
-      segments: [{ start: "08:00", end: "16:00" }],
+      segments: [{ start: "08:00", end: "16:00", day_offset: 0 }],
       paid_minutes: 480,
       paidTouched: false,
       tags: [],
@@ -105,7 +102,7 @@ function draftOf(s: ShiftType | null): Draft {
     display_name: s.display_name,
     color: s.color,
     state: s.state,
-    segments: s.segments.map((g) => ({ start: g.start, end: g.end })),
+    segments: s.segments.map((g) => ({ ...g })),
     paid_minutes: s.paid_minutes,
     paidTouched: true,
     tags: s.tags,
@@ -247,7 +244,7 @@ export function ShiftTypes() {
           { title: "类型", render: (_, s) => STATE_TEXT[s.state] },
           {
             title: "时段",
-            render: (_, s) => s.segments.map((g) => `${g.start}–${g.end}`).join("，") || "—",
+            render: (_, s) => s.segments.map((g) => `${g.day_offset === 1 ? "次日" : ""}${g.start}–${g.end}`).join("，") || "—",
           },
           { title: "计入工时(时)", render: (_, s) => hours(s.paid_minutes) },
           { title: "属性", render: (_, s) => s.tags.map((t) => <Tag key={t}>{TAG_OPTIONS.find((o) => o.value === t)?.label ?? t}</Tag>) },
@@ -321,10 +318,19 @@ export function ShiftTypes() {
               />
             </Form.Item>
             {draft.state === "work" && (
-              <Form.Item label="时段（结束早于开始表示跨零点；两头班加两个时段）" {...field("segments")}>
+              <Form.Item label="时段（选择开始日；结束早于开始表示跨零点；两头班加两个时段）" {...field("segments")}>
                 <Space direction="vertical">
                   {draft.segments.map((seg, i) => (
-                    <Space key={i}>
+                    <Space key={i} wrap>
+                      <Radio.Group
+                        value={seg.day_offset}
+                        options={[{ value: 0, label: "当天" }, { value: 1, label: "次日" }]}
+                        onChange={(event) => set({ segments: draft.segments.map((x, j) => (j === i ? { ...x, day_offset: event.target.value as number } : x)) })}
+                        aria-label={`时段${i + 1}开始日期`}
+                        optionType="button"
+                        buttonStyle="solid"
+                        size="small"
+                      />
                       <TimePicker
                         format="HH:mm"
                         minuteStep={5}
@@ -352,7 +358,7 @@ export function ShiftTypes() {
                       )}
                     </Space>
                   ))}
-                  <Button size="small" icon={<PlusOutlined />} onClick={() => set({ segments: [...draft.segments, { start: "16:00", end: "20:00" }] })}>
+                  <Button size="small" icon={<PlusOutlined />} onClick={() => set({ segments: [...draft.segments, { start: "16:00", end: "20:00", day_offset: 0 }] })}>
                     再加一个时段
                   </Button>
                 </Space>
