@@ -2,16 +2,16 @@
 
 执行日期：2026-10-14。设计/审核：Claude；实现/集成：Codex；三个编码子代理按用户指定使用 gpt-5.6-sol / medium。
 
-依据：[修订 2 任务书](../../plans/2026-10-13-s18-step1-measurement.md)。本报告为实现阶段交回记录，仅记录已发生的事实。生产默认值未改变；200 人质量问题尚未解决。本轮不启动原 5×5，不推送。
+依据：[修订 2 任务书](../../plans/2026-10-13-s18-step1-measurement.md)。实现及正式测量交付记录；完整逐次数据、七份取舍表和子求解器统计见[数据附表](step1-measurement-data-2026-10-14.md)。生产默认值未改变；200 人质量问题尚未解决。本轮不启动原 5×5，不推送。
 
 ## 1. 状态与验收对照
 
 | 项目 | 验收 | 当前状态 |
 |---|---|---|
-| A：目标观测 v2 | AC-18 | 实现及聚焦兼容回归通过，完整门禁待运行 |
-| B：缩放输入与供需审计 | AC-19 | 实现及最终集成回归通过；15 份正式产物尚未冻结 |
-| C：独立次数松弛与投影交叉验证 | AC-20 | 模型/独立校验/投影及状态分支验收通过；正式结果未运行 |
-| M2→M1→M0→C 正式实验 | AC-19、20 | 未运行，等待实现门禁与提交 |
+| A：目标观测 v2 | AC-18 | 实现提交 e92615b 的完整门禁通过；正式数据保留三次报告偏高 |
+| B：缩放输入与供需审计 | AC-19 | 15 份审计及 30 次观测已冻结，严格目录校验通过 |
+| C：独立次数松弛与投影交叉验证 | AC-20 | 七份正式结果已冻结；预算硬墙钟偏差待 Claude 审核，不能宣称无偏差验收 |
+| M2→M1→M0→C 正式实验 | AC-19、20 | 第一批中断保留；另行预注册第二批完整采集且 validator 通过；完整门禁见本报告末节 |
 
 ## 2. 实际红绿记录
 
@@ -124,13 +124,13 @@ uv run pytest tests/test_workbench_api.py::test_validation_is_fast_at_100_staff 
 
 ## 5. 未完成项与清理
 
-本批按 executing-plans 的批次复核要求，停在 A/B/C 实现阶段，交回 Claude 复核后再开展正式实验。M2/M1/M0 的跨种子分布、距松弛下界差距、正式取舍表、CP-SAT 报告偏差频率及结果提交均未完成；实现验收不能替代这些结果。
+历史阶段点：实现提交前曾停止实验等待 Claude 复核；这不是原任务书规定的额外关卡。用户明确要求继续完成实验与结果交付后，本轮按下述记录完成采集；该历史暂停不再阻止执行。
 
 本报告按仓库要求在每次完整门禁启动前冻结，不预填最终门禁数量。完整门禁与实现提交由 `tools/commit-checked.sh -F <仓库外消息文件>` 绑定；只有该脚本成功生成的本批实现提交，才是该版本完整门禁通过的凭据。首轮失败日志保留在本机 `C:\Users\Coldplay\AppData\Local\Temp\nsched-step1-20261014-check.log`；第二轮使用同目录 `nsched-step1-20261014-check-2.log`，不覆盖首轮。最终提交号及门禁摘要由本轮交付消息补充，不以早期聚焦测试冒充。
 
 已有 results 冻结文件无改动。没有为本轮手动启动服务或数据库；测试与求解统一串行排队。F 盘与 DSH-Ubuntu 可访问；不接触 5432、不读取密钥目录、不推送。完整门禁会自行使用临时 PostgreSQL 实例及浏览器验收服务，按原工具清理。
 
-下一批可执行入口（这里只提供命令，**本批没有运行**）：
+原批次执行入口（本轮已运行，禁止在已存在目录重跑）：
 
 ```powershell
 $env:PATH = "$env:APPDATA\Python\Python311\Scripts;$env:PATH"
@@ -139,4 +139,53 @@ uv run --project engine python tools/bench/s18_measurement.py run --source-commi
 uv run --project engine python tools/bench/s18_measurement.py validate --out-dir docs/results/s18-step1-measurement-20261013
 ```
 
-运行前确认 Claude 已复核、HEAD 是约定实现提交、工作区干净、输出目录不存在；之后停止其他 CPU 密集任务和仓库编辑。发生中断不得清空目录重跑，保留 incomplete，另行注册新批次。
+运行时绑定实现提交 e92615b，停止本项目其他 CPU 密集任务和仓库编辑。发生中断不清空目录，保留 incomplete；第二批采用独立预注册，见下。
+
+## 6. 正式实验结果（2026-10-14）
+
+实现提交：`e92615b4b97cf48f54109c5f14841ca9e2b927d6`。该提交第二轮完整门禁实际为 engine 540 passed / 682.68s、API 434 passed / 265.25s、Web 6 单测及 134 浏览器检查、harness 8 项，类型/格式/构建通过；前述首轮 API 性能失败记录保留，不推断根因。
+
+第一批目录 `docs/results/s18-step1-measurement-20261013/` 在 M2/M1 各十份结果落盘后执行会话退出，退出码 1073807364，无 Python traceback；实际原因未知。manifest 保持 incomplete，M0/C 无落盘结果（不能断言 M0 从未开始）。只读 validate 返回 incomplete、退出码 0，全部原始字节未改。
+
+随后按任务书的中断处理要求，在执行前新增[第二批注册](../../plans/2026-10-14-s18-measurement-batch2.md)，完整重做 M2→M1→M0→C，不选择性只重跑失败种子。来源实现与所有控制不变，仅改新输出目录和执行承载方式。第二批目录 `docs/results/s18-step1-measurement-20261014-batch2/`，最终 CLI 输出 `completion_status: complete`，完整目录 validator 前后两次通过，进程退出且 stderr 为空。第一批与第二批不混合统计。
+
+### 6.1 已确认事实
+
+- 50 人：10/10 可发布，1 optimal、9 time_limit；100 人：10/10 可发布，均 time_limit。两组工时罚分全部为 0。
+- 200 人：7/10 可发布且均 time_limit；search seed 4、7、9 为 unknown。三次失败同样冻结，不能从质量分布里消失，也不能记成零罚分。
+- 200 人成功七份的工时罚分最小/中位/最大为 **53,682 / 73,966 / 141,584 分钟**；次数层工时下界已证为 **21,321**，差距 **32,361 / 52,645 / 120,263**。high 为 **54,342 / 74,686 / 142,424**，距已证明的 high 下界 **21,381** 差 **32,961 / 53,305 / 121,043**。
+- 夜班实际极差中位数 7、周末极差中位数 7；normal 加权目标中位数 202。只统计成功七份，不能冒充全部十次的质量表现。
+- 200 人建模时间 1.922–7.516 秒，不是旧版几百秒统计开销重现。三次 unknown 的引擎总耗时 34.594–34.812 秒，不能描述成“搜索完整 60 秒仍无解”；实际预算分配与调用状态见原始 telemetry。成功结果 engine 总耗时最高 63.453 秒，60 秒不是硬进程终止保证。
+- 七份次数模型均证明工时下界；200 人 seed 2/3/4 的 high 未证明最优，分别保留 [20,452,21,431]、[11,859,12,215]、[17,665,17,725] 的 bound/最好值范围。
+- 54 次质量调用中，49 次有可比较的返回解目标：46 一致、3 报告偏高（3/49≈6.12%），0 报告偏低；5 次 UNKNOWN 无可比较目标。偏高全在 200 人 high 层：种子 2 差 8,531（graph_cst_lns）、种子 3 差 5,280（rnd_var_lns）、种子 5 差 7,866（graph_cst_lns）。该层有返回解的 5 次中 3 次偏高。完整 solution_info 在附表，按首项归类不是对子求解器因果归责。
+- 独立班表校验通过；返回解重算目标与 solver measures/checker 一致。上面的 response 偏差没有被用来覆盖实际质量。旧批差 619 缺少这些观测，仍不能倒推成同一原因。
+
+### 6.2 解释边界及偏离任务书
+
+1. 输入本身使工时罚分至少为 21,321，不可能要求归零；除此之外的松弛 gap 包含被松弛掉的按天约束与搜索未优化部分，**不能全部归为可消除的搜索损失**。本轮不证明 OR-Tools 缺陷，不决定分解方案或生产策略。
+2. 所有 200 人取舍表均有预算截止后的 not_run；50/100 人完整表各为 63 OPTIMAL、1 INFEASIBLE、6 implied_infeasible。未证优格只报告界，未运行不补零；次数层可行不保证完整班表可行。
+3. **C 总墙钟 3,606.035 秒，超过任务书 3,600 秒约 6.035 秒。** 参数始终为单输入 600/单调用 60/总控 3600，没有增加限时。实现截止后仍逐格 publish 未运行状态、计算摘要及写盘，调用方还做验证和哈希；计时包含这些尾部操作。缺少完整尾部时间轨迹，不能精确归因每一秒，也不能据 validator 通过就称硬墙钟达标。AC-20 的严格预算口径保留待审核，不改容差、不篡改结果、不追加补跑。
+4. 发生一次执行会话中断，原始批次永久保留；第二批独立注册后重做全部序列，增加了总执行工作量，但没有扩大单批控制。原任务书指定目录保留第一批，第二批使用新目录。第二批注册是运行前的文档变更，实验仍绑定已提交实现；实验期间没有人工修改仓库。
+5. 本机不是专用隔离性能环境，未控制其他项目/系统负载，不能将本轮与历史批次的数值变化当作策略因果效果。未并行启动本项目测试或其他求解。
+
+### 6.3 实际运行命令与交付验证
+
+```powershell
+# 第一批：上述 uv run ... run，目录为 s18-step1-measurement-20261013
+uv run --project engine python tools/bench/s18_measurement.py validate --out-dir docs/results/s18-step1-measurement-20261013
+# 返回 incomplete，已有文件有效；不是完整实验通过
+
+# 第二批：由 Start-Process -WindowStyle Hidden 承载此同一已提交 CLI
+engine/.venv/Scripts/python.exe -u tools/bench/s18_measurement.py run --source-commit e92615b4b97cf48f54109c5f14841ca9e2b927d6 --out-dir docs/results/s18-step1-measurement-20261014-batch2
+# 最终输出 completion_status: complete；内部调用严格目录 validator 两次
+```
+
+第二批原始 stdout/stderr 在本机 `C:\Users\Coldplay\AppData\Local\Temp\nsched-step1-batch2-20261014.stdout.log` / `.stderr.log`（stderr 为空）。新冻结保护沿用已批准的公开 `validate_measurement_directory()` 和文件字节合同；针对已经产生的真实数据新增保护，不声称新的生产行为红绿修复。本次不改引擎或 bench 实现。完整结果提交门禁启动前冻结文档，不预写未执行的通过记录；最终提交和门禁摘要由受控脚本输出及交付消息确认。
+
+冻结保护实际记录：`uv run --project engine pytest engine/tests/bench/test_s18_measurement_results.py -q` 首次 **1 failed、1 passed / 159.25s**；失败是新增测试把无前缀摘要与 manifest 的 `sha256:` 字符串直接比较，完整第二批公开目录验证测试已通过。仅修正测试摘要表示，原样逐字节比较未放宽；同文件的 `::test_interrupted_measurement_preserves_twenty_results_and_original_bytes -q` **1 passed / 1.05s**。Ruff check 通过；format check 提示一处排版后由 Ruff format 修正，完整门禁再次覆盖。没有修改任何原始 JSON，也没有为测试制造生产缺陷红灯。
+
+验收对照：`test_interrupted_measurement_preserves_twenty_results_and_original_bytes` 保护第一批20份及原manifest/全部文件哈希；`test_complete_measurement_validates_all_results_without_hiding_failures_or_overrun` 经公开独立校验验证第二批全部45份载荷，保护30次顺序/3次失败、7份次数结果、工时和high中位数、3次目标偏差及墙钟偏差原始事实。后者是证据冻结测试，不是把超预算改成可接受性能阈值。
+
+本批结果门禁使用 `tools/commit-checked.sh -F C:/Users/Coldplay/AppData/Local/Temp/nsched-step1-results-20261014-commit.txt`，日志保留在同目录 `nsched-step1-results-20261014-check.stdout.log` / `.stderr.log`；该处仅登记计划执行入口，是否通过以脚本实际成功提交为准。完整检查期间不再编辑任何仓库文件。
+
+未完成：AC-20 严格墙钟偏差评审、200 人质量改善、原 5×5、S18 总体收尾及暂挂 UI/业务整改。所有实验进程已退出；未手动启动服务、未访问秘密或 5432、未推送。完整门禁使用项目临时数据库和既有清理流程。
