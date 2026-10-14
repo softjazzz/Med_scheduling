@@ -1,0 +1,679 @@
+{
+  "schema_version": "nsched-s18-experiment/v1",
+  "trials": [
+    {
+      "trial_id": "baseline-r0",
+      "source_commit": "5de78aab6d0ddd47cf04f2170e083635a39389ef",
+      "factor": "baseline",
+      "arm_id": "baseline",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-full-solution-hint-20261013/baseline-r0.json",
+      "artifact_sha256": "sha256:b2e56bec4602f8a2f29c7f2e124c1d016119a16d85d4a5cee182b730edc46de1",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 57240,
+          "normal": 120,
+          "low": 0
+        },
+        "high_gap": 57240,
+        "first_feasible_time_s": 13.394436200000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 57240,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 120,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 35319
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 6,
+          "fair-weekends": 5
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.1869999999980791,
+          "solver": 56.0485387,
+          "check": 0.13999999999941792,
+          "engine": 61.09300000000076
+        }
+      }
+    },
+    {
+      "trial_id": "baseline-r1",
+      "source_commit": "5de78aab6d0ddd47cf04f2170e083635a39389ef",
+      "factor": "baseline",
+      "arm_id": "baseline",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-full-solution-hint-20261013/baseline-r1.json",
+      "artifact_sha256": "sha256:2842930b0ba8cd76f34970bbbaaa77032eff5709829d9a5f35194e167eb4328f",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 54095,
+          "normal": 176,
+          "low": 0
+        },
+        "high_gap": 54095,
+        "first_feasible_time_s": 12.004065,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 54095,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 176,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 32114
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 3.0780000000013388,
+          "solver": 53.5203816,
+          "check": 0.1569999999992433,
+          "engine": 61.15699999999924
+        }
+      }
+    },
+    {
+      "trial_id": "baseline-r2",
+      "source_commit": "5de78aab6d0ddd47cf04f2170e083635a39389ef",
+      "factor": "baseline",
+      "arm_id": "baseline",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-full-solution-hint-20261013/baseline-r2.json",
+      "artifact_sha256": "sha256:932aecd2b791a3ba3e8e4dc7b086579367c26d9a1baaba3d9f7ba0542199f1c3",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 56820,
+          "normal": 204,
+          "low": 0
+        },
+        "high_gap": 56820,
+        "first_feasible_time_s": 9.1548397,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 56820,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 204,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 34839
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.9839999999967404,
+          "solver": 55.5630019,
+          "check": 0.14100000000325963,
+          "engine": 61.32800000000134
+        }
+      }
+    },
+    {
+      "trial_id": "hint-full-r0",
+      "source_commit": "5de78aab6d0ddd47cf04f2170e083635a39389ef",
+      "factor": "hint",
+      "arm_id": "hint-full",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "current_solution",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-full-solution-hint-20261013/hint-full-r0.json",
+      "artifact_sha256": "sha256:42ffcde4d6ab0a90ba7c6f443ef1f76b19f1290031fc884044e2a9daa42940b6",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 54368,
+          "normal": 85,
+          "low": 0
+        },
+        "high_gap": 54368,
+        "first_feasible_time_s": 12.433845100000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 54368,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 85,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 32207
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 9,
+          "fair-weekends": 6
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 2.9689999999973224,
+          "solver": 52.46372620000001,
+          "check": 0.10899999999674037,
+          "engine": 60.96899999999732
+        }
+      }
+    },
+    {
+      "trial_id": "hint-full-r1",
+      "source_commit": "5de78aab6d0ddd47cf04f2170e083635a39389ef",
+      "factor": "hint",
+      "arm_id": "hint-full",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "current_solution",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-full-solution-hint-20261013/hint-full-r1.json",
+      "artifact_sha256": "sha256:ea08fa608ac04409280c83528e79d6210f56f0996bf00a2c1cc169309b5c19a0",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 51612,
+          "normal": 91,
+          "low": 0
+        },
+        "high_gap": 51751,
+        "first_feasible_time_s": 11.3117201,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 51751,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 91,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 29451
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 9,
+          "fair-weekends": 6
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 2.937000000005355,
+          "solver": 52.536218,
+          "check": 0.125,
+          "engine": 61.0
+        }
+      }
+    },
+    {
+      "trial_id": "hint-full-r2",
+      "source_commit": "5de78aab6d0ddd47cf04f2170e083635a39389ef",
+      "factor": "hint",
+      "arm_id": "hint-full",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "current_solution",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-full-solution-hint-20261013/hint-full-r2.json",
+      "artifact_sha256": "sha256:0c102f3df38364f3565614dc870e780690b678fb57c62402cfee95e0ade065e3",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 49200,
+          "normal": 89,
+          "low": 0
+        },
+        "high_gap": 49200,
+        "first_feasible_time_s": 11.4970026,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 49200,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 89,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 27159
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 8,
+          "fair-weekends": 5
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 3.1409999999959837,
+          "solver": 51.982067900000004,
+          "check": 0.15600000000267755,
+          "engine": 61.0
+        }
+      }
+    }
+  ],
+  "registration": "nsched-s18-full-hint-screening/v1",
+  "summary": {
+    "baseline": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 3,
+        "unknown": 0
+      },
+      "publishable": 3,
+      "first_feasible_time_s": [
+        13.394436200000001,
+        12.004065,
+        9.1548397
+      ],
+      "objective_vectors": [
+        {
+          "high": 57240,
+          "normal": 120,
+          "low": 0
+        },
+        {
+          "high": 54095,
+          "normal": 176,
+          "low": 0
+        },
+        {
+          "high": 56820,
+          "normal": 204,
+          "low": 0
+        }
+      ],
+      "tier_results": [
+        [
+          {
+            "tier": "high",
+            "objective": 57240,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 120,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 54095,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 176,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 56820,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 204,
+            "bound": 0,
+            "optimal": false
+          }
+        ]
+      ],
+      "workload_gap_to_lower_bound_minutes": [
+        {
+          "hours": 35319
+        },
+        {
+          "hours": 32114
+        },
+        {
+          "hours": 34839
+        }
+      ],
+      "fairness_actual_spread": [
+        {
+          "fair-nights": 6,
+          "fair-weekends": 5
+        },
+        {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        }
+      ],
+      "model": [
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        }
+      ],
+      "timing_s": [
+        {
+          "build": 1.1869999999980791,
+          "solver": 56.0485387,
+          "check": 0.13999999999941792,
+          "engine": 61.09300000000076
+        },
+        {
+          "build": 3.0780000000013388,
+          "solver": 53.5203816,
+          "check": 0.1569999999992433,
+          "engine": 61.15699999999924
+        },
+        {
+          "build": 1.9839999999967404,
+          "solver": 55.5630019,
+          "check": 0.14100000000325963,
+          "engine": 61.32800000000134
+        }
+      ]
+    },
+    "hint-full": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 3,
+        "unknown": 0
+      },
+      "publishable": 3,
+      "first_feasible_time_s": [
+        12.433845100000001,
+        11.3117201,
+        11.4970026
+      ],
+      "objective_vectors": [
+        {
+          "high": 54368,
+          "normal": 85,
+          "low": 0
+        },
+        {
+          "high": 51612,
+          "normal": 91,
+          "low": 0
+        },
+        {
+          "high": 49200,
+          "normal": 89,
+          "low": 0
+        }
+      ],
+      "tier_results": [
+        [
+          {
+            "tier": "high",
+            "objective": 54368,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 85,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 51751,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 91,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 49200,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 89,
+            "bound": 0,
+            "optimal": false
+          }
+        ]
+      ],
+      "workload_gap_to_lower_bound_minutes": [
+        {
+          "hours": 32207
+        },
+        {
+          "hours": 29451
+        },
+        {
+          "hours": 27159
+        }
+      ],
+      "fairness_actual_spread": [
+        {
+          "fair-nights": 9,
+          "fair-weekends": 6
+        },
+        {
+          "fair-nights": 9,
+          "fair-weekends": 6
+        },
+        {
+          "fair-nights": 8,
+          "fair-weekends": 5
+        }
+      ],
+      "model": [
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        }
+      ],
+      "timing_s": [
+        {
+          "build": 2.9689999999973224,
+          "solver": 52.46372620000001,
+          "check": 0.10899999999674037,
+          "engine": 60.96899999999732
+        },
+        {
+          "build": 2.937000000005355,
+          "solver": 52.536218,
+          "check": 0.125,
+          "engine": 61.0
+        },
+        {
+          "build": 3.1409999999959837,
+          "solver": 51.982067900000004,
+          "check": 0.15600000000267755,
+          "engine": 61.0
+        }
+      ]
+    }
+  },
+  "selected_for_matrix": [
+    "hint-full"
+  ]
+}

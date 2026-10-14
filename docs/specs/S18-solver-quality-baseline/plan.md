@@ -65,6 +65,7 @@
 | 搜索 seed | 0–4；原数据 seed 0 / 搜索 seed 0 / 8 workers 的重复次数在运行前固定 |
 | 预算 | 当前策略；high 优先；总时限相同 |
 | hint | 无；当前 assignment；与同输入绑定且独立校验通过的良好 witness |
+| 已批准增量hint | `current_solution`完整原始向量；`5de78aa`两臂各三次已完成，原加权门槛入选但公平退化，见[报告](full-hint-2026-10-13.md)；5×5待续，不切换生产 |
 | T13 声明变体 | 无；月度；rolling；月度 + rolling；各自固化 fingerprint 和评分规则 |
 | 诊断目标 | workload-only；fairness-only；完整规则（最终评分 owner）；硬规则始终保留 |
 
