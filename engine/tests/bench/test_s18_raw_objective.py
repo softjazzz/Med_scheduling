@@ -45,7 +45,7 @@ def test_real_solve_retains_response_and_exact_objectives_independently(
 ) -> None:
     input_bundle, bundle, trace_calls = raw_objective_run
 
-    assert bundle["run"].get("objective_observation_schema_version") == ("nsched-s18-objectives/v1")
+    assert bundle["run"].get("objective_observation_schema_version") == ("nsched-s18-objectives/v2")
     assert trace_calls[0]["response_objective"] is None
     assert trace_calls[0]["objective_delta"] is None
     tier_call = trace_calls[1]
@@ -53,7 +53,10 @@ def test_real_solve_retains_response_and_exact_objectives_independently(
     assert tier_call["objective"] == 11520
     assert tier_call["response_objective"] == 11520
     assert tier_call["objective_delta"] == 0
-    assert bundle["solver_calls"] == trace_calls
+    assert [
+        {key: value for key, value in call.items() if key != "response_objective_status"}
+        for call in bundle["solver_calls"]
+    ] == trace_calls
     validate_run_bundle(input_bundle, bundle)
 
 
@@ -115,7 +118,7 @@ def test_validator_rejects_independently_changed_response_observations(
     invalid = deepcopy(bundle)
     invalid["solver_calls"][1][field] += 1
 
-    with pytest.raises(ValueError, match="objective delta"):
+    with pytest.raises(ValueError, match="objective (delta|status)"):
         validate_run_bundle(input_bundle, invalid)
 
 
@@ -127,8 +130,14 @@ def test_validator_does_not_invent_response_objectives_for_legacy_artifacts(
     del legacy["run"]["objective_observation_schema_version"]
     del legacy["engine_stats"]["initial_hint_validation_time_s"]
     for call in legacy["solver_calls"]:
-        del call["response_objective"]
-        del call["objective_delta"]
+        for field in (
+            "response_objective",
+            "objective_delta",
+            "solution_objective",
+            "solution_info",
+            "response_objective_status",
+        ):
+            del call[field]
     before = deepcopy(legacy)
 
     validate_run_bundle(input_bundle, legacy)

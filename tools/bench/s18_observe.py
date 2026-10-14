@@ -27,7 +27,8 @@ RUN_SCHEMA_VERSION = "nsched-s18-run/v1"
 COMPACT_RUN_SCHEMA_VERSION = "nsched-s18-run/v2"
 HINT_RUN_SCHEMA_VERSION = "nsched-s18-run/v3"
 TRACE_SCHEMA_VERSION = "nsched-solve-trace/v1"
-OBJECTIVE_OBSERVATION_SCHEMA_VERSION = "nsched-s18-objectives/v1"
+LEGACY_OBJECTIVE_OBSERVATION_SCHEMA_VERSION = "nsched-s18-objectives/v1"
+OBJECTIVE_OBSERVATION_SCHEMA_VERSION = "nsched-s18-objectives/v2"
 ENGINE_CLOCK_ABSOLUTE_TOLERANCE_S = 0.01
 ENGINE_CLOCK_RELATIVE_TOLERANCE = 0.01
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
@@ -343,7 +344,9 @@ def build_run_bundle(
         },
         "engine_stats": dict(result.stats),
         "model_samples": [_model_sample_record(item) for item in result.trace.model_samples],
-        "solver_calls": [asdict(item) for item in result.trace.solver_calls],
+        "solver_calls": objective_observation_records(
+            [asdict(item) for item in result.trace.solver_calls]
+        ),
         "snapshots": snapshots,
         "stage_quality": stage_quality,
         "final_quality": final_snapshot["quality"],
@@ -360,39 +363,112 @@ def _mapping_list(raw: object, *, label: str) -> list[Mapping[str, Any]]:
     return raw
 
 
-def _validate_objective_observations(
+def objective_observation_records(
+    solver_calls: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Add response classifications derived from the raw and returned-solution objectives."""
+    records: list[dict[str, Any]] = []
+    for call in solver_calls:
+        record = dict(call)
+        response_objective = record.get("response_objective")
+        solution_objective = record.get("solution_objective")
+        if response_objective is None or solution_objective is None:
+            record["response_objective_status"] = None
+        else:
+            delta = response_objective - solution_objective
+            record["objective_delta"] = delta
+            record["response_objective_status"] = (
+                "consistent"
+                if delta == 0
+                else "response_above_solution"
+                if delta > 0
+                else "response_below_solution"
+            )
+        records.append(record)
+    return records
+
+
+def validate_objective_observations(
     run: Mapping[str, Any], solver_calls: list[Mapping[str, Any]]
 ) -> None:
     """Validate additive telemetry without inventing it for historical artifacts."""
-    fields = ("response_objective", "objective_delta")
+    legacy_fields = ("response_objective", "objective_delta")
+    v2_fields = (
+        *legacy_fields,
+        "solution_objective",
+        "solution_info",
+        "response_objective_status",
+    )
     version = run.get("objective_observation_schema_version")
     if version is None:
         if "objective_observation_schema_version" in run or any(
-            field in call for call in solver_calls for field in fields
+            field in call for call in solver_calls for field in v2_fields
         ):
             raise ValueError("response objective observations require a schema version")
         return
-    if version != OBJECTIVE_OBSERVATION_SCHEMA_VERSION:
+    if version not in {
+        LEGACY_OBJECTIVE_OBSERVATION_SCHEMA_VERSION,
+        OBJECTIVE_OBSERVATION_SCHEMA_VERSION,
+    }:
         raise ValueError("unsupported response objective observation schema version")
+    if version == LEGACY_OBJECTIVE_OBSERVATION_SCHEMA_VERSION and any(
+        field in call
+        for call in solver_calls
+        for field in ("solution_objective", "solution_info", "response_objective_status")
+    ):
+        raise ValueError("v1 objective observations must not contain v2 solution fields")
 
+    fields = legacy_fields if version == LEGACY_OBJECTIVE_OBSERVATION_SCHEMA_VERSION else v2_fields
     for call in solver_calls:
         if any(field not in call for field in fields):
             raise ValueError("response objective observation fields are missing")
         response_objective = call["response_objective"]
         delta = call["objective_delta"]
+        solution_objective = call.get("solution_objective")
+        solution_info = call.get("solution_info")
+        response_status = call.get("response_objective_status")
         has_quality_solution = call.get("phase") == "tier" and call.get("outcome") in {
             "proven_optimal",
             "feasible_not_proven",
         }
         if not has_quality_solution:
-            if response_objective is not None or delta is not None:
+            if any(
+                value is not None
+                for value in (
+                    response_objective,
+                    delta,
+                    solution_objective,
+                    solution_info,
+                    response_status,
+                )
+            ):
                 raise ValueError("response objective requires a quality-stage solution")
             continue
         exact_objective = call.get("objective")
-        for value in (response_objective, exact_objective, delta):
+        numeric_values = [response_objective, exact_objective, delta]
+        if version == OBJECTIVE_OBSERVATION_SCHEMA_VERSION:
+            numeric_values.append(solution_objective)
+        for value in numeric_values:
             if isinstance(value, bool) or not isinstance(value, int | float) or not isfinite(value):
                 raise ValueError("response objective observations must be finite numbers")
-        if delta != response_objective - exact_objective:
+        if version == LEGACY_OBJECTIVE_OBSERVATION_SCHEMA_VERSION:
+            expected_delta = response_objective - exact_objective
+        else:
+            if solution_objective != exact_objective:
+                raise ValueError("solution objective differs from the exact tier objective")
+            if not isinstance(solution_info, str) or not solution_info:
+                raise ValueError("quality-stage solution info must be a non-empty string")
+            expected_delta = response_objective - solution_objective
+            expected_status = (
+                "consistent"
+                if expected_delta == 0
+                else "response_above_solution"
+                if expected_delta > 0
+                else "response_below_solution"
+            )
+            if response_status != expected_status:
+                raise ValueError("response objective status differs from the recorded delta")
+        if delta != expected_delta:
             raise ValueError("response objective delta differs from the recorded objectives")
 
 
@@ -909,7 +985,7 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
         if stats.get(stats_key) != initial_sample.get(stats_key):
             raise ValueError(f"engine stats {stats_key} differs from the compiled model sample")
 
-    _validate_objective_observations(run, solver_calls)
+    validate_objective_observations(run, solver_calls)
     if "objective_observation_schema_version" in run or "initial_hint_validation_time_s" in stats:
         hint_time = stats.get("initial_hint_validation_time_s")
         if (

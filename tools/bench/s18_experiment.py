@@ -19,8 +19,11 @@ from typing import Any, Literal, cast
 from s18_cases import ci_pressure_input_bundle, ci_pressure_witness_bundle
 from s18_observe import (
     HINT_RUN_SCHEMA_VERSION,
+    OBJECTIVE_OBSERVATION_SCHEMA_VERSION,
     build_run_bundle,
+    objective_observation_records,
     validate_hint_observations,
+    validate_objective_observations,
     validate_run_bundle,
 )
 from s18_variants import VariantName, variant_input_bundle
@@ -64,6 +67,7 @@ class TrialSpec:
     optimized_rule_ids: frozenset[str] | None = None
     diagnostic_only: bool = False
     hint_preparation_s: float | None = field(default=None, repr=False, compare=False)
+    required_objective_observation_schema_version: str | None = None
 
     def identity(self, *, source_commit: str) -> dict[str, Any]:
         if COMMIT_RE.fullmatch(source_commit) is None:
@@ -91,7 +95,7 @@ class TrialSpec:
             if self.initial_hint is not None or self.hint_binding is not None:
                 raise ValueError("non-witness trial must not carry witness material")
             hint_binding = {"status": "not_applicable"}
-        return {
+        identity = {
             "trial_id": self.trial_id,
             "source_commit": source_commit,
             "factor": self.factor,
@@ -113,6 +117,16 @@ class TrialSpec:
             ),
             "diagnostic_only": self.diagnostic_only,
         }
+        if self.required_objective_observation_schema_version is not None:
+            if (
+                self.required_objective_observation_schema_version
+                != OBJECTIVE_OBSERVATION_SCHEMA_VERSION
+            ):
+                raise ValueError("trial requires an unsupported objective observation schema")
+            identity["required_objective_observation_schema_version"] = (
+                self.required_objective_observation_schema_version
+            )
+        return identity
 
 
 def _soft_ids_by_template(input_bundle: Mapping[str, Any], template: str) -> frozenset[str]:
@@ -449,8 +463,9 @@ def run_trial(spec: TrialSpec, *, source_commit: str) -> dict[str, Any]:
         )
     else:
         artifact["telemetry"] = {
+            "objective_observation_schema_version": OBJECTIVE_OBSERVATION_SCHEMA_VERSION,
             "engine_stats": dict(result.stats),
-            "solver_calls": (
+            "solver_calls": objective_observation_records(
                 [] if result.trace is None else [asdict(item) for item in result.trace.solver_calls]
             ),
             "message": result.message,
@@ -508,6 +523,13 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
             raise ValueError("new trial hint evidence requires run schema v3")
         if run_bundle.get("run", {}).get("status") != status:
             raise ValueError("trial status differs from its run bundle")
+        required_objectives = spec.required_objective_observation_schema_version
+        if (
+            required_objectives is not None
+            and run_bundle.get("run", {}).get("objective_observation_schema_version")
+            != required_objectives
+        ):
+            raise ValueError("trial run lacks its required objective observation schema")
         validate_run_bundle(spec.input_bundle, run_bundle)
         run_identity = run_bundle.get("input")
         run_controls = run_bundle.get("run")
@@ -614,6 +636,21 @@ def _validate_failure_telemetry(
     calls = telemetry["solver_calls"]
     if not calls or not all(isinstance(call, Mapping) for call in calls):
         raise ValueError("nonpublishable trial status requires solver call telemetry")
+    objective_version = telemetry.get("objective_observation_schema_version")
+    required_objectives = spec.required_objective_observation_schema_version
+    if required_objectives is not None and objective_version != required_objectives:
+        raise ValueError("nonpublishable trial lacks its required objective observation schema")
+    if objective_version is None:
+        if any(
+            field in call
+            for call in calls
+            for field in ("solution_objective", "solution_info", "response_objective_status")
+        ):
+            raise ValueError("v2 failure objective observations require a schema version")
+    else:
+        validate_objective_observations(
+            {"objective_observation_schema_version": objective_version}, calls
+        )
     if hint_evidence_required:
         builder = ModelBuilder(parsed.problem).build()
         validate_hint_observations(

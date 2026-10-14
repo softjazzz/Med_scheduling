@@ -49,6 +49,10 @@ include = [
     "../tools/bench/s18_observe.py",
     "../tools/bench/s18_variants.py",
     "../tools/bench/s18_experiment.py",
+    "../tools/bench/s18_measurement.py",
+    "../tools/bench/s18_scaled_audit.py",
+    "../tools/bench/s18_count_relaxation.py",
+    "../tools/bench/s18_count_validation.py",
 ]
 extraPaths = ["tests", "../tools/synth", "../tools/bench"]
 pythonVersion = "3.12"

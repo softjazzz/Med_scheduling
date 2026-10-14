@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -83,6 +83,8 @@ class SolverCallSample:
     objective: float | None
     response_objective: float | None
     objective_delta: float | None
+    solution_objective: float | None
+    solution_info: str | None
     bound: float | None
     response_size_phase: Literal["solver_response_after_presolve"]
     response_num_integers: int
@@ -315,6 +317,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     if options.capture_trace:
         solver_calls.append(
             _solver_call_sample(
+                model,
                 solver,
                 status,
                 phase="feasibility",
@@ -478,6 +481,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
             if options.capture_trace:
                 solver_calls.append(
                     _solver_call_sample(
+                        model,
                         solver,
                         tier_status,
                         phase="tier",
@@ -500,6 +504,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         if options.capture_trace:
             solver_calls.append(
                 _solver_call_sample(
+                    model,
                     solver,
                     tier_status,
                     phase="tier",
@@ -761,6 +766,7 @@ def _solver_outcome(status: cp_model.CpSolverStatus) -> SolverOutcome:
 
 
 def _solver_call_sample(
+    model: cp_model.CpModel,
     solver: cp_model.CpSolver,
     status: cp_model.CpSolverStatus,
     *,
@@ -783,6 +789,11 @@ def _solver_call_sample(
     response_objective = (
         float(response.objective_value) if has_solution and phase == "tier" else None
     )
+    solution_objective = (
+        _objective_from_response_solution(model, response.solution)
+        if has_solution and phase == "tier"
+        else None
+    )
     return SolverCallSample(
         phase=phase,
         tier=tier,
@@ -804,6 +815,8 @@ def _solver_call_sample(
             if response_objective is not None and objective is not None
             else None
         ),
+        solution_objective=solution_objective,
+        solution_info=(response.solution_info if has_solution and phase == "tier" else None),
         bound=float(response.best_objective_bound) if has_solution and phase == "tier" else None,
         response_size_phase="solver_response_after_presolve",
         response_num_integers=int(response.num_integers),
@@ -819,6 +832,17 @@ def _solver_call_sample(
         wall_time_s=float(response.wall_time),
         deterministic_time_s=float(response.deterministic_time),
     )
+
+
+def _objective_from_response_solution(model: cp_model.CpModel, solution: Sequence[int]) -> float:
+    """Evaluate the active proto objective against the returned raw solution vector."""
+    objective = model.proto.objective
+    total = float(objective.offset)
+    for ref, coefficient in zip(objective.vars, objective.coeffs, strict=True):
+        value = solution[ref] if ref >= 0 else -solution[-ref - 1]
+        total += coefficient * value
+    scaling_factor = objective.scaling_factor or 1.0
+    return float(scaling_factor * total)
 
 
 def _trace(

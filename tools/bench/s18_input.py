@@ -24,8 +24,13 @@ PRESSURE_CASE_GENERATOR_COMMIT = "a98c874bdbc30b2a13b376fcf761cef5294185ce"
 
 def pressure_input_bundle(data_seed: int = 0) -> dict[str, Any]:
     """Build the unchanged S02 pressure payload and its stable identity."""
+    return scaled_pressure_input_bundle(PRESSURE_CASE_STAFF, data_seed)
+
+
+def scaled_pressure_input_bundle(staff: int, data_seed: int) -> dict[str, Any]:
+    """Build a deterministic pressure input at the requested staff scale."""
     payload = ward(
-        PRESSURE_CASE_STAFF,
+        staff,
         PRESSURE_CASE_DAYS,
         PRESSURE_CASE_START,
         seed=data_seed,
@@ -36,13 +41,13 @@ def pressure_input_bundle(data_seed: int = 0) -> dict[str, Any]:
         raise ValueError(f"generated pressure input is invalid: {parsed.issues!r}")
     return {
         "schema_version": "nsched-benchmark-input/v1",
-        "case_id": f"s18-pressure-200-seed-{data_seed}",
+        "case_id": f"s18-pressure-{staff}-seed-{data_seed}",
         "data_seed": data_seed,
         "fingerprint": fingerprint(parsed.problem),
         "generator_commit": PRESSURE_CASE_GENERATOR_COMMIT,
         "generator": {
             "path": "tools/synth/ward.py",
-            "staff": PRESSURE_CASE_STAFF,
+            "staff": staff,
             "days": PRESSURE_CASE_DAYS,
             "start": PRESSURE_CASE_START.isoformat(),
             "soft": True,
