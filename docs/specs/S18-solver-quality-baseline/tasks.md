@@ -93,6 +93,6 @@ F预注册：F0为原200人data seed 0，每search seed 0–9各tier_share(A)/re
 - [x] T6.1 E1 平衡变体、`effective_fte` 手算例子、篡改拒绝（AC-23；`test_s18_spike_inputs.py` 8 项。测试与实现在等待 Codex 门禁期间一起写成，红灯通过暂时移走实现文件观察到：3 个测试文件收集失败；放回后通过）。
 - [x] T6.2 次数上限参数、第一阶段计划及其独立校验、第二阶段变体、工时与上班天数的前提、30 人 witness 往返（AC-24、25；`test_s18_two_phase.py` 7 项。上限参数单独红灯：`TypeError: unexpected keyword argument 'work_day_caps'`）。
 - [x] T6.3 注册、30 人协议端到端真实运行与复核、5 类重哈希篡改拒绝、目录重启拒绝（AC-26；`test_s18_spike.py` 7 项）。
-- [ ] T6.4 实现提交之后，在用户确认的空档内串行运行精简版 E1→E2→E3，冻结结果、写报告、补冻结保护，并走受控结果提交（AC-23 至 AC-26）。
+- [x] T6.4 实现提交之后，在用户确认的空档内串行运行精简版 E1→E2→E3，冻结结果、写报告、补冻结保护，并走受控结果提交（AC-23 至 AC-26；绑定 `ce6772f`，`docs/results/s18-spike-2026-10-24/`，[报告](spike-2026-10-24.md)，`test_s18_spike_results.py`。E2 时间受限信号成立、平台期与"缺口是主要难点"信号不成立；E3 8 次全部 UNKNOWN，记为不确定）。
 
 预注册（精简版）：P=冻结 200 人 data seed 0，B=平衡变体。E2：先按 search seed 0–2，再按输入 P、B，再按时限 60/300 秒，最后加 P seed 0 的 1200 秒，共 13 次。E3：第一阶段对 B、P 各做 3 次次数调用（不带上限的 hours、high，带上限的 high；每次 60 秒、8 workers、seed 0）；第二阶段 L-a 为 seed 0–2 × P、B，L-b 为 seed 0 × P、B，每次 120 秒，共 8 次。全部为 current_assignment、tier_share、current 预算、8 workers、trace 开启、diagnose 关闭。结果目录 `docs/results/s18-spike-<实际运行日期>/`。解读口径见任务书第 3 节和 4.4 节，只作诊断信号。

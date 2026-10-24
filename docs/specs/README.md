@@ -29,7 +29,7 @@
 | S15 | 班种编辑界面 | F2 | S13 | M2 | **已完成**（[报告](S15-shift-editor/report.md)） |
 | S16 | 周期内排法至少出现若干次（G2） | F2 休息与工时规则表达 | S02、S13 | M2 | **已完成（含两轮审核修正）**（[报告](S16-pattern-occurrence/report.md)） |
 | S17 | 每月第 N 个星期几（G3） | F2 日期规则表达 | S13、S16 | M2 | **已完成（含两轮审核修正）**（[报告](S17-monthly-nth-weekday/report.md)） |
-| S18 | 200 人求解质量可信基线 | F3 求解质量、性能与解释 | S02、S16、S17 | M2 | **阶段结题（2026-10-24，范围调整）**：200 人质量未解决、5×5 未执行；原 AC 的证据与缺口逐项保留，默认 tier_share / current_assignment 不变（[结题报告](S18-solver-quality-baseline/closure-2026-10-24.md)）。2026-10-24 用户另行授权判定性小实验，实现在 `codex/s18-spike`，正式运行待空档（[任务书](../plans/2026-10-24-s18-decisive-spike.md)） |
+| S18 | 200 人求解质量可信基线 | F3 求解质量、性能与解释 | S02、S16、S17 | M2 | **阶段结题（2026-10-24，范围调整）**：200 人质量未解决、5×5 未执行；原 AC 的证据与缺口逐项保留，默认 tier_share / current_assignment 不变（[结题报告](S18-solver-quality-baseline/closure-2026-10-24.md)）。2026-10-24 用户另行授权判定性小实验，已在 `codex/s18-spike` 完成（[任务书](../plans/2026-10-24-s18-decisive-spike.md)、[报告](S18-solver-quality-baseline/spike-2026-10-24.md)：时间受限信号成立，两阶段法不确定；仅作诊断） |
 | S19 | 全仓审核整改：发布、隐私与配置完整性 | F2、F5、F11、F14 | S03–S05、S10、S15 | M2/M3 | **已完成，76b8859**（[报告](S19-audit-safety-repairs/report.md)；逐条AI发送前预览；现有数据维护和新实模型验收未执行） |
 | S20 | 引擎语义与自然月交叉验收 | F2、F3 | S02、S16、S17、S19 | M2 | **已完成，0fe1317**（[报告](S20-engine-semantic-repairs/report.md)；T10月度激活、诊断硬软边界、T13完整月验收） |
 
