@@ -33,6 +33,7 @@ from nsched_engine.problem.validate import ValidatedProblem
 Status = Literal["optimal", "feasible", "time_limit", "infeasible", "unknown", "error"]
 Roster = dict[tuple[str, date], str]
 BudgetStrategy = Literal["current", "high_first"]
+FeasibilityBudget = Literal["tier_share", "remaining"]
 HintMode = Literal["none", "current_assignment", "current_solution", "certified_witness"]
 HintSource = Literal["none", "current_assignment", "current_solution", "certified_witness"]
 SolverOutcome = Literal[
@@ -128,6 +129,7 @@ class SolveOptions:
     max_conflicts: int = 1  # disjoint rule conflicts to look for when infeasible
     capture_trace: bool = False
     budget_strategy: BudgetStrategy = "current"
+    feasibility_budget: FeasibilityBudget = "tier_share"
     hint_mode: HintMode = "current_assignment"
     initial_hint: Roster | None = field(default=None, repr=False, compare=False)
     optimized_rule_ids: frozenset[str] | None = None
@@ -292,7 +294,14 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         model_samples.append(_model_sample(builder, "compiled_before_tier_bounds", None))
 
     solver = cp_model.CpSolver()
-    feasibility_budget = budget_plan.budget(0, clock.remaining())
+    if options.feasibility_budget not in ("tier_share", "remaining"):
+        raise ValueError(f"unsupported feasibility budget: {options.feasibility_budget}")
+    feasibility_remaining_before_s = clock.remaining()
+    feasibility_budget = (
+        feasibility_remaining_before_s
+        if options.feasibility_budget == "remaining"
+        else budget_plan.budget(0, feasibility_remaining_before_s)
+    )
     feasibility_hint_source: HintSource = "none"
     if initial_hint is not None:
         _apply_roster_hint(builder, initial_hint)
@@ -356,6 +365,8 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         "seed": options.seed,
         "time_limit_s": options.time_limit_s,
         "budget_strategy": options.budget_strategy,
+        "feasibility_budget_mode": options.feasibility_budget,
+        "feasibility_remaining_before_s": feasibility_remaining_before_s,
         "hint_mode": options.hint_mode,
         "initial_hint_validation_time_s": initial_hint_validation_time_s,
         "objective_scope": objective_scope,
@@ -397,7 +408,10 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
             "unknown",
             None,
             False,
-            f"time limit of {options.time_limit_s}s reached without a solution or proof",
+            "no compliant roster found and infeasibility not proven: "
+            f"feasibility search had {feasibility_budget:.1f}s; "
+            f"engine used {stats['engine_wall_time_s']:.1f}s of the "
+            f"{options.time_limit_s:g}s time limit",
             stats=stats,
             trace=_trace(options.capture_trace, model_samples, solver_calls, snapshots),
         )

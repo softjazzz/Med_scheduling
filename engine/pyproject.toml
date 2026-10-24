@@ -50,6 +50,7 @@ include = [
     "../tools/bench/s18_variants.py",
     "../tools/bench/s18_experiment.py",
     "../tools/bench/s18_measurement.py",
+    "../tools/bench/s18_feasibility_budget.py",
     "../tools/bench/s18_scaled_audit.py",
     "../tools/bench/s18_count_relaxation.py",
     "../tools/bench/s18_count_validation.py",

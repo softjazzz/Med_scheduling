@@ -26,6 +26,46 @@ from nsched_engine.solve import SolveOptions, SolveResult, solve
 RUN_SCHEMA_VERSION = "nsched-s18-run/v1"
 COMPACT_RUN_SCHEMA_VERSION = "nsched-s18-run/v2"
 HINT_RUN_SCHEMA_VERSION = "nsched-s18-run/v3"
+
+
+def validate_feasibility_budget(
+    control: Mapping[str, Any],
+    stats: Mapping[str, Any],
+    calls: Sequence[Mapping[str, Any]],
+    tiers: Sequence[str],
+) -> None:
+    """Validate explicit new controls; historical missing fields mean tier_share."""
+    if "feasibility_budget" not in control:
+        if any(
+            key in stats for key in ("feasibility_budget_mode", "feasibility_remaining_before_s")
+        ):
+            raise ValueError("missing feasibility budget control")
+        return
+    mode = control["feasibility_budget"]
+    remaining = stats.get("feasibility_remaining_before_s")
+    if mode not in ("tier_share", "remaining") or stats.get("feasibility_budget_mode") != mode:
+        raise ValueError("feasibility budget mode disagrees with stats")
+    if (
+        isinstance(remaining, bool)
+        or not isinstance(remaining, int | float)
+        or not isfinite(remaining)
+        or remaining < 0
+        or remaining > stats["time_limit_s"]
+    ):
+        raise ValueError("invalid feasibility remaining time")
+    if mode == "remaining":
+        expected = remaining
+    else:
+        weights = (
+            [2, *(6 if t == "high" else 1 for t in tiers)]
+            if stats.get("budget_strategy") == "high_first" and "high" in tiers
+            else [len(tiers) or 1, *([1] * len(tiers))]
+        )
+        expected = remaining * weights[0] / sum(weights)
+    if not calls or calls[0].get("budget_s") != expected:
+        raise ValueError("feasibility allocation differs from same remaining reading")
+
+
 TRACE_SCHEMA_VERSION = "nsched-solve-trace/v1"
 LEGACY_OBJECTIVE_OBSERVATION_SCHEMA_VERSION = "nsched-s18-objectives/v1"
 OBJECTIVE_OBSERVATION_SCHEMA_VERSION = "nsched-s18-objectives/v2"
@@ -335,6 +375,7 @@ def build_run_bundle(
             "max_conflicts": options.max_conflicts,
             "capture_trace": options.capture_trace,
             "budget_strategy": options.budget_strategy,
+            "feasibility_budget": options.feasibility_budget,
             "hint_mode": options.hint_mode,
             "optimized_rule_ids": (
                 None if options.optimized_rule_ids is None else sorted(options.optimized_rule_ids)
@@ -414,7 +455,11 @@ def validate_objective_observations(
     if version == LEGACY_OBJECTIVE_OBSERVATION_SCHEMA_VERSION and any(
         field in call
         for call in solver_calls
-        for field in ("solution_objective", "solution_info", "response_objective_status")
+        for field in (
+            "solution_objective",
+            "solution_info",
+            "response_objective_status",
+        )
     ):
         raise ValueError("v1 objective observations must not contain v2 solution fields")
 
@@ -481,7 +526,12 @@ def validate_hint_observations(
     required: bool,
 ) -> None:
     """Check observed counts and full-solution lineage, including failed calls."""
-    if mode not in {"none", "current_assignment", "certified_witness", "current_solution"}:
+    if mode not in {
+        "none",
+        "current_assignment",
+        "certified_witness",
+        "current_solution",
+    }:
         raise ValueError("hint mode is invalid")
     fields = {"hint_variable_count", "hint_sha256", "solution_sha256"}
     check_evidence = required or any(fields.intersection(call) for call in calls)
@@ -679,6 +729,7 @@ def validate_run_bundle(input_bundle: Mapping[str, Any], run_bundle: Mapping[str
         if expected_builder.tier_objective(tier, optimized_rule_ids) is not None
     ]
     solver_calls = _mapping_list(run_bundle.get("solver_calls"), label="solver calls")
+    validate_feasibility_budget(run, stats, solver_calls, expected_tiers)
     expected_calls = [
         ("feasibility", None),
         *(("tier", tier) for tier in expected_tiers),

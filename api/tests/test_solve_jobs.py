@@ -242,6 +242,8 @@ def test_worker_keeps_benchmark_trace_disabled_and_persists_only_scalar_stats(
                 "stats_schema_version": "nsched-solve-stats/v3",
                 "search_seed": 0,
                 "nested_trace_data": {"snapshots": 1},
+                "feasibility_budget_mode": "remaining",
+                "feasibility_remaining_before_s": 7.125,
             },
         )
 
@@ -258,6 +260,8 @@ def test_worker_keeps_benchmark_trace_disabled_and_persists_only_scalar_stats(
     assert result["stats"] == {
         "stats_schema_version": "nsched-solve-stats/v3",
         "search_seed": 0,
+        "feasibility_budget_mode": "remaining",
+        "feasibility_remaining_before_s": 7.125,
     }
     assert "trace" not in result
     assert head.get(f"{ward.base}/periods/{period['id']}/rosters").json() == []

@@ -22,6 +22,7 @@ from s18_observe import (
     OBJECTIVE_OBSERVATION_SCHEMA_VERSION,
     build_run_bundle,
     objective_observation_records,
+    validate_feasibility_budget,
     validate_hint_observations,
     validate_objective_observations,
     validate_run_bundle,
@@ -31,7 +32,14 @@ from s18_witness import certify_witness, ruleset_fingerprint
 
 from nsched_engine.compile import ModelBuilder
 from nsched_engine.problem import fingerprint, parse_problem
-from nsched_engine.solve import BudgetStrategy, HintMode, Roster, SolveOptions, solve
+from nsched_engine.solve import (
+    BudgetStrategy,
+    FeasibilityBudget,
+    HintMode,
+    Roster,
+    SolveOptions,
+    solve,
+)
 
 SCREEN_REPETITIONS = 3
 MATRIX_DATA_SEEDS = range(5)
@@ -68,6 +76,7 @@ class TrialSpec:
     diagnostic_only: bool = False
     hint_preparation_s: float | None = field(default=None, repr=False, compare=False)
     required_objective_observation_schema_version: str | None = None
+    feasibility_budget: FeasibilityBudget | None = None
 
     def identity(self, *, source_commit: str) -> dict[str, Any]:
         if COMMIT_RE.fullmatch(source_commit) is None:
@@ -126,6 +135,10 @@ class TrialSpec:
             identity["required_objective_observation_schema_version"] = (
                 self.required_objective_observation_schema_version
             )
+        if self.feasibility_budget is not None:
+            if self.feasibility_budget not in ("tier_share", "remaining"):
+                raise ValueError("invalid feasibility budget")
+            identity["feasibility_budget"] = self.feasibility_budget
         return identity
 
 
@@ -373,7 +386,11 @@ def run_full_hint_ci(*, source_commit: str) -> dict[str, Any]:
 
 
 def run_full_hint_screening(
-    specs: Sequence[TrialSpec], *, source_commit: str, out_dir: Path, manifest_path: Path
+    specs: Sequence[TrialSpec],
+    *,
+    source_commit: str,
+    out_dir: Path,
+    manifest_path: Path,
 ) -> dict[str, Any]:
     """Reject any unregistered factor before solving or creating output files."""
     if len(specs) != 2 * SCREEN_REPETITIONS:
@@ -387,10 +404,16 @@ def run_full_hint_screening(
     for position, spec in enumerate(specs, start=1):
         path = out_dir / f"{spec.trial_id}.json"
         artifact = write_trial_artifact(
-            spec, path, source_commit=source_commit, required_schema_version=TRIAL_SCHEMA_VERSION
+            spec,
+            path,
+            source_commit=source_commit,
+            required_schema_version=TRIAL_SCHEMA_VERSION,
         )
         paths.append(path)
-        print(f"[{position}/{len(specs)}] {spec.trial_id}: {artifact['status']}", flush=True)
+        print(
+            f"[{position}/{len(specs)}] {spec.trial_id}: {artifact['status']}",
+            flush=True,
+        )
     manifest = build_experiment_manifest(specs, paths)
     manifest["registration"] = "nsched-s18-full-hint-screening/v1"
     manifest["summary"] = _screening_summary(manifest)
@@ -435,6 +458,7 @@ def run_trial(spec: TrialSpec, *, source_commit: str) -> dict[str, Any]:
         diagnose=False,
         capture_trace=True,
         budget_strategy=spec.budget_strategy,
+        feasibility_budget=spec.feasibility_budget or "tier_share",
         hint_mode=spec.hint_mode,
         initial_hint=spec.initial_hint,
         optimized_rule_ids=spec.optimized_rule_ids,
@@ -463,6 +487,7 @@ def run_trial(spec: TrialSpec, *, source_commit: str) -> dict[str, Any]:
         )
     else:
         artifact["telemetry"] = {
+            "feasibility_budget": options.feasibility_budget,
             "objective_observation_schema_version": OBJECTIVE_OBSERVATION_SCHEMA_VERSION,
             "engine_stats": dict(result.stats),
             "solver_calls": objective_observation_records(
@@ -477,7 +502,10 @@ def run_trial(spec: TrialSpec, *, source_commit: str) -> dict[str, Any]:
 
 def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
     """Reject a trial that loses its controls or confuses publishability states."""
-    if artifact.get("schema_version") not in {TRIAL_SCHEMA_VERSION, LEGACY_TRIAL_SCHEMA_VERSION}:
+    if artifact.get("schema_version") not in {
+        TRIAL_SCHEMA_VERSION,
+        LEGACY_TRIAL_SCHEMA_VERSION,
+    }:
         raise ValueError("unsupported S18 trial schema version")
     hint_evidence_required = artifact.get("schema_version") == TRIAL_SCHEMA_VERSION
     if not hint_evidence_required and spec.hint_mode == "current_solution":
@@ -523,6 +551,11 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
             raise ValueError("new trial hint evidence requires run schema v3")
         if run_bundle.get("run", {}).get("status") != status:
             raise ValueError("trial status differs from its run bundle")
+        budget_control = run_bundle.get("run", {})
+        if budget_control.get("feasibility_budget", "tier_share") != (
+            spec.feasibility_budget or "tier_share"
+        ) or (spec.feasibility_budget is not None and "feasibility_budget" not in budget_control):
+            raise ValueError("trial feasibility budget differs from registration")
         required_objectives = spec.required_objective_observation_schema_version
         if (
             required_objectives is not None
@@ -562,6 +595,10 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
     telemetry = artifact.get("telemetry")
     if not isinstance(telemetry, Mapping):
         raise ValueError("nonpublishable trial has no telemetry")
+    if telemetry.get("feasibility_budget", "tier_share") != (
+        spec.feasibility_budget or "tier_share"
+    ) or (spec.feasibility_budget is not None and "feasibility_budget" not in telemetry):
+        raise ValueError("failure feasibility budget differs from registration")
     if not isinstance(telemetry.get("engine_stats"), Mapping):
         raise ValueError("nonpublishable trial has no engine stats")
     if not isinstance(telemetry.get("solver_calls"), list):
@@ -576,7 +613,11 @@ def validate_trial(spec: TrialSpec, artifact: Mapping[str, Any]) -> None:
 
 
 def _validate_failure_telemetry(
-    spec: TrialSpec, status: str, telemetry: Mapping[str, Any], *, hint_evidence_required: bool
+    spec: TrialSpec,
+    status: str,
+    telemetry: Mapping[str, Any],
+    *,
+    hint_evidence_required: bool,
 ) -> None:
     stats = telemetry["engine_stats"]
     parsed = parse_problem(spec.input_bundle["payload"])
@@ -636,6 +677,14 @@ def _validate_failure_telemetry(
     calls = telemetry["solver_calls"]
     if not calls or not all(isinstance(call, Mapping) for call in calls):
         raise ValueError("nonpublishable trial status requires solver call telemetry")
+    if "feasibility_budget" in telemetry or "feasibility_budget_mode" in stats:
+        budget_builder = ModelBuilder(parsed.problem).build()
+        budget_tiers = [
+            tier
+            for tier in ("high", "normal", "low")
+            if budget_builder.tier_objective(tier, ids) is not None
+        ]
+        validate_feasibility_budget(telemetry, stats, calls, budget_tiers)
     objective_version = telemetry.get("objective_observation_schema_version")
     required_objectives = spec.required_objective_observation_schema_version
     if required_objectives is not None and objective_version != required_objectives:
@@ -644,7 +693,11 @@ def _validate_failure_telemetry(
         if any(
             field in call
             for call in calls
-            for field in ("solution_objective", "solution_info", "response_objective_status")
+            for field in (
+                "solution_objective",
+                "solution_info",
+                "response_objective_status",
+            )
         ):
             raise ValueError("v2 failure objective observations require a schema version")
     else:
@@ -732,7 +785,11 @@ def _validate_failure_telemetry(
 
 
 def write_trial_artifact(
-    spec: TrialSpec, path: Path, *, source_commit: str, required_schema_version: str | None = None
+    spec: TrialSpec,
+    path: Path,
+    *,
+    source_commit: str,
+    required_schema_version: str | None = None,
 ) -> dict[str, Any]:
     """Write one validated trial atomically, or safely reuse the exact existing trial."""
     if path.exists():
@@ -918,7 +975,9 @@ def build_experiment_manifest(
         if spec.factor == "t13":
             base_spec = next(item for item in specs if item.trial_id == baseline["trial_id"])
             _validate_t13_variant(
-                base_spec.input_bundle, spec.input_bundle, spec.arm_id.removeprefix("t13-")
+                base_spec.input_bundle,
+                spec.input_bundle,
+                spec.arm_id.removeprefix("t13-"),
             )
 
     rows = []
@@ -1180,7 +1239,11 @@ def _verify_execution_source(source_commit: str) -> None:
     """Bind execution to real committed implementation; offline validation stays portable."""
     root = Path(__file__).resolve().parents[2]
     head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
     if head != source_commit:
         raise ValueError("source commit must equal the current checkout HEAD")
