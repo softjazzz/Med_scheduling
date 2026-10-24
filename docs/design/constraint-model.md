@@ -246,6 +246,8 @@ engine/                    纯 Python 库，不依赖 Web 框架和数据库
 | 100 人 | 28–31 天 | ≤ 20 秒 | ≤ 60 秒 |
 | 200 人 | 28–31 天 | 记录基线，不设门槛 | 记录基线 |
 
+2026-10-24 用户确认范围调整：S18 按[结题报告](../specs/S18-solver-quality-baseline/closure-2026-10-24.md)阶段结题，200 人质量未解决但暂不阻塞 V1；50/100 人求解和 S08 的 200 人展示验收不降低。保留冻结压力基线、全部状态和偏差，不切换 tier_share/current_assignment 默认，不继续矩阵、加强下界或二次可行性尝试；重启条件以 S18 spec 第 7 节为准，任何再次运行次数层之前先完成 T4.7d。
+
 每张规则卡和规则卡组合都要纳入性能基准测试。超过门槛时，先调整建模方式，不放宽规则。
 
 性能结果必须区分 assignment 变量与完整模型变量，约束数使用完整模型口径；建模、CP-SAT 累计、独立校验和引擎端到端耗时分别记录。当前统计 schema 为 `nsched-solve-stats/v3`：`search_seed` 明确表示搜索 seed；`seed`、`num_variables`、`num_constraints`、`wall_time_s` 作为 v2 兼容别名，`legacy_fields_version=nsched-solve-stats/v2` 固定其语义。原始 proto 变量按精确 `[0, 1]` domain 区分 boolean/integer，模型规模采样阶段标为 `compiled_before_tier_bounds`；`solver_wall_time_s` 的范围为 `main_schedule_solves`，只累计主排班调用，诊断子求解以 `diagnosis_solver_calls` 和 `diagnosis_solver_wall_time_s` 单独记录。历史同名字段不按新语义重释。
