@@ -27,6 +27,8 @@ api/src/nsched_api/
 
 ## 3. 测试
 
+2026-10-24 按[计时测试整改任务书](../../plans/2026-10-24-perf-test-hardening.md)只修订 AC-12 的只读顶班候选测法；辅助函数先红后绿，每次真实 HTTP 调用（含预热）均校验候选内容。AC-10 修复路径的单次测量不变，不改生产代码。见[本轮报告](../../stage-reports/2026-10-24-perf-test-hardening.md)。
+
 - `api/tests/test_publishing.py`：AC-01 至 AC-06。
 - `api/tests/test_changes.py`：AC-07 至 AC-14。
 - 性能：`test_perf_e2e.py` 增加 50 人修复（AC-10）、100 人顶班候选（AC-12）。

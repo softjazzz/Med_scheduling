@@ -87,6 +87,8 @@ api/
 
 ## 7. 测试策略
 
+2026-10-24 按[计时测试整改任务书](../../plans/2026-10-24-perf-test-hardening.md)修订 AC-24 的只读预览测法：使用 `api/tests/timing.py` 的公开辅助函数，先以可注入时钟验证预热/样本/异常合同，再改真实 HTTP 测试。写入提交的原单次计时保留，生产代码不变。跨切片红绿、三轮复测及完整门禁统一记录在[本轮报告](../../stage-reports/2026-10-24-perf-test-hardening.md)。
+
 - 每条验收标准对应 `tests/` 中的测试，用 FastAPI 的 TestClient 走完整的 HTTP 路径，连接真实的 PostgreSQL。
 - 并发测试用两个线程同时发请求。
 - 行级安全测试直接以应用角色连接数据库。

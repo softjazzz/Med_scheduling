@@ -45,6 +45,8 @@ web/
 
 ## 4. 测试策略
 
+2026-10-24 按[计时测试整改任务书](../../plans/2026-10-24-perf-test-hardening.md)只修订 API AC-01 的预热/采样口径；p95 算法和 300 毫秒门槛不变，20 个样本及所有业务断言保留。辅助函数先红后绿，真实接口三轮复测，完整门禁包含原浏览器验收；不据此完成 AC-09 的 200 人专项验收。见[本轮报告](../../stage-reports/2026-10-24-perf-test-hardening.md)。
+
 - api：每个新接口的 pytest（含即时校验的耗时测试）。
 - web：Vitest 测试草稿逻辑（撤销、重做、锁定、合并修改）；TypeScript 严格模式；ESLint。
 - 浏览器：上述 e2e，作为 `tools/check` 的一步（需要本机 Chrome）。

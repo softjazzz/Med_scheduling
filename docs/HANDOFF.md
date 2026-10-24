@@ -1,5 +1,7 @@
 # 交接文档
 
+> **2026-10-24 计时测试整改：** 用户授权按 Claude [任务书](plans/2026-10-24-perf-test-hardening.md)实施，先同步 S03/S07/S08/S10 测法规格，仅改测试。新增辅助函数 12 项测试，红绿及保护用例如实区分；三轮专项均 15 passed（56.78/51.83/50.08s），完整精度样本已入[完成报告](stage-reports/2026-10-24-perf-test-hardening.md)。只读接口预热 1 次后测 5 次中位数，校验为 20 次原 exclusive p95；每次（含预热）检查业务内容，不过滤离群值、不加重试。50/100 人生成、50 人修复、导入提交原单次计时代码与阈值不变，生产代码和旧结果不变。完整门禁以包含本记录的受控成功提交及报告中的仓库外日志为凭据，未运行前不预填通过数字。随后回到 S08-AC09 和 S21，300 秒预算尚未实施；不推送。
+
 > **2026-10-24 本地整合：** 用户明确同意将 `codex/s18-spike` 快进合入当前开发分支 `codex/s18-quality-baseline`（`51adb2e` → `b9f5fef`），六个原提交均保留；不改 `main`、不推送。已收录 Claude 的[分支交回说明](plans/2026-10-24-claude-spike-branch-report.md)、[计时测试整改任务书](plans/2026-10-24-perf-test-hardening.md)、[300 秒预算任务书](plans/2026-10-24-large-team-budget.md)。`383f542` 的证据合同修补及 `b9f5fef` 的 44 文件字节修补均已完成；共享 API 环境已恢复本目录。整合完整门禁以包含本记录的受控成功提交及[整合记录](specs/S18-solver-quality-baseline/integration-2026-10-24.md)中的日志为凭据，不预填通过数字。下一项是计时测试整改，之后继续 S08/S21，300 秒预算排在这些工作之后；本轮只整合和收录，不开发、不重新运行实验。以下“尚未合并/44 个待修”为历史状态，不再适用。
 
 > **2026-10-24 字节保真补修：** 第一笔交接修补已提交 `383f542`（engine623/API434/Web6+134/harness8 全通过）。现按[字节报告](specs/S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)恢复[精确 44 个历史 JSON](specs/S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.json)的 Git 原始 CRLF，两个真实 Git 边界先红后绿，工作区内容及历史哈希不改；本补修仍独立完整门禁后才提交。下文“44 个需另修”为此前记录。分支不合并、不推送，生产预算不改。
@@ -98,7 +100,7 @@
 
 - **只能通过 `tools/commit-checked.sh -F <消息文件>` 提交**。当前机器的裸 `bash` 是 `C:\Windows\System32\bash.exe`，会走损坏的 WSL 入口并报 `MountVhd/ERROR_FILE_NOT_FOUND`；请显式执行 `& 'C:\Program Files\Git\bin\bash.exe' tools/commit-checked.sh -F <消息文件>`。脚本先跑完整检查（engine、api、web、浏览器验证、WSL 里的 harness 检查），通过后 `git add -A` 再提交。大约 15 分钟，建议放到后台运行。
 - 因为它最后会 `git add -A`：**检查运行期间不要改仓库里的文件**，否则改动会被一起提交。可以在临时目录写草稿。
-- **检查运行期间不要跑其他重任务**（另一组 pytest、对 WSL 文件的大范围搜索等）。性能测试有时间门槛（如 100 人顶班候选 ≤ 2 秒），CPU 被抢时会失败；之前两次失败都是这个原因，单独重跑都通过。
+- **检查运行期间不要跑其他重任务**（另一组 pytest、对 WSL 文件的大范围搜索等）。性能测试有时间门槛，资源争用可能造成超限；历史原样重跑通过只说明该次未复现，不能证明 CPU 争用就是根因。2026-10-24 只读接口显式修订预热/聚合测法，原阈值及生成/修复/导入提交单次计时不变，详见当前任务书和报告。
 - 提交说明最后一行：`Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`；用仓库本地的 git 身份。
 - **推送要用户明确同意**，每次推送都要问。
 

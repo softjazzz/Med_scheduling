@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import io
 import statistics
-import time
 from typing import Any
 
 from conftest import Api, World, assert_problem
 from fastapi import FastAPI
 from openpyxl import load_workbook
+from timing import measure, p95
 from wardkit import make_period, small_ward
 
 from nsched_api.worker import Worker
@@ -182,12 +182,18 @@ def test_validation_is_fast_at_100_staff(head: Api, world: World) -> None:
     period = make_period(ward, "2026-12-01", "2026-12-31")
     base = f"{ward.base}/periods/{period['id']}"
     cells = {s["code"]: ["休"] * 31 for s in ward.staff}
-    timings = []
-    for _ in range(20):
-        t0 = time.perf_counter()
+
+    def check_validation() -> None:
         resp = head.post(base + "/rosters/validate", {"base_version": 0, "cells": cells})
-        timings.append(time.perf_counter() - t0)
         assert resp.status_code == 200
-    p95 = statistics.quantiles(timings, n=20)[18]
-    print(f"\nvalidate p95 {p95 * 1000:.0f} ms, median {statistics.median(timings) * 1000:.0f} ms")
-    assert p95 <= 0.3, timings
+        body = resp.json()
+        assert body["hard_violations"] > 0 and body["violations"], body
+        assert "fair-nights" in body["soft_measures"], body
+
+    timings = measure(check_validation, runs=20)
+    measured_p95 = p95(timings)
+    print(
+        f"\nvalidate p95 {measured_p95 * 1000:.0f} ms, "
+        f"median {statistics.median(timings) * 1000:.0f} ms, samples_s={timings}"
+    )
+    assert measured_p95 <= 0.3, timings
