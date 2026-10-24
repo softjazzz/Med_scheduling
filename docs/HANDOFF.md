@@ -1,5 +1,7 @@
 # 交接文档
 
+> **2026-10-24 本地整合：** 用户明确同意将 `codex/s18-spike` 快进合入当前开发分支 `codex/s18-quality-baseline`（`51adb2e` → `b9f5fef`），六个原提交均保留；不改 `main`、不推送。已收录 Claude 的[分支交回说明](plans/2026-10-24-claude-spike-branch-report.md)、[计时测试整改任务书](plans/2026-10-24-perf-test-hardening.md)、[300 秒预算任务书](plans/2026-10-24-large-team-budget.md)。`383f542` 的证据合同修补及 `b9f5fef` 的 44 文件字节修补均已完成；共享 API 环境已恢复本目录。整合完整门禁以包含本记录的受控成功提交及[整合记录](specs/S18-solver-quality-baseline/integration-2026-10-24.md)中的日志为凭据，不预填通过数字。下一项是计时测试整改，之后继续 S08/S21，300 秒预算排在这些工作之后；本轮只整合和收录，不开发、不重新运行实验。以下“尚未合并/44 个待修”为历史状态，不再适用。
+
 > **2026-10-24 字节保真补修：** 第一笔交接修补已提交 `383f542`（engine623/API434/Web6+134/harness8 全通过）。现按[字节报告](specs/S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)恢复[精确 44 个历史 JSON](specs/S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.json)的 Git 原始 CRLF，两个真实 Git 边界先红后绿，工作区内容及历史哈希不改；本补修仍独立完整门禁后才提交。下文“44 个需另修”为此前记录。分支不合并、不推送，生产预算不改。
 
 > **2026-10-24 Codex 交接复核修补：** 用户要求直接修复，按[修补计划](plans/2026-10-24-s18-evidence-review-fixes.md)补齐公开目录的实际项/哈希/阶段产物闭合、次数参数及 E3 成功/失败来源绑定，逐行为先红后绿，见[报告](specs/S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)。不重跑实验、不改结果和生产代码；完整门禁以包含本记录的受控成功提交为准。44 个旧 JSON 的换行保真另行提交；本分支仍未合并或推送，300 秒预算尚未实施。
