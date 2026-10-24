@@ -133,3 +133,87 @@ def test_validator_rejects_rehashed_tampering(ci_run, tmp_path, name, edit):
     _rewrite(out, name, edit)
     with pytest.raises(ValueError):
         validate_spike_directory(out)
+
+
+@pytest.mark.parametrize(
+    "change", ["extra_file", "extra_directory", "missing_hash", "missing_input_and_hash"]
+)
+def test_validator_requires_a_closed_artifact_set(ci_run, tmp_path, change):
+    out = _copy(ci_run[0], tmp_path)
+    if change == "extra_file":
+        (out / "notes.json").write_text("{}", encoding="utf-8")
+    elif change == "extra_directory":
+        (out / "unregistered").mkdir()
+    else:
+        _rewrite(out, "manifest.json", lambda value: value["files"].pop("input-P.json"))
+        if change == "missing_input_and_hash":
+            (out / "input-P.json").unlink()
+    with pytest.raises(ValueError, match="artifact|registered"):
+        validate_spike_directory(out)
+
+
+def _phase_one_prefix(ci_run, tmp_path):
+    out = _copy(ci_run[0], tmp_path)
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    for name in list(manifest["files"]):
+        if name.startswith("e3-") and name not in {"e3-plan-B.json", "e3-variant-B-L-a.json"}:
+            (out / name).unlink()
+            del manifest["files"][name]
+    manifest["completion_status"] = "incomplete"
+    manifest["e3_plans"] = {"B": manifest["e3_plans"]["B"]}
+    manifest["e3_results"] = []
+    (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return out
+
+
+def test_validator_accepts_a_real_incomplete_phase_one_prefix(ci_run, tmp_path):
+    out = _phase_one_prefix(ci_run, tmp_path)
+    assert validate_spike_directory(out)["completion_status"] == "incomplete"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("workers", 2), ("search_seed", 1), ("per_call_time_limit_s", 20), ("total_time_limit_s", 20)],
+)
+def test_validator_binds_phase_one_parameters_to_registration(ci_run, tmp_path, key, value):
+    out = _phase_one_prefix(ci_run, tmp_path)
+
+    def change(plan):
+        plan["parameters"][key] = value
+        if key in {"workers", "search_seed"}:
+            for result in [*plan["lower_bounds"].values(), plan["capped_high"]]:
+                result["parameters"][key] = value
+
+    _rewrite(out, "e3-plan-B.json", change)
+    with pytest.raises(ValueError, match="parameters|workers"):
+        validate_spike_directory(out)
+
+
+@pytest.mark.parametrize("source", ["ci_success", "frozen_unknown"])
+def test_validator_binds_every_e3_outcome_to_the_manifest_commit(ci_run, tmp_path, source):
+    original = ci_run[0] if source == "ci_success" else ROOT / "docs/results/s18-spike-2026-10-24"
+    out = _copy(original, tmp_path)
+
+    def change(artifact):
+        assert artifact["publishable"] is (source == "ci_success")
+        artifact["spec"]["source_commit"] = "b" * 40
+        if artifact["publishable"]:
+            artifact["run_bundle"]["run"]["source_commit"] = "b" * 40
+
+    _rewrite(out, "e3-P-L-a-s0.json", change)
+    with pytest.raises(ValueError, match="commit"):
+        validate_spike_directory(out)
+
+
+def test_validator_rejects_registered_artifacts_beyond_recorded_progress(ci_run, tmp_path):
+    out = _phase_one_prefix(ci_run, tmp_path)
+    name = "e3-B-L-a-s0.json"
+    raw = (ci_run[0] / name).read_bytes()
+    (out / name).write_bytes(raw)
+    _rewrite(
+        out,
+        "manifest.json",
+        lambda value: value["files"].update({name: "sha256:" + hashlib.sha256(raw).hexdigest()}),
+    )
+    with pytest.raises(ValueError, match="progress|artifacts"):
+        validate_spike_directory(out)

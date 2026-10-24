@@ -27,7 +27,15 @@ from s18_count_validation import _allowed_domains, _date_classes, _validate_resu
 from s18_experiment import TrialSpec, _verify_execution_source, run_trial, validate_trial
 from s18_observe import _decode_roster
 from s18_quality import quality_report
-from s18_spike import _checkpoint, _digest, _new_file, _read, _spec, _write_json
+from s18_spike import (
+    _checkpoint,
+    _new_file,
+    _read,
+    _read_registered,
+    _spec,
+    _validate_artifact_files,
+    _write_json,
+)
 from s18_supply_audit import audit_input_bundle
 from s18_two_phase import _options_record, _problem, _workload, rescore_roster
 
@@ -382,26 +390,30 @@ def validate_large_team_directory(out_dir: Path) -> dict[str, Any]:
     allowed = {f"input-{role}.json" for role in inputs} | {"supply-audit.json"}
     allowed |= {f"bound-{role}.json" for role in protocol.main}
     allowed |= {f"{trial_id(role, seed)}.json" for role, seed in protocol.trials()}
-    if set(files) - allowed:
-        raise ValueError("large-team manifest registers unexpected files")
-    for name, digest in files.items():
-        path = out_dir / name
-        if not path.is_file() or _digest(path) != digest:
-            raise ValueError(f"large-team artifact hash mismatch: {name}")
+    _validate_artifact_files(out_dir, files, allowed)
+    referenced: set[str] = set()
     for role, bundle in inputs.items():
         name = f"input-{role}.json"
-        if name in files and _read(out_dir / name) != dict(bundle):
+        if (name in files or manifest.get("audit") is not None) and _read_registered(
+            out_dir, files, name
+        ) != dict(bundle):
             raise ValueError("saved large-team input differs from the registered input")
+        if name in files:
+            referenced.add(name)
     if manifest.get("audit") is not None:
+        referenced.add("supply-audit.json")
         expected = {role: audit_input_bundle(bundle).to_dict() for role, bundle in inputs.items()}
-        if _read(out_dir / "supply-audit.json")["audits"] != expected:
+        if _read_registered(out_dir, files, "supply-audit.json")["audits"] != expected:
             raise ValueError("large-team supply audit differs from independent recomputation")
     bounds: dict[str, Mapping[str, Any]] = {}
     for role, entry in (manifest.get("bounds") or {}).items():
         if role not in protocol.main:
             raise ValueError("large-team bound names an unregistered input")
-        bound = _read(out_dir / f"bound-{role}.json")
+        bound = _read_registered(out_dir, files, f"bound-{role}.json")
+        referenced.add(f"bound-{role}.json")
         validate_bound(bound, protocol.main[role])
+        if bound["parameters"] != _options_record(protocol.bound_options):
+            raise ValueError("large-team bound parameters differ from registration")
         if entry != {"file": f"bound-{role}.json", "lb_high": lower_high(bound)}:
             raise ValueError("large-team bound row differs from its artifact")
         bounds[role] = bound
@@ -409,13 +421,16 @@ def validate_large_team_directory(out_dir: Path) -> dict[str, Any]:
     order = protocol.trials()
     if not isinstance(rows, list) or len(rows) > len(order):
         raise ValueError("invalid large-team result list")
+    if (rows or bounds) and manifest.get("audit") is None:
+        raise ValueError("large-team results require registered inputs and supply audit")
     if rows and len(bounds) != len(protocol.main):
         raise ValueError("large-team trials cannot start before every bound")
     for row, (role, seed) in zip(rows, order, strict=False):
         spec = protocol.spec(role, seed)
         if row.get("trial_id") != spec.trial_id or row.get("file") != f"{spec.trial_id}.json":
             raise ValueError("large-team order or file identity differs")
-        artifact = _read(out_dir / row["file"])
+        artifact = _read_registered(out_dir, files, row["file"])
+        referenced.add(row["file"])
         validate_trial(spec, artifact)
         if artifact["spec"]["source_commit"] != source_commit:
             raise ValueError("large-team trial is bound to another commit")
@@ -429,6 +444,8 @@ def validate_large_team_directory(out_dir: Path) -> dict[str, Any]:
         }
         if row != expected_row:
             raise ValueError("large-team metric row differs from independent rescoring")
+    if set(files) != referenced:
+        raise ValueError("registered artifacts differ from recorded large-team progress")
     judgement = manifest.get("judgement")
     if judgement is not None and (
         len(rows) != len(order) or judgement != _judge_manifest(protocol, rows)

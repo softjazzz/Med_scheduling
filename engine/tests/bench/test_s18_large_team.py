@@ -214,3 +214,70 @@ def test_validator_rejects_rehashed_tampering(ci_run, tmp_path, name, edit):
     _rewrite(out, name, edit)
     with pytest.raises(ValueError):
         validate_large_team_directory(out)
+
+
+@pytest.mark.parametrize(
+    "change", ["extra_file", "extra_directory", "missing_hash", "missing_input_and_hash"]
+)
+def test_validator_requires_a_closed_artifact_set(ci_run, tmp_path, change):
+    out = _copy(ci_run[0], tmp_path)
+    if change == "extra_file":
+        (out / "notes.json").write_text("{}", encoding="utf-8")
+    elif change == "extra_directory":
+        (out / "unregistered").mkdir()
+    else:
+        _rewrite(out, "manifest.json", lambda value: value["files"].pop("input-B1.json"))
+        if change == "missing_input_and_hash":
+            (out / "input-B1.json").unlink()
+    with pytest.raises(ValueError, match="artifact|registered"):
+        validate_large_team_directory(out)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("workers", 2), ("search_seed", 1), ("per_call_time_limit_s", 20), ("total_time_limit_s", 20)],
+)
+def test_validator_binds_bound_parameters_to_registration(ci_run, tmp_path, key, value):
+    out = _copy(ci_run[0], tmp_path)
+
+    def change(bound):
+        bound["parameters"][key] = value
+        if key in {"workers", "search_seed"}:
+            bound["lb_high"]["parameters"][key] = value
+
+    _rewrite(out, "bound-B1.json", change)
+    with pytest.raises(ValueError, match="parameters"):
+        validate_large_team_directory(out)
+
+
+def _bound_prefix(ci_run, tmp_path):
+    out = _copy(ci_run[0], tmp_path)
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    for name in list(manifest["files"]):
+        if name.startswith("lt-"):
+            (out / name).unlink()
+            del manifest["files"][name]
+    manifest["completion_status"] = "incomplete"
+    manifest["results"] = []
+    manifest["judgement"] = None
+    (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return out
+
+
+def test_validator_accepts_a_real_incomplete_bound_prefix(ci_run, tmp_path):
+    out = _bound_prefix(ci_run, tmp_path)
+    assert validate_large_team_directory(out)["completion_status"] == "incomplete"
+
+
+def test_validator_rejects_registered_artifacts_beyond_recorded_progress(ci_run, tmp_path):
+    out = _bound_prefix(ci_run, tmp_path)
+    name = "lt-B1-s0.json"
+    raw = (ci_run[0] / name).read_bytes()
+    (out / name).write_bytes(raw)
+    _rewrite(
+        out,
+        "manifest.json",
+        lambda value: value["files"].update({name: "sha256:" + hashlib.sha256(raw).hexdigest()}),
+    )
+    with pytest.raises(ValueError, match="progress|artifacts"):
+        validate_large_team_directory(out)

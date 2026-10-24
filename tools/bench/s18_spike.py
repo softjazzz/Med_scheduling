@@ -23,6 +23,7 @@ from s18_supply_audit import audit_input_bundle
 from s18_two_phase import (
     PLAN_LEVELS,
     Level,
+    _options_record,
     plan_sha256,
     rescore_trial,
     run_phase_one,
@@ -161,6 +162,23 @@ def _read(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{path.name} must hold a JSON object")
     return value
+
+
+def _read_registered(out_dir: Path, files: Mapping[str, Any], name: str) -> dict[str, Any]:
+    if name not in files:
+        raise ValueError(f"required artifact is not hash registered: {name}")
+    return _read(out_dir / name)
+
+
+def _validate_artifact_files(out_dir: Path, files: Mapping[str, Any], allowed: set[str]) -> None:
+    if set(files) - allowed:
+        raise ValueError("manifest registers unexpected artifacts")
+    if {path.name for path in out_dir.iterdir()} != set(files) | {"manifest.json"}:
+        raise ValueError("actual artifact directory differs from hash registration")
+    for name, digest in files.items():
+        path = out_dir / name
+        if not path.is_file() or _digest(path) != digest:
+            raise ValueError(f"artifact hash mismatch: {name}")
 
 
 def _digest(path: Path) -> str:
@@ -315,17 +333,19 @@ def validate_spike_directory(out_dir: Path) -> dict[str, Any]:
         trial_id = e3_trial_id(level, role, seed)
         allowed |= {f"e3-plan-{role}.json", f"e3-variant-{role}-{level}.json"}
         allowed |= {f"{trial_id}.json", f"{trial_id}-rescore.json"}
-    if set(files) - allowed:
-        raise ValueError("spike manifest registers unexpected files")
-    for name, digest in files.items():
-        if not (out_dir / name).is_file() or _digest(out_dir / name) != digest:
-            raise ValueError(f"spike artifact hash mismatch: {name}")
+    _validate_artifact_files(out_dir, files, allowed)
+    referenced: set[str] = set()
     for role, bundle in protocol.inputs.items():
         name = f"input-{role}.json"
-        if name in files and _read(out_dir / name) != dict(bundle):
+        if (name in files or manifest.get("e1") is not None) and _read_registered(
+            out_dir, files, name
+        ) != dict(bundle):
             raise ValueError("saved spike input differs from the registered input")
+        if name in files:
+            referenced.add(name)
     if manifest.get("e1") is not None:
-        audits = _read(out_dir / "supply-audit.json")["audits"]
+        referenced.add("supply-audit.json")
+        audits = _read_registered(out_dir, files, "supply-audit.json")["audits"]
         expected = {
             role: audit_input_bundle(bundle).to_dict() for role, bundle in protocol.inputs.items()
         }
@@ -335,10 +355,13 @@ def validate_spike_directory(out_dir: Path) -> dict[str, Any]:
     specs = protocol.e2_specs()
     if not isinstance(rows, list) or len(rows) > len(specs):
         raise ValueError("invalid spike E2 result list")
+    if rows and manifest.get("e1") is None:
+        raise ValueError("spike trials require registered inputs and supply audit")
     for row, spec in zip(rows, specs, strict=False):
         if row.get("trial_id") != spec.trial_id or row.get("file") != f"{spec.trial_id}.json":
             raise ValueError("spike E2 order or file identity differs")
-        artifact = _read(out_dir / row["file"])
+        artifact = _read_registered(out_dir, files, row["file"])
+        referenced.add(row["file"])
         validate_trial(spec, artifact)
         if (
             artifact["spec"]["source_commit"] != source_commit
@@ -350,12 +373,22 @@ def validate_spike_directory(out_dir: Path) -> dict[str, Any]:
     plans: dict[str, Mapping[str, Any]] = {}
     for role, entry in (manifest.get("e3_plans") or {}).items():
         bundle = protocol.inputs[role]
-        plan = _read(out_dir / f"e3-plan-{role}.json")
+        plan = _read_registered(out_dir, files, f"e3-plan-{role}.json")
+        referenced.add(f"e3-plan-{role}.json")
         validate_phase_one(plan, bundle)
         if entry != {"file": f"e3-plan-{role}.json", "has_targets": plan["targets"] is not None}:
             raise ValueError("spike plan row differs from its artifact")
-        if plan["parameters"]["workers"] != protocol.plan_options.workers:
-            raise ValueError("spike plan workers differ from registration")
+        if plan["parameters"] != _options_record(protocol.plan_options):
+            raise ValueError("spike plan parameters differ from registration")
+        if plan["targets"] is not None:
+            for level in PLAN_LEVELS:
+                if any(lv == level and r == role for lv, r, _ in protocol.e3):
+                    name = f"e3-variant-{role}-{level}.json"
+                    variant = _read_registered(out_dir, files, name)
+                    validate_schedule_variant(
+                        bundle, plan["targets"], variant, plan_digest=plan_sha256(plan)
+                    )
+                    referenced.add(name)
         plans[role] = plan
     e3_rows = manifest.get("e3_results")
     if not isinstance(e3_rows, list) or len(e3_rows) > len(protocol.e3):
@@ -374,11 +407,14 @@ def validate_spike_directory(out_dir: Path) -> dict[str, Any]:
             }:
                 raise ValueError("spike E3 without a plan must be declared not run")
             continue
-        variant = _read(out_dir / f"e3-variant-{role}-{level}.json")
+        variant = _read_registered(out_dir, files, f"e3-variant-{role}-{level}.json")
         validate_schedule_variant(
             protocol.inputs[role], plan["targets"], variant, plan_digest=plan_sha256(plan)
         )
-        artifact = _read(out_dir / f"{trial_id}.json")
+        artifact = _read_registered(out_dir, files, f"{trial_id}.json")
+        referenced.add(f"{trial_id}.json")
+        if artifact.get("spec", {}).get("source_commit") != source_commit:
+            raise ValueError("spike E3 trial is bound to another commit")
         validate_trial(protocol.e3_spec(level, role, seed, variant), artifact)
         if row.get("file") != f"{trial_id}.json" or row.get("status") != artifact["status"]:
             raise ValueError("spike E3 row differs from its bound artifact")
@@ -389,14 +425,17 @@ def validate_spike_directory(out_dir: Path) -> dict[str, Any]:
             continue
         if row.get("rescore_file") != f"{trial_id}-rescore.json":
             raise ValueError("publishable spike E3 trial lacks its rescoring")
-        if _read(out_dir / row["rescore_file"]) != rescore:
+        if _read_registered(out_dir, files, row["rescore_file"]) != rescore:
             raise ValueError("spike rescoring differs from independent recomputation")
+        referenced.add(row["rescore_file"])
         if rescore["hard_violations"] != 0:
             raise ValueError("spike E3 roster violates an original hard rule")
         planned = plan["capped_high"]["measures"]
         for rule_id in _pinned_rule_ids(plan, level):
             if rescore["soft_measures"][rule_id] != planned[rule_id]:
                 raise ValueError(f"pinned measure {rule_id} differs from the phase-one plan")
+    if set(files) != referenced:
+        raise ValueError("registered artifacts differ from recorded spike progress")
     if manifest["completion_status"] == "complete" and (
         manifest.get("e1") is None or len(rows) != len(specs) or len(e3_rows) != len(protocol.e3)
     ):
