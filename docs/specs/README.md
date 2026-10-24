@@ -33,7 +33,7 @@
 | S19 | 全仓审核整改：发布、隐私与配置完整性 | F2、F5、F11、F14 | S03–S05、S10、S15 | M2/M3 | **已完成，76b8859**（[报告](S19-audit-safety-repairs/report.md)；逐条AI发送前预览；现有数据维护和新实模型验收未执行） |
 | S20 | 引擎语义与自然月交叉验收 | F2、F3 | S02、S16、S17、S19 | M2 | **已完成，0fe1317**（[报告](S20-engine-semantic-repairs/report.md)；T10月度激活、诊断硬软边界、T13完整月验收） |
 
-S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；不改历史实验结果或生产预算。
+S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；44 个旧 JSON 的 Git 字节保真见[独立报告](S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)。不改历史实验结论或生产预算。
 
 **M1 完成标志**（PRD 第 12 节）：用真实科室的历史班表跑规律挖掘，护士长认可的规则假设 ≥ 50%；生成的班表获得护士长认可。
 
