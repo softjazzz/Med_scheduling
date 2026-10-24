@@ -1,6 +1,6 @@
 # 交接文档
 
-> **2026-10-23：执行Claude可行性预算任务书。** D/E新增单次remaining可行性预算及实际UNKNOWN文案，先保持tier_share默认，F0两臂ABBA→F1→F2完成且G1–G5全过后才单独切默认，均走完整门禁、不推送。任务书`docs/plans/2026-10-23-s18-feasibility-budget.md`。G更正已确认旧次数层五份200人单输入墙钟也超限，不能只看总超6秒；AC-20正文与实验硬墙钟分开记录，T4.7d另列待办且本轮不实现。状态更新以本轮报告/tasks及实际提交为准，不启动5×5或分步求解。
+> **2026-10-23：可行性预算任务已交付，G4失败，默认保留tier_share。** D/E/G实现提交`d7058ae`完整门禁engine553/API434/Web6+134/harness8通过。绑定该提交F0两臂ABBA→F1→F2共30次已完整串行并严格目录校验；F0各10/10可发布、unknown/error均0，G1/G2/G3/G5通过；F1/F2虽10/10可发布，100人seed1/2/3工时77/759/1517导致G4未过，依任务书不切默认、不重跑。报告`docs/specs/S18-solver-quality-baseline/feasibility-budget-2026-10-23.md`含原表/分布/红绿/文案流向/mtime差异，manifest在`docs/results/s18-feasibility-budget-20261023/`。结果提交以受控脚本实际输出为准。旧次数层单输入及总硬墙钟未达已追加更正；T4.7d、加强下界及下一步由Claude审核后与用户决定，不启动5×5/分步求解，不推送。
 
 > **2026-10-14 当前工作：第 1 步测量结果交付，200 人质量仍未解决。** 实现提交 `e92615b` 完整门禁 engine540/API434/Web6+134/harness8 通过。用户要求继续后正式执行：第一批 M2/M1 共20份后会话中断，原目录保持 incomplete；[新预注册第二批](plans/2026-10-14-s18-measurement-batch2.md)完整运行30次观测、7份次数层及15份供需审计，严格目录校验通过。结果目录 `docs/results/s18-step1-measurement-20261014-batch2/`；50/100人各10/10可发布，200人7/10可发布、3 unknown。200人工时中位数73,966，对应已证次数下界21,321，gap52,645；3次目标元数据偏高但返回解与独立校验一致。**C总墙钟3606.035秒超3600秒约6.035秒，严格预算验收待Claude评审，不能把validator通过等同所有要求达标。** [报告](specs/S18-solver-quality-baseline/step1-measurement-2026-10-13.md)及[完整附表](specs/S18-solver-quality-baseline/step1-measurement-data-2026-10-14.md)。本轮无生产策略修改，不推送、不启动5×5；全部实验已退出。结果门禁/提交以受控脚本最终输出为准。
 

@@ -77,8 +77,8 @@ C 顺序：200/0→100/0→50/0→200/1→200/2→200/3→200/4（规模/data se
 - [x] T4.8a D/E：可行性单次remaining模式、同读数stats、无目标不变量及真实UNKNOWN/近截止回归；默认tier_share、质量层公式不变（AC-21、22；solve+bench集成156通过，红绿见本轮报告，完整门禁以受控实现提交为凭据）。
 - [x] T4.8b 新trial/run/失败证据强绑模式，旧格式只读tier_share兼容；API stats往返，文案流向核对（AC-21、22；篡改测试、API单项7.19s通过；旧冻结保护由完整门禁覆盖）。
 - [x] T4.8c G：重新核对mtime，追加次数层单输入/总墙钟、not_run证据和遍历设计缺口更正，登记T4.7d（AC-15、20；与Claude数字仅0.1秒取整差异）。
-- [ ] T4.8d 实现提交后F0→F1→F2串行，冻结全部成功/失败和完整分布，公开目录校验及G1–G5逐项判定（AC-21）。
-- [ ] T4.8e 仅G1–G5全过时独立切remaining默认值、同步设计与完整门禁；未过则明确保留tier_share（AC-21）。
+- [x] T4.8d 实现提交d7058ae后F0→F1→F2串行，冻结30份及完整分布，公开目录校验及G1–G5逐项判定（AC-21；G1/2/3/5通过、G4失败，见本轮报告）。
+- [x] T4.8e 条件已判定：G4失败，100人seed1/2/3工时77/759/1517，生产默认明确保留tier_share，不执行切换提交，不重跑或改门槛（AC-21；不是remaining默认已切换）。
 
 F预注册：F0为原200人data seed 0，每search seed 0–9各tier_share(A)/remaining(B)一次；偶数seed A,B，奇数seed B,A。60秒、8workers、current_assignment、current预算、trace=True、diagnose=False，原规则/权重/输入不变。接着F1=50人30秒remaining seed0–4，F2=100人60秒remaining seed0–4，其他控制同上。新目录docs/results/s18-feasibility-budget-<实际日期>/，首次求解前manifest落盘，强绑实现提交与SHA256。中断保留incomplete，停下报告，不自动重跑。
 
