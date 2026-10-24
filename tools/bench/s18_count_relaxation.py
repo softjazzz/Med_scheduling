@@ -295,8 +295,14 @@ def solve_count_relaxation(
     objective: Literal["hours", "high"],
     options: CountSolveOptions,
     spread_limits: tuple[int, int] | None = None,
+    work_day_caps: Mapping[str, int] | None = None,
 ) -> CountSolveResult:
-    """Solve one count relaxation; every bound is for the declared objective."""
+    """Solve one count relaxation; every bound is for the declared objective.
+
+    ``work_day_caps`` (S18 spike only) caps each listed member's work-state count. It is
+    a heuristic restriction, not implied by hard rules, so a capped optimum is not a
+    lower bound of the full problem. ``None`` leaves the model unchanged.
+    """
     call_started = perf_counter()
     model = cp_model.CpModel()
     problem = relaxation.problem
@@ -346,6 +352,20 @@ def solve_count_relaxation(
                 model.add(total >= len(day_class.days) * params.min)
             if params.max is not None:
                 model.add(total <= len(day_class.days) * params.max)
+    if work_day_caps is not None:
+        unknown = set(work_day_caps) - set(relaxation.staff_ids)
+        if unknown:
+            raise ValueError(f"work-day caps name unknown staff: {sorted(unknown)}")
+        work_codes = [shift.code for shift in problem.shift_types if shift.state == "work"]
+        for staff_id, cap in sorted(work_day_caps.items()):
+            model.add(
+                sum(
+                    variables[(staff_id, code, day_class.id)]
+                    for code in work_codes
+                    for day_class in relaxation.day_classes
+                )
+                <= cap
+            )
 
     measure_vars: dict[str, cp_model.LinearExprT] = {}
     spread_vars: dict[str, cp_model.IntVar | int] = {}

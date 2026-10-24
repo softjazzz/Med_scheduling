@@ -85,3 +85,14 @@ C 顺序：200/0→100/0→50/0→200/1→200/2→200/3→200/4（规模/data se
 F预注册：F0为原200人data seed 0，每search seed 0–9各tier_share(A)/remaining(B)一次；偶数seed A,B，奇数seed B,A。60秒、8workers、current_assignment、current预算、trace=True、diagnose=False，原规则/权重/输入不变。接着F1=50人30秒remaining seed0–4，F2=100人60秒remaining seed0–4，其他控制同上。新目录docs/results/s18-feasibility-budget-<实际日期>/，首次求解前manifest落盘，强绑实现提交与SHA256。中断保留incomplete，停下报告，不自动重跑。
 
 门槛：G1所有班表独立硬违规0、soft一致、目录校验通过；G2 F0 remaining unknown+error不增且可发布数不降；G3没有同seed A可发布而B不可发布；G4 F1/F2共10/10可发布且工时0；G5 remaining每次budget_s精确等于feasibility_remaining_before_s。质量差异不作门槛，不宣称质量改善。每阶段提交均走commit-checked.sh，不推送，不启动5×5或分步求解。
+
+### 2026-10-24 判定性小实验（重启条件"用户另行授权"，运行前预注册）
+
+依据[判定性小实验任务书](../../plans/2026-10-24-s18-decisive-spike.md)修订 1。执行方为 Claude，在仓库外独立工作区实施；跑测试前确认没有其他本项目测试或门禁在运行，正式实验和门禁等用户确认空档。
+
+- [x] T6.1 E1 平衡变体、`effective_fte` 手算例子、篡改拒绝（AC-23；`test_s18_spike_inputs.py` 8 项。测试与实现在等待 Codex 门禁期间一起写成，红灯通过暂时移走实现文件观察到：3 个测试文件收集失败；放回后通过）。
+- [x] T6.2 次数上限参数、第一阶段计划及其独立校验、第二阶段变体、工时与上班天数的前提、30 人 witness 往返（AC-24、25；`test_s18_two_phase.py` 7 项。上限参数单独红灯：`TypeError: unexpected keyword argument 'work_day_caps'`）。
+- [x] T6.3 注册、30 人协议端到端真实运行与复核、5 类重哈希篡改拒绝、目录重启拒绝（AC-26；`test_s18_spike.py` 7 项）。
+- [ ] T6.4 实现提交之后，在用户确认的空档内串行运行精简版 E1→E2→E3，冻结结果、写报告、补冻结保护，并走受控结果提交（AC-23 至 AC-26）。
+
+预注册（精简版）：P=冻结 200 人 data seed 0，B=平衡变体。E2：先按 search seed 0–2，再按输入 P、B，再按时限 60/300 秒，最后加 P seed 0 的 1200 秒，共 13 次。E3：第一阶段对 B、P 各做 3 次次数调用（不带上限的 hours、high，带上限的 high；每次 60 秒、8 workers、seed 0）；第二阶段 L-a 为 seed 0–2 × P、B，L-b 为 seed 0 × P、B，每次 120 秒，共 8 次。全部为 current_assignment、tier_share、current 预算、8 workers、trace 开启、diagnose 关闭。结果目录 `docs/results/s18-spike-<实际运行日期>/`。解读口径见任务书第 3 节和 4.4 节，只作诊断信号。
