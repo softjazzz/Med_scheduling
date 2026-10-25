@@ -129,7 +129,12 @@ def cancel_job(
     body: Empty,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
-        row = load_job(conn, scope.ward_id, job_id)
+        row = conn.execute(
+            f"SELECT {JOB_COLUMNS} FROM solve_job WHERE id = %s AND ward_id = %s FOR UPDATE",
+            (job_id, scope.ward_id),
+        ).fetchone()
+        if row is None:
+            raise ApiError(404, "JOB_NOT_FOUND", "没有找到这个生成任务")
         if row["status"] == "queued":
             conn.execute(
                 "UPDATE solve_job SET status = 'cancelled', finished_at = now() WHERE id = %s",
