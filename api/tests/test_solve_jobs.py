@@ -334,7 +334,12 @@ def test_infeasible_gaps_name_the_unavailable_people(app: FastAPI, head: Api, wo
                 "end_date": "2026-12-10",
             },
         )
-    created = solve_job(ward, period).json()
+    # A failed creation must show its status and body, not a KeyError on the missing id.
+    response = solve_job(ward, period)
+    assert response.status_code == 202, (
+        f"job creation returned {response.status_code}: {response.text}"
+    )
+    created = response.json()
     worker(app).run_once()
     gaps = job(ward, created["id"])["result"]["diagnosis"]["gaps"]
     assert len(gaps) == 1
