@@ -561,7 +561,7 @@ export function Workbench() {
               type="warning"
               showIcon
               className="mb"
-              title="规则、人员或请假已变化，这个版本需要重新生成"
+              title="规则、人员、请假或节假日已变化，这个版本需要重新生成"
               description="违规标记已按最新规则计算。"
             />
           )}
@@ -616,7 +616,8 @@ export function Workbench() {
                 onClick={() =>
                   void download(
                     `${pbase}/rosters/${roster.version}/export.xlsx`,
-                    `排班-${period?.start_date}-第${roster.version}版-草案.xlsx`,
+                    // Same rule as the server and the print view: published and clean (S21D).
+                    `排班-${period?.start_date}-第${roster.version}版${viewed.published && roster.hard_violations === 0 ? "" : "-草案"}.xlsx`,
                   ).catch((err: unknown) => message.error(errorText(err)))
                 }
               >
@@ -624,7 +625,7 @@ export function Workbench() {
               </Button>
               <Button
                 icon={<PrinterOutlined />}
-                onClick={() => window.open(`#/print/${period?.id}/${roster.version}`, "_blank")}
+                onClick={() => window.open(`#/print/${session.ward.id}/${period?.id}/${roster.version}`, "_blank")}
               >
                 打印
               </Button>

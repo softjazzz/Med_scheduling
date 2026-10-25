@@ -13,7 +13,7 @@
 > - 报告见 [C](specs/S21-consistency-remediation/c-2026-10-25.md)、[E](specs/S21-consistency-remediation/e-2026-10-25.md)、[B](specs/S21-consistency-remediation/b-2026-10-25.md)。E、B 第一次专项检查的失败（S07 创建作业没有 id；run.mjs 下拉点击没生效）都已记录，并保留了日志。
 > - **分层检查**：见 `AGENTS.md`。`commit-checked.sh` 默认仍是全量；专项和文档模式的实际范围由脚本自动写进提交说明，不能当作全量通过。
 > - **B 收录的共享夹具**：`tools/dev/e2e_env.py` 新增一个合成双科室护士长。
-> - **F 的 H2、H3** 已由 Claude 决定，记录在交接目录的状态文件里，尚未写进仓库；F 的实现、D、G 和 300 秒预算都没开始。
+> - **收口之后**：F 的语义决定已写进仓库（`b81b8a6`，[F 决定](specs/S21-consistency-remediation/f-decisions-2026-10-25.md)，S14-Q3a/Q4a）。D 用专项模式提交（[D 报告](specs/S21-consistency-remediation/d-2026-10-25.md)）。G、F 实现、S21 的最终全量和 300 秒预算还没做。
 > - **已知计时门槛**：S08 的 200 人网格滚动 p95 门槛 33ms 处在丢一帧的边缘（实测出现过 33.40ms），可能偶发挡门禁，没有修改。
 > - 不推送。
 

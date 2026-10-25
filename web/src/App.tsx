@@ -203,10 +203,12 @@ export function App() {
   }
 
   const [route = "workbench", ...params] = hash.split("/");
-  if (route === "print" && params.length === 2) {
+  // #/print/<ward>/<period>/<version>; the older #/print/<period>/<version> uses the session ward.
+  if (route === "print" && (params.length === 2 || params.length === 3)) {
+    const [printWard, printPeriod, printVersion] = params.length === 3 ? params : [undefined, ...params];
     return (
       <SessionContext.Provider value={session}>
-        <PrintView periodId={params[0] ?? ""} version={Number(params[1])} />
+        <PrintView wardId={printWard} periodId={printPeriod ?? ""} version={Number(printVersion)} />
       </SessionContext.Provider>
     );
   }

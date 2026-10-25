@@ -426,6 +426,7 @@ def export_version(
             ).fetchall()
         }
     assert ward is not None
+    draft = not (period["published_version"] == version and row["hard_violations"] == 0)
     content = export_workbook(
         ward_name=ward["name"],
         dates=period_dates(period["start_date"], period["end_date"]),
@@ -433,10 +434,12 @@ def export_version(
         names=names,
         shift_colors=colors,
         holidays=set(period["holidays"]),
-        draft=not (period["published_version"] == version and row["hard_violations"] == 0),
+        draft=draft,
         hard_violations=row["hard_violations"],
     )
-    filename = quote(f"{ward['name']}-{period['start_date']}-v{version}-草案.xlsx")
+    # S21D AC-D3: the file name follows the same rule as the in-sheet draft mark.
+    suffix = "-草案" if draft else ""
+    filename = quote(f"{ward['name']}-{period['start_date']}-v{version}{suffix}.xlsx")
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

@@ -20,6 +20,7 @@ import { verifyFixtureOutput } from "./fixture-output.mjs";
 import { verifySelectorFidelity } from "./selector-fidelity.mjs";
 import { verifyHolidayStale } from "./holiday-stale.mjs";
 import { verifyUnsavedNavigation } from "./unsaved-navigation.mjs";
+import { verifyPrintExport } from "./print-export.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -384,7 +385,7 @@ async function main() {
     await page.getByText("导入乙").waitFor();
     check(true, "import commits after a clean preview");
     await page.goto(`${baseUrl}/#/workbench`);
-    await page.getByText("规则、人员或请假已变化").waitFor();
+    await page.getByText("规则、人员、请假或节假日已变化").waitFor();
     await page.locator(".grid-scroll").evaluate((el) => el.scrollTo(0, el.scrollHeight));
     const newRow = page.locator(".grid-row", { has: page.locator(".grid-name", { hasText: "导入乙" }) });
     await newRow.waitFor();
@@ -1018,6 +1019,14 @@ async function main() {
     step = "unsaved-navigation";
     for (const description of await verifyUnsavedNavigation({
       page, baseUrl, wardId: info.ward, token: info.head_nurse_token, multiward: info.multiward,
+    })) {
+      check(true, description);
+    }
+
+    // S21D: print status, ward-bound print links and Excel file names.
+    step = "print-export";
+    for (const description of await verifyPrintExport({
+      page, baseUrl, wardId: info.ward, token: info.head_nurse_token, grid: info.grid, multiward: info.multiward,
     })) {
       check(true, description);
     }

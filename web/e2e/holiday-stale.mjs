@@ -63,6 +63,7 @@ export async function verifyHolidayStale({ page, baseUrl, wardId, token }) {
   await show();
   await staleAlert.waitFor({ timeout: 5000 });
   check(await staleAlert.isVisible(), "the workbench shows the existing “需要重新生成” warning after a holiday change");
+  check((await staleAlert.innerText()).includes("节假日"), "the warning names holidays as a possible change (S21 AC-D4)");
   check(changed.requests_version === period.requests_version + 1, "a changed holiday set advances the period input version");
   const versions = await request("GET", `/periods/${period.id}/rosters`);
   check(versions.length === 1 && versions[0].stale === true, "the saved version is reported stale by the API");
