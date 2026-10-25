@@ -18,6 +18,7 @@ import { confirmAssistantMessage, verifyAiPrivacyPreview } from "./ai-privacy-pr
 import { verifyGrid200 } from "./grid-200.mjs";
 import { verifyFixtureOutput } from "./fixture-output.mjs";
 import { verifySelectorFidelity } from "./selector-fidelity.mjs";
+import { verifyHolidayStale } from "./holiday-stale.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -964,6 +965,12 @@ async function main() {
     // S08 AC-09: isolated API-imported 30/200-person manual grids, no solve job.
     step = "grid-200";
     for (const description of await verifyGrid200({ page, baseUrl, grid: info.grid, fixtures: info.fixtures })) {
+      check(true, description);
+    }
+
+    // S21C: a changed holiday set marks the saved roster as needing regeneration.
+    step = "holiday-stale";
+    for (const description of await verifyHolidayStale({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
       check(true, description);
     }
 
