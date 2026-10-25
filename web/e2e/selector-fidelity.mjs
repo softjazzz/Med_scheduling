@@ -6,9 +6,48 @@ import { mkdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
 
+// Wait until an element has no running animations and keeps the same position for
+// consecutive frames, so a click lands where the element finally rests.
+async function settle(locator, what) {
+  const still = await locator.evaluate(async (element) => {
+    await Promise.all(element.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)));
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    let last = JSON.stringify(element.getBoundingClientRect());
+    for (let i = 0; i < 30; i += 1) {
+      await frame();
+      const now = JSON.stringify(element.getBoundingClientRect());
+      if (now === last) return true;
+      last = now;
+    }
+    return false;
+  });
+  if (!still) throw new Error(`${what} kept moving and never settled`);
+}
+
 async function pickOption(page, combo, text) {
+  // Long rule pages put the editor near the viewport edge; scrolling while the dropdown
+  // is still positioning itself can move the option away from a pending click.
+  await combo.scrollIntoViewIfNeeded();
+  await settle(combo, "selector field");
   await combo.click();
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: text }).first().click();
+  const dropdown = page.locator(".ant-select-dropdown:visible");
+  await dropdown.waitFor();
+  const option = dropdown.locator(".ant-select-item-option", { hasText: text }).first();
+  await option.scrollIntoViewIfNeeded();
+  await settle(dropdown, "selector dropdown");
+  await settle(option, `selector option “${text}”`);
+  const wasSelected = await option.evaluate((element) => element.classList.contains("ant-select-item-option-selected"));
+  await option.click();
+  // The click must visibly toggle the option (select, or deselect one already chosen)
+  // before the dropdown closes. Without this, a click that never took effect saves
+  // silently and only fails the later read-back, hiding whether the test or the editor
+  // lost the choice. No retry: the same single click, then wait for the shown state.
+  const state = wasSelected ? ":not(.ant-select-item-option-selected)" : ".ant-select-item-option-selected";
+  await page.locator(`.ant-select-dropdown:visible .ant-select-item-option${state}`, { hasText: text }).first()
+    .waitFor({ timeout: 3000 })
+    .catch(() => {
+      throw new Error(`selector option “${text}” was clicked but is not shown as ${wasSelected ? "deselected" : "selected"}`);
+    });
   await page.locator(".ant-modal-title:visible").click();
   await page.locator(".ant-select-dropdown:visible").waitFor({ state: "hidden" });
 }
