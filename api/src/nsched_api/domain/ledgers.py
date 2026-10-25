@@ -111,14 +111,19 @@ def balances(
     assert ward is not None
     first = window_start(ward["ledger_window"], anchor or before)
 
+    # S14-Q4a: an opening applies only when its date lies inside the window and before
+    # this balance; then it replaces the periods up to that date. Otherwise it is ignored
+    # entirely: no opening count and no period excluded by its date.
     as_of: dict[str, date] = {}
     for row in conn.execute(
         "SELECT ledger_key, staff_code, count, as_of FROM ledger_opening "
         "WHERE ward_id = %s AND ledger_key = ANY(%s)",
         (ward_id, list(ledgers)),
     ).fetchall():
+        if not first <= row["as_of"] < before:
+            continue
         as_of[row["ledger_key"]] = row["as_of"]
-        if first <= row["as_of"] < before and row["staff_code"] in out[row["ledger_key"]]:
+        if row["staff_code"] in out[row["ledger_key"]]:
             out[row["ledger_key"]][row["staff_code"]] += row["count"]
 
     periods = conn.execute(
