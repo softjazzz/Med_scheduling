@@ -262,6 +262,10 @@ export async function verifySelectorFidelity({ page, baseUrl, wardId, token }, o
       await page.goto(`${baseUrl}/#/rules`);
       await page.reload();
       await page.getByRole("button", { name: `修改 ${label}`, exact: true }).click();
+      // Edits may start with non-waiting reads (count/isVisible); the editor must be open
+      // with the rule's draft loaded (the name field renders with it). Waiting only, no retry.
+      await editor.waitFor();
+      await editor.getByRole("textbox", { name: "规则名称" }).waitFor();
       await test.edit();
       if (test.screenshot && process.env.NSCHED_S21A_EVIDENCE_DIR) {
         // Capture the settled form, not Ant Design's opening animation or the
