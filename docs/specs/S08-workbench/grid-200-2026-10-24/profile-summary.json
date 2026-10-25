@@ -1,0 +1,339 @@
+{
+  "diagnostic_only": true,
+  "source": "C:/Users/Coldplay/AppData/Local/Temp/nsched-s08-scroll-20261024-profile-evidence/grid-200-scroll.cpuprofile",
+  "source_sha256": "55359b734e1aeabe3961893293e41f0b9e77d59919fa20cddeafb51373ab0692",
+  "duration_ms": 1490.337,
+  "top_single_call_path_samples": [
+    {
+      "self_sample_ms": 531.255,
+      "frame": {
+        "functionName": "(program)",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      },
+      "parent": {
+        "functionName": "(root)",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      }
+    },
+    {
+      "self_sample_ms": 264.171,
+      "frame": {
+        "functionName": "getBoundingClientRect",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      },
+      "parent": {
+        "functionName": "layout",
+        "scriptId": "59",
+        "url": "",
+        "lineNumber": 20,
+        "columnNumber": 19
+      }
+    },
+    {
+      "self_sample_ms": 96.744,
+      "frame": {
+        "functionName": "(idle)",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      },
+      "parent": {
+        "functionName": "(root)",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      }
+    },
+    {
+      "self_sample_ms": 83.485,
+      "frame": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 135266
+      },
+      "parent": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 134830
+      }
+    },
+    {
+      "self_sample_ms": 51.748,
+      "frame": {
+        "functionName": "ap",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 34,
+        "columnNumber": 7983
+      },
+      "parent": {
+        "functionName": "Tl",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 97182
+      }
+    },
+    {
+      "self_sample_ms": 30.641,
+      "frame": {
+        "functionName": "(garbage collector)",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      },
+      "parent": {
+        "functionName": "(root)",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      }
+    },
+    {
+      "self_sample_ms": 29.68,
+      "frame": {
+        "functionName": "tp",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 34,
+        "columnNumber": 71
+      },
+      "parent": {
+        "functionName": "ap",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 34,
+        "columnNumber": 7983
+      }
+    },
+    {
+      "self_sample_ms": 25.711,
+      "frame": {
+        "functionName": "SY",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 41305
+      },
+      "parent": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 135266
+      }
+    },
+    {
+      "self_sample_ms": 20.895,
+      "frame": {
+        "functionName": "removeChild",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      },
+      "parent": {
+        "functionName": "gu",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 107089
+      }
+    },
+    {
+      "self_sample_ms": 17.916,
+      "frame": {
+        "functionName": "setAttribute",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      },
+      "parent": {
+        "functionName": "It",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 5595
+      }
+    },
+    {
+      "self_sample_ms": 17.605,
+      "frame": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 134830
+      },
+      "parent": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 133847
+      }
+    },
+    {
+      "self_sample_ms": 15.678,
+      "frame": {
+        "functionName": "ua",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 35057
+      },
+      "parent": {
+        "functionName": "el",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 80938
+      }
+    },
+    {
+      "self_sample_ms": 14.17,
+      "frame": {
+        "functionName": "oZ",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 136653
+      },
+      "parent": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 143949
+      }
+    },
+    {
+      "self_sample_ms": 13.523,
+      "frame": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 135266
+      },
+      "parent": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 134830
+      }
+    },
+    {
+      "self_sample_ms": 12.8,
+      "frame": {
+        "functionName": "QX",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 133641
+      },
+      "parent": {
+        "functionName": "",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 389,
+        "columnNumber": 135266
+      }
+    },
+    {
+      "self_sample_ms": 12.299,
+      "frame": {
+        "functionName": "Tl",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 97182
+      },
+      "parent": {
+        "functionName": "Cu",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 109507
+      }
+    },
+    {
+      "self_sample_ms": 12.117,
+      "frame": {
+        "functionName": "next",
+        "scriptId": "59",
+        "url": "",
+        "lineNumber": 27,
+        "columnNumber": 19
+      },
+      "parent": {
+        "functionName": "(root)",
+        "scriptId": "0",
+        "url": "",
+        "lineNumber": -1,
+        "columnNumber": -1
+      }
+    },
+    {
+      "self_sample_ms": 9.59,
+      "frame": {
+        "functionName": "$t",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 10407
+      },
+      "parent": {
+        "functionName": "en",
+        "scriptId": "5",
+        "url": "http://127.0.0.1:62532/assets/index-CtRAzvN3.js",
+        "lineNumber": 33,
+        "columnNumber": 10659
+      }
+    }
+  ],
+  "source_map_inspection": {
+    "baseline": "8a95f8257a5885bfab328d6e7669c26d739ce3d2",
+    "bundle": "index-CtRAzvN3.js",
+    "locations": [
+      {
+        "generated_line": 390,
+        "generated_column": 135266,
+        "source": "web/src/components/RosterGrid.tsx",
+        "source_line": 108
+      },
+      {
+        "generated_line": 390,
+        "generated_column": 134830,
+        "source": "web/src/components/RosterGrid.tsx",
+        "source_line": 86
+      },
+      {
+        "generated_line": 35,
+        "generated_column": 7983,
+        "source": "react-dom-client.production.js",
+        "source_line": 15035,
+        "name": "updateProperties"
+      }
+    ]
+  }
+}

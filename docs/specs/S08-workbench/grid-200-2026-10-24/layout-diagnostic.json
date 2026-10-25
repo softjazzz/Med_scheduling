@@ -1,0 +1,240 @@
+{
+  "schema_version": "nsched-s08-grid-browser/v1",
+  "cases": [
+    {
+      "count": 30,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "dataReadyAtMs": 437.40000000596046,
+      "firstPaintAtMs": 516.8000000119209,
+      "firstDrawMs": 79.40000000596046,
+      "stepPx": 102,
+      "scrollStartMs": 668.9000000059605,
+      "scrollEndMs": 789.9000000059605,
+      "framesMs": [
+        18.100000000000023,
+        17.700000000000045,
+        18,
+        17.199999999999932,
+        17.90000000000009,
+        17.59999999999991,
+        17.200000000000045
+      ],
+      "rowSamples": [
+        25,
+        28,
+        28,
+        30,
+        30,
+        29,
+        29,
+        26,
+        26,
+        23,
+        23,
+        23,
+        23,
+        23
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 30,
+      "p95Ms": 18.100000000000023,
+      "maxFrameMs": 18.100000000000023,
+      "longTasks": [],
+      "scrollTop": 511,
+      "scrollHeight": 1067,
+      "clientHeight": 556,
+      "scrollLeft": 320,
+      "initial": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "final": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "lastName": "合成网格S030S030 N2",
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    },
+    {
+      "count": 30,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "dataReadyAtMs": 401.69999998807907,
+      "firstPaintAtMs": 488.90000000596046,
+      "firstDrawMs": 87.2000000178814,
+      "stepPx": 102,
+      "scrollStartMs": 559.7999999821186,
+      "scrollEndMs": 686.5999999940395,
+      "framesMs": [
+        17.300000000000068,
+        18,
+        17.399999999999977,
+        18,
+        18,
+        17.399999999999977,
+        17.700000000000045
+      ],
+      "rowSamples": [
+        22,
+        25,
+        25,
+        28,
+        28,
+        29,
+        29,
+        26,
+        26,
+        23,
+        23,
+        21,
+        21,
+        21,
+        21
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 342,
+          "headerY": 343,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 342,
+          "headerY": 343,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 342,
+          "headerY": 343,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 342,
+          "headerY": 343,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 29,
+      "p95Ms": 18,
+      "maxFrameMs": 18,
+      "longTasks": [],
+      "scrollTop": 596,
+      "scrollHeight": 1067,
+      "clientHeight": 471,
+      "scrollLeft": 1186,
+      "initial": {
+        "paneY": 342,
+        "headerY": 343,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "final": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "lastName": "合成网格S030S030 N2",
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    }
+  ]
+}

@@ -1,0 +1,1654 @@
+{
+  "schema_version": "nsched-s08-grid-browser/v1",
+  "browser_version": "156.0.8078.48",
+  "node_version": "v20.19.0",
+  "platform": "win32",
+  "fixture": {
+    "generator": "tools/synth/ward.py",
+    "data_seed": 7,
+    "days": 31,
+    "rule_scope": "isolated empty ruleset; display acceptance, not clinical scheduling quality"
+  },
+  "cases": [
+    {
+      "count": 30,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "dataReadyAtMs": 373.7000000178814,
+      "firstPaintAtMs": 456,
+      "firstDrawMs": 82.2999999821186,
+      "stepPx": 102,
+      "scrollStartMs": 711.5999999940395,
+      "scrollEndMs": 843,
+      "framesMs": [
+        17.200000000000045,
+        17.5,
+        18.100000000000023,
+        17.899999999999977,
+        17.100000000000023,
+        17.09999999999991,
+        17.90000000000009
+      ],
+      "rowSamples": [
+        25,
+        28,
+        28,
+        30,
+        30,
+        29,
+        29,
+        26,
+        26,
+        23,
+        23,
+        23,
+        23,
+        23
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 30,
+      "p95Ms": 18.100000000000023,
+      "maxFrameMs": 18.100000000000023,
+      "longTasks": [],
+      "scrollTop": 511,
+      "scrollHeight": 1067,
+      "clientHeight": 556,
+      "scrollLeft": 320,
+      "scrollWidth": 1558,
+      "clientWidth": 1238,
+      "initial": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "final": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "lastName": "合成网格S030S030 N2",
+      "lastValues": [
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    },
+    {
+      "count": 30,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "dataReadyAtMs": 387.09999999403954,
+      "firstPaintAtMs": 464.2999999821186,
+      "firstDrawMs": 77.19999998807907,
+      "stepPx": 102,
+      "scrollStartMs": 611.7999999821186,
+      "scrollEndMs": 746.7999999821186,
+      "framesMs": [
+        17.799999999999955,
+        18,
+        17.899999999999977,
+        17.200000000000045,
+        17.100000000000023,
+        17.899999999999977,
+        17.700000000000045
+      ],
+      "rowSamples": [
+        22,
+        25,
+        25,
+        28,
+        28,
+        29,
+        29,
+        26,
+        26,
+        23,
+        23,
+        21,
+        21,
+        21,
+        21
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 29,
+      "p95Ms": 18,
+      "maxFrameMs": 18,
+      "longTasks": [],
+      "scrollTop": 596,
+      "scrollHeight": 1067,
+      "clientHeight": 471,
+      "scrollLeft": 1186,
+      "scrollWidth": 1558,
+      "clientWidth": 372,
+      "initial": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "final": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "lastName": "合成网格S030S030 N2",
+      "lastValues": [
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    },
+    {
+      "count": 200,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "dataReadyAtMs": 453.10000002384186,
+      "firstPaintAtMs": 536.8000000119209,
+      "firstDrawMs": 83.69999998807907,
+      "stepPx": 102,
+      "scrollStartMs": 777.5,
+      "scrollEndMs": 1906.1000000238419,
+      "framesMs": [
+        18,
+        17.200000000000045,
+        17.5,
+        18.100000000000023,
+        17.399999999999977,
+        17.600000000000023,
+        17.399999999999977,
+        18,
+        17.200000000000045,
+        17.799999999999955,
+        17.5,
+        17.200000000000045,
+        18.09999999999991,
+        18,
+        17.700000000000045,
+        18,
+        17.09999999999991,
+        17.300000000000182,
+        18.09999999999991,
+        18,
+        17.200000000000045,
+        17.59999999999991,
+        17.600000000000136,
+        17.59999999999991,
+        18,
+        17.299999999999955,
+        17.200000000000045,
+        18,
+        17.5,
+        18.200000000000045,
+        17.799999999999955,
+        17.90000000000009,
+        18.09999999999991,
+        18.09999999999991,
+        17.90000000000009,
+        17.200000000000045,
+        18,
+        17.200000000000045,
+        17.09999999999991,
+        18,
+        17.700000000000045,
+        17.299999999999955,
+        17.90000000000009,
+        18,
+        17.59999999999991,
+        17.200000000000045,
+        18,
+        18.09999999999991,
+        17.90000000000009,
+        18.09999999999991,
+        17.200000000000045,
+        17.90000000000009,
+        18.299999999999955,
+        17.09999999999991,
+        18.100000000000136,
+        18.09999999999991,
+        18.5,
+        17.700000000000045,
+        17.899999999999864,
+        17.800000000000182,
+        18.09999999999991,
+        17.5,
+        18
+      ],
+      "rowSamples": [
+        25,
+        28,
+        28,
+        31,
+        31,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        31,
+        31,
+        28,
+        28,
+        25,
+        25,
+        23,
+        23,
+        23,
+        23
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 33,
+      "p95Ms": 18.100000000000136,
+      "maxFrameMs": 18.5,
+      "longTasks": [],
+      "scrollTop": 6291,
+      "scrollHeight": 6847,
+      "clientHeight": 556,
+      "scrollLeft": 320,
+      "scrollWidth": 1558,
+      "clientWidth": 1238,
+      "initial": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "final": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "lastName": "合成网格S200S200 N2",
+      "lastValues": [
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    },
+    {
+      "count": 200,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "dataReadyAtMs": 409.7000000178814,
+      "firstPaintAtMs": 496.5,
+      "firstDrawMs": 86.7999999821186,
+      "stepPx": 102,
+      "scrollStartMs": 759.8000000119209,
+      "scrollEndMs": 1893.1000000238419,
+      "framesMs": [
+        17.899999999999977,
+        17.200000000000045,
+        17.199999999999932,
+        17,
+        17.100000000000023,
+        17.299999999999955,
+        17.200000000000045,
+        17.200000000000045,
+        17.899999999999977,
+        18,
+        17.600000000000023,
+        17.199999999999932,
+        17,
+        17.100000000000023,
+        17.90000000000009,
+        18.09999999999991,
+        17.90000000000009,
+        17.59999999999991,
+        17.200000000000045,
+        17.899999999999864,
+        17.40000000000009,
+        17.5,
+        18,
+        17.59999999999991,
+        17.700000000000045,
+        18.100000000000136,
+        17.09999999999991,
+        17.40000000000009,
+        17.09999999999991,
+        17.59999999999991,
+        17.90000000000009,
+        17.40000000000009,
+        17.199999999999818,
+        17.600000000000136,
+        18,
+        17,
+        17.09999999999991,
+        18.100000000000136,
+        18.199999999999818,
+        17,
+        18.200000000000045,
+        17.90000000000009,
+        18.09999999999991,
+        17.600000000000136,
+        17.199999999999818,
+        17,
+        17.200000000000045,
+        17.100000000000136,
+        18,
+        18,
+        18,
+        18.09999999999991,
+        17.200000000000045,
+        17.700000000000045,
+        18,
+        17.399999999999864,
+        17.40000000000009,
+        17.299999999999955,
+        17.59999999999991,
+        18.100000000000136,
+        17.700000000000045,
+        18.09999999999991,
+        17.5,
+        18.09999999999991
+      ],
+      "rowSamples": [
+        22,
+        25,
+        25,
+        28,
+        28,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        28,
+        28,
+        25,
+        25,
+        22,
+        22,
+        21,
+        21,
+        21,
+        21
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 30,
+      "p95Ms": 18.100000000000136,
+      "maxFrameMs": 18.200000000000045,
+      "longTasks": [],
+      "scrollTop": 6376,
+      "scrollHeight": 6847,
+      "clientHeight": 471,
+      "scrollLeft": 1186,
+      "scrollWidth": 1558,
+      "clientWidth": 372,
+      "initial": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "final": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "lastName": "合成网格S200S200 N2",
+      "lastValues": [
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    }
+  ]
+}

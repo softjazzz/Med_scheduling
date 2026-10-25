@@ -1,0 +1,156 @@
+{
+  "source_sha256": "ad9e64efa4a6da6be39653cbd73e016e8df879107d7473206856a61d22babb66",
+  "source": "C:/Users/Coldplay/AppData/Local/Temp/nsched-s08-load-order-20261024-native100-evidence/initial-load-metrics.json",
+  "planned": 100,
+  "completed_cases": 51,
+  "passed_before_failure": 50,
+  "stopped_at_first_failure": true,
+  "failure": {
+    "scenario": "native-51",
+    "wires": [
+      {
+        "phase": "request",
+        "path": "/staff",
+        "method": "GET",
+        "at": 1792889250421
+      },
+      {
+        "phase": "request",
+        "path": "/shift-types",
+        "method": "GET",
+        "at": 1792889250422
+      },
+      {
+        "phase": "request",
+        "path": "/periods",
+        "method": "GET",
+        "at": 1792889250423
+      },
+      {
+        "phase": "request",
+        "path": "/ai/proposals",
+        "method": "GET",
+        "at": 1792889250423
+      },
+      {
+        "phase": "response",
+        "path": "/staff",
+        "status": 200,
+        "at": 1792889250439
+      },
+      {
+        "phase": "response",
+        "path": "/shift-types",
+        "status": 200,
+        "at": 1792889250440
+      },
+      {
+        "phase": "response",
+        "path": "/periods",
+        "status": 200,
+        "at": 1792889250442
+      },
+      {
+        "phase": "response",
+        "path": "/ai/proposals",
+        "status": 200,
+        "at": 1792889250442
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17086-2920-748f-98d8-863cd3669ef6/rosters",
+        "method": "GET",
+        "at": 1792889250457
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17086-2920-748f-98d8-863cd3669ef6/solve-jobs",
+        "method": "GET",
+        "at": 1792889250458
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17086-2920-748f-98d8-863cd3669ef6/rosters/1",
+        "method": "GET",
+        "at": 1792889250459
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17086-2920-748f-98d8-863cd3669ef6/rosters/1/quality",
+        "method": "GET",
+        "at": 1792889250459
+      },
+      {
+        "phase": "response",
+        "path": "/periods/01a17086-2920-748f-98d8-863cd3669ef6/solve-jobs",
+        "status": 200,
+        "at": 1792889250475
+      },
+      {
+        "phase": "response",
+        "path": "/periods/01a17086-2920-748f-98d8-863cd3669ef6/rosters",
+        "status": 200,
+        "at": 1792889250475
+      },
+      {
+        "phase": "response",
+        "path": "/periods/01a17086-2920-748f-98d8-863cd3669ef6/rosters/1/quality",
+        "status": 200,
+        "at": 1792889250507
+      },
+      {
+        "phase": "request",
+        "path": "/ai/proposals",
+        "method": "GET",
+        "at": 1792889280446
+      }
+    ],
+    "errors": [],
+    "lifecycle": [
+      {
+        "name": "[DEBUG-S08-load] reset ",
+        "atMs": 351.09999999403954
+      },
+      {
+        "name": "[DEBUG-S08-load] draft  0",
+        "atMs": 351.40000000596046
+      },
+      {
+        "name": "[DEBUG-S08-load] validation-effect false false ",
+        "atMs": 351.59999999403954
+      },
+      {
+        "name": "[DEBUG-S08-load] draft  200",
+        "atMs": 383.7000000178814
+      },
+      {
+        "name": "[DEBUG-S08-load] reset /wards/01a17086-1caa-7df1-b2a7-7ea98f689f21/periods/01a17086-2920-748f-98d8-863cd3669ef6",
+        "atMs": 391.80000001192093
+      },
+      {
+        "name": "[DEBUG-S08-load] roster-start /wards/01a17086-1caa-7df1-b2a7-7ea98f689f21/periods/01a17086-2920-748f-98d8-863cd3669ef6 1",
+        "atMs": 392.5
+      },
+      {
+        "name": "[DEBUG-S08-load] validation-effect true false ",
+        "atMs": 392.90000000596046
+      }
+    ],
+    "beforeRelease": {
+      "visibility": "visible",
+      "focused": true
+    },
+    "status": "failed",
+    "message": "locator.waitFor: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.grid-scroll[aria-rowcount=\"201\"] .grid-row').first() to be visible\u001b[22m\n",
+    "state": {
+      "visibility": "visible",
+      "focused": true,
+      "probe": {
+        "maxRows": 0,
+        "initial": null
+      },
+      "grid": null,
+      "status": null
+    }
+  }
+}

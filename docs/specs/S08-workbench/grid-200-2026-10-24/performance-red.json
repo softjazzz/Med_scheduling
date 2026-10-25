@@ -1,0 +1,1204 @@
+{
+  "schema_version": "nsched-s08-grid-browser/v1",
+  "browser_version": "156.0.8078.48",
+  "node_version": "v20.19.0",
+  "platform": "win32",
+  "fixture": {
+    "generator": "tools/synth/ward.py",
+    "data_seed": 7,
+    "days": 31,
+    "rule_scope": "isolated empty ruleset; display acceptance, not clinical scheduling quality"
+  },
+  "cases": [
+    {
+      "count": 30,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "dataReadyAtMs": 713.6000000238419,
+      "firstPaintAtMs": 822.5,
+      "firstDrawMs": 108.89999997615814,
+      "stepPx": 102,
+      "scrollStartMs": 989.4000000059605,
+      "scrollEndMs": 1109.800000011921,
+      "framesMs": [
+        16.733999999999924,
+        16.5,
+        16.700000000000045,
+        16.700000000000045,
+        16.799999999999955,
+        16.5,
+        16.700000000000045
+      ],
+      "rowSamples": [
+        25,
+        28,
+        28,
+        30,
+        30,
+        29,
+        29,
+        26,
+        26,
+        23,
+        23,
+        23,
+        23,
+        23
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 30,
+      "p95Ms": 16.799999999999955,
+      "maxFrameMs": 16.799999999999955,
+      "longTasks": [],
+      "scrollTop": 511,
+      "scrollHeight": 1067,
+      "clientHeight": 556,
+      "scrollLeft": 320,
+      "scrollWidth": 1558,
+      "clientWidth": 1238,
+      "initial": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "final": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "lastName": "合成网格S030S030 N2",
+      "lastValues": [
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    },
+    {
+      "count": 30,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "dataReadyAtMs": 799.5,
+      "firstPaintAtMs": 987.4000000059605,
+      "firstDrawMs": 187.90000000596046,
+      "stepPx": 102,
+      "scrollStartMs": 1169.0999999940395,
+      "scrollEndMs": 1294,
+      "framesMs": [
+        16.634000000000015,
+        16.699999999999818,
+        16.600000000000136,
+        16.700000000000045,
+        16.699999999999818,
+        16.700000000000045,
+        16.600000000000136
+      ],
+      "rowSamples": [
+        22,
+        25,
+        25,
+        28,
+        28,
+        29,
+        29,
+        26,
+        26,
+        23,
+        23,
+        21,
+        21,
+        21,
+        21
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 29,
+      "p95Ms": 16.700000000000045,
+      "maxFrameMs": 16.700000000000045,
+      "longTasks": [],
+      "scrollTop": 596,
+      "scrollHeight": 1067,
+      "clientHeight": 471,
+      "scrollLeft": 1186,
+      "scrollWidth": 1558,
+      "clientWidth": 372,
+      "initial": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "final": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "lastName": "合成网格S030S030 N2",
+      "lastValues": [
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    },
+    {
+      "count": 200,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "dataReadyAtMs": 597.4000000059605,
+      "firstPaintAtMs": 718,
+      "firstDrawMs": 120.59999999403954,
+      "stepPx": 102,
+      "scrollStartMs": 988.9000000059605,
+      "scrollEndMs": 2621.9000000059605,
+      "framesMs": [
+        16.734000000000037,
+        16.59999999999991,
+        17,
+        16.299999999999955,
+        16.700000000000045,
+        16.700000000000045,
+        16.700000000000045,
+        16.59999999999991,
+        16.90000000000009,
+        16.5,
+        16.59999999999991,
+        16.700000000000045,
+        16.700000000000045,
+        16.59999999999991,
+        33.299999999999955,
+        16.700000000000045,
+        16.700000000000045,
+        16.700000000000045,
+        16.59999999999991,
+        16.700000000000045,
+        16.700000000000045,
+        33.299999999999955,
+        16.59999999999991,
+        16.800000000000182,
+        33.19999999999982,
+        16.700000000000045,
+        16.600000000000136,
+        16.699999999999818,
+        33.30000000000018,
+        33.399999999999864,
+        33.299999999999955,
+        16.700000000000045,
+        16.600000000000136,
+        16.699999999999818,
+        16.700000000000045,
+        33.5,
+        50.100000000000136,
+        33.09999999999991,
+        66.90000000000009,
+        33.09999999999991,
+        50.299999999999955,
+        16.40000000000009,
+        50,
+        49.899999999999864,
+        16.700000000000273,
+        33.29999999999973,
+        50,
+        33.40000000000009,
+        16.699999999999818,
+        50.20000000000027,
+        16.40000000000009,
+        16.699999999999818,
+        16.59999999999991,
+        66.70000000000027,
+        16.699999999999818,
+        16.699999999999818,
+        66.60000000000036,
+        16.699999999999818,
+        16.699999999999818,
+        16.600000000000364,
+        33.5,
+        33.5,
+        16.399999999999636
+      ],
+      "rowSamples": [
+        25,
+        28,
+        28,
+        31,
+        31,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        33,
+        31,
+        31,
+        28,
+        28,
+        25,
+        25,
+        23,
+        23,
+        23,
+        23
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 33,
+      "p95Ms": 50.299999999999955,
+      "maxFrameMs": 66.90000000000009,
+      "longTasks": [
+        {
+          "startTime": 1724.0999999940395,
+          "duration": 52
+        },
+        {
+          "startTime": 1809.7000000178814,
+          "duration": 62
+        },
+        {
+          "startTime": 1906.800000011921,
+          "duration": 51
+        },
+        {
+          "startTime": 2119.800000011921,
+          "duration": 53
+        },
+        {
+          "startTime": 2319.7000000178814,
+          "duration": 58
+        },
+        {
+          "startTime": 2423,
+          "duration": 63
+        }
+      ],
+      "scrollTop": 6291,
+      "scrollHeight": 6847,
+      "clientHeight": 556,
+      "scrollLeft": 320,
+      "scrollWidth": 1558,
+      "clientWidth": 1238,
+      "initial": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "final": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "lastName": "合成网格S200S200 N2",
+      "lastValues": [
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    }
+  ],
+  "failure": {
+    "count": 200,
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "message": "200/1440: scroll frame p95 <= 33ms (50.30ms)",
+    "errors": [],
+    "requests": [
+      {
+        "phase": "request",
+        "path": "/staff",
+        "method": "GET",
+        "at": 1792890270289
+      },
+      {
+        "phase": "request",
+        "path": "/shift-types",
+        "method": "GET",
+        "at": 1792890270290
+      },
+      {
+        "phase": "request",
+        "path": "/periods",
+        "method": "GET",
+        "at": 1792890270290
+      },
+      {
+        "phase": "request",
+        "path": "/ai/proposals",
+        "method": "GET",
+        "at": 1792890270290
+      },
+      {
+        "phase": "response",
+        "path": "/staff",
+        "method": "GET",
+        "status": 200,
+        "at": 1792890270295
+      },
+      {
+        "phase": "response",
+        "path": "/periods",
+        "method": "GET",
+        "status": 200,
+        "at": 1792890270297
+      },
+      {
+        "phase": "response",
+        "path": "/shift-types",
+        "method": "GET",
+        "status": 200,
+        "at": 1792890270299
+      },
+      {
+        "phase": "response",
+        "path": "/ai/proposals",
+        "method": "GET",
+        "status": 200,
+        "at": 1792890270299
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters",
+        "method": "GET",
+        "at": 1792890270322
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/solve-jobs",
+        "method": "GET",
+        "at": 1792890270322
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/1",
+        "method": "GET",
+        "at": 1792890270322
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/1/quality",
+        "method": "GET",
+        "at": 1792890270322
+      },
+      {
+        "phase": "response",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/solve-jobs",
+        "method": "GET",
+        "status": 200,
+        "at": 1792890270329
+      },
+      {
+        "phase": "response",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters",
+        "method": "GET",
+        "status": 200,
+        "at": 1792890270330
+      },
+      {
+        "phase": "response",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/1",
+        "method": "GET",
+        "status": 200,
+        "at": 1792890270335
+      },
+      {
+        "phase": "response",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/1/quality",
+        "method": "GET",
+        "status": 200,
+        "at": 1792890270467
+      },
+      {
+        "phase": "request",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/validate",
+        "method": "POST",
+        "at": 1792890270566
+      },
+      {
+        "phase": "response",
+        "path": "/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/validate",
+        "method": "POST",
+        "status": 200,
+        "at": 1792890270606
+      }
+    ],
+    "state": {
+      "visibility": "visible",
+      "focused": true,
+      "probe": {
+        "maxRows": 33,
+        "initial": {
+          "dataReadyAtMs": 597.4000000059605,
+          "firstPaintAtMs": 718,
+          "firstDrawMs": 120.59999999403954
+        }
+      },
+      "grid": "201",
+      "status": "手工修改已保存版本无违规草案（未发布）当前违规 0 处",
+      "resources": [
+        {
+          "path": "/api/v1/me",
+          "responseEnd": 470.09999999403954,
+          "duration": 7
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/staff",
+          "responseEnd": 541.5,
+          "duration": 17
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/shift-types",
+          "responseEnd": 545,
+          "duration": 20.400000005960464
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/periods",
+          "responseEnd": 544.4000000059605,
+          "duration": 19.599999994039536
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/ai/proposals",
+          "responseEnd": 546.0999999940395,
+          "duration": 21
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters",
+          "responseEnd": 575.8000000119209,
+          "duration": 17.200000017881393
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/solve-jobs",
+          "responseEnd": 572.7000000178814,
+          "duration": 13.700000017881393
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/1",
+          "responseEnd": 597.4000000059605,
+          "duration": 38
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/1/quality",
+          "responseEnd": 679.7000000178814,
+          "duration": 119.90000000596046
+        },
+        {
+          "path": "/api/v1/wards/01a17094-5211-72bf-81ee-13b4dfa36c07/periods/01a17096-6f1c-78c7-bd79-ee94db7f2a74/rosters/validate",
+          "responseEnd": 855,
+          "duration": 42
+        }
+      ]
+    }
+  }
+}

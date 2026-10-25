@@ -24,7 +24,7 @@ export async function runBrowserAcceptance(verify) {
     NSCHED_PRIVACY_KEYS_JSON: JSON.stringify({ "synthetic-browser-v1": randomBytes(32).toString("base64") }),
   };
   const children = [];
-  const start = (args, extraEnv = {}) => {
+  const start = (args, extraEnv = {}, captureStdout = false) => {
     const child = spawn(uv, ["run", "--project", "api", ...args], {
       cwd: repo,
       env: {
@@ -34,9 +34,11 @@ export async function runBrowserAcceptance(verify) {
         ...extraEnv,
         ...privacyEnv,
       },
-      stdio: ["pipe", "pipe", "pipe"],
+      // Only the environment emits a JSON protocol. Unread API logs can fill a pipe.
+      stdio: ["pipe", captureStdout ? "pipe" : "ignore", "pipe"],
     });
     children.push(child);
+    child.stderr.resume();
     return child;
   };
   const killTree = (child) => {
@@ -47,7 +49,7 @@ export async function runBrowserAcceptance(verify) {
   let browser;
   let browserServer;
   try {
-    const environment = start(["python", "tools/dev/e2e_env.py", work]);
+    const environment = start(["python", "tools/dev/e2e_env.py", work], {}, true);
     const info = await new Promise((resolve, reject) => {
       let output = "";
       environment.stdout.on("data", (chunk) => {
@@ -97,7 +99,7 @@ export async function runBrowserAcceptance(verify) {
     await page.getByPlaceholder("nst_...").fill(info.head_nurse_token);
     await page.getByRole("button", { name: /^登\s*录$/ }).click();
     await page.getByText("排班工作台").first().waitFor();
-    const checks = await verify({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token, nurseToken: info.nurse_token });
+    const checks = await verify({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token, nurseToken: info.nurse_token, grid: info.grid, fixtures: info.fixtures });
     for (const check of checks) console.log(`ok ${check}`);
     if (errors.length) throw new Error(errors.join(" | "));
     console.log(`BROWSER ACCEPTANCE PASSED (${checks.length} checks): no browser or network errors`);

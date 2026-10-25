@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { verifyShiftDayOffset } from "./shift-day-offset.mjs";
 import { confirmAssistantMessage, verifyAiPrivacyPreview } from "./ai-privacy-preview.mjs";
+import { verifyGrid200 } from "./grid-200.mjs";
+import { verifyFixtureOutput } from "./fixture-output.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -57,11 +59,12 @@ function freePort() {
   });
 }
 
-function start(args, extraEnv = {}) {
+function start(args, extraEnv = {}, captureStdout = false) {
   const child = spawn(uv, ["run", "--project", "api", ...args], {
     cwd: repo,
     env: { ...env, ...extraEnv },
-    stdio: ["pipe", "pipe", "pipe"],
+    // Only the environment's first line is a protocol; API/worker output is not.
+    stdio: ["pipe", captureStdout ? "pipe" : "ignore", "pipe"],
   });
   children.push(child);
   child.stderr.on("data", (d) => process.env.E2E_VERBOSE && process.stderr.write(d));
@@ -122,7 +125,7 @@ async function main() {
   mkdirSync(out, { recursive: true });
 
   step = "environment";
-  const envProc = start(["python", "tools/dev/e2e_env.py", out]);
+  const envProc = start(["python", "tools/dev/e2e_env.py", out], {}, true);
   const info = JSON.parse(await firstLine(envProc));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -134,6 +137,11 @@ async function main() {
   start(["python", "-m", "nsched_api.worker"], { NSCHED_DATABASE_DSN: info.dsn });
   await waitFor(`${baseUrl}/api/v1/me`, 60000);
   log(`API on ${baseUrl}`);
+
+  step = "fixture-output";
+  for (const description of await verifyFixtureOutput({ baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+    check(true, description);
+  }
 
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const consoleErrors = [];
@@ -946,6 +954,12 @@ async function main() {
       "nurse can see proposals but cannot chat or decide",
     );
     await nurseCtx.close();
+
+    // S08 AC-09: isolated API-imported 30/200-person manual grids, no solve job.
+    step = "grid-200";
+    for (const description of await verifyGrid200({ page, baseUrl, grid: info.grid, fixtures: info.fixtures })) {
+      check(true, description);
+    }
 
     // -- global checks ---------------------------------------------------------------------------
     step = "global";
