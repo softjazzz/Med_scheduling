@@ -48,6 +48,6 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.pyright]
 include = ["src", "tests", "../tools/dev"]
-extraPaths = ["tests", "../tools/synth"]
+extraPaths = ["tests", "../tools/synth", "../tools/dev"]
 pythonVersion = "3.12"
 typeCheckingMode = "standard"

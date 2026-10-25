@@ -26,6 +26,8 @@
 - [x] TP.0 只有文档的修订 R1（plan 第 4 节、spec 状态与 AC-C2/D4/E1、本节任务、收口任务书修订 1），采用条件标记：只有包含本记录的 `docs: 明确 S21 并行归属与串行门禁合同` 受控成功提交存在时才完成；此前不创建 B/C/E worktree。实际门禁日志及检查结果见 [R1 记录](r1-2026-10-25.md)，不预填通过数。
 - [x] TP.1 R1 提交后主工作区干净，此时从 R1 建立 B/C/E 三个 worktree、各自的 API 环境，以及 `node_modules` 联接；记录路径和基线（plan 4.3）。实际：`D:\LLM\nsched-s21b`、`nsched-s21c`、`nsched-s21e`，都是 R1 `6514c3d` 上的 detached HEAD；`venv-api-s21e` 在 Claude 接手时不存在，已用 `uv sync --frozen --offline` 重建。
 - [ ] TP.2 依次集成，每组都要满足：补丁只含该组文件、在前一组提交之上重跑专项、完整门禁、受控提交（plan 4.4/4.6）。2026-10-25 用户决定：B 从主工作区撤下，顺序改为 **C→E**；B 的选择器偶发问题之后单独排查，再集成 B（见 [C 报告](c-2026-10-25.md)第 5 节）。
+- [x] TP.4 分层门禁（plan 修订 2，G1）：`tools/commit-checked.sh` 和 `tools/commit-gate.ps1` 支持 full/focused/docs；规则在 `tools/dev/commit_gate.py`；`api/tests/test_commit_gate.py` 共 28 项，先红后绿（首次是模块缺失导致收集失败；`with_scope` 新增时同样先因缺失而收集失败）。冒烟测试：docs 模式下有非 Markdown 改动、focused 模式不列测试、focused 列出 `shell:` 项、未知模式，这四种都被拒绝，没有产生提交。实际检查范围以 G1 提交说明末尾的 `Check-Scope` 为准。
+- [ ] TP.5 E、B 集成后，冻结写入，对最终状态跑一次完整门禁，记录最终提交和检查摘要（plan 修订 2 收口）。
 - [ ] TP.3 E 提交后，移除本轮新建的 worktree 和 `venv-api-s21*`，记录清理情况（plan 4.3）。
 
 ## B 导航保护
