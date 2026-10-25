@@ -17,6 +17,7 @@ import { verifyShiftDayOffset } from "./shift-day-offset.mjs";
 import { confirmAssistantMessage, verifyAiPrivacyPreview } from "./ai-privacy-preview.mjs";
 import { verifyGrid200 } from "./grid-200.mjs";
 import { verifyFixtureOutput } from "./fixture-output.mjs";
+import { verifySelectorFidelity } from "./selector-fidelity.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -954,6 +955,11 @@ async function main() {
       "nurse can see proposals but cannot chat or decide",
     );
     await nurseCtx.close();
+
+    step = "selector-fidelity";
+    for (const description of await verifySelectorFidelity({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+      check(true, description);
+    }
 
     // S08 AC-09: isolated API-imported 30/200-person manual grids, no solve job.
     step = "grid-200";

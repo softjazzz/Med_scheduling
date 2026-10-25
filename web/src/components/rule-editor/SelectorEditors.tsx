@@ -2,7 +2,7 @@
 // whether a rule is valid is decided by the server.
 
 import { MinusCircleOutlined, PlusOutlined } from "@ant-design/icons";
-import { Button, Checkbox, DatePicker, Radio, Select, Space, Switch } from "antd";
+import { Alert, Button, Checkbox, DatePicker, Radio, Select, Space, Switch } from "antd";
 import dayjs from "dayjs";
 
 import type { ShiftType, Site, Staff } from "../../api/types";
@@ -35,6 +35,10 @@ const MONTHLY_NTH_WEEKDAYS = MONTH_ORDINALS.flatMap((ordinalLabel, ordinalIndex)
 
 const arr = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : []);
 
+function valuesText(values: unknown, options: { value: string; label: string }[]): string {
+  return arr(values).map((v) => options.find((option) => option.value === v)?.label ?? v).join("、");
+}
+
 // -- staff ----------------------------------------------------------------------------
 
 type StaffMode = "all" | "labels" | "pools" | "ids";
@@ -64,6 +68,18 @@ export function StaffSelectorEditor({
   const exclude = arr(value?.exclude_ids);
   const withExclude = (base: Selector): Selector => (exclude.length ? { ...base, exclude_ids: exclude } : base);
   const allLabels = value && "labels_all" in value;
+  const hidden: string[] = [];
+  if (mode !== "ids" && arr(value?.ids).length) hidden.push(`指定人员：${valuesText(value?.ids, people)}`);
+  if ((mode !== "labels" || allLabels) && arr(value?.labels_any).length) {
+    hidden.push(`任一层级或技能：${arr(value?.labels_any).join("、")}`);
+  }
+  if ((mode !== "labels" || !allLabels) && arr(value?.labels_all).length) {
+    hidden.push(`同时具备层级或技能：${arr(value?.labels_all).join("、")}`);
+  }
+  if (mode !== "pools" && arr(value?.pools_any).length) {
+    hidden.push(`人员池：${valuesText(value?.pools_any, Object.entries(POOL_TEXT).map(([v, label]) => ({ value: v, label })))}`);
+  }
+  if (mode === "ids" && exclude.length) hidden.push(`排除人员：${valuesText(exclude, people)}`);
   return (
     <Space direction="vertical" className="full">
       <Radio.Group
@@ -73,7 +89,7 @@ export function StaffSelectorEditor({
           if (next === "all") onChange(exclude.length ? { exclude_ids: exclude } : undefined);
           else if (next === "labels") onChange(withExclude({ labels_any: [] }));
           else if (next === "pools") onChange(withExclude({ pools_any: [] }));
-          else onChange({ ids: [] });
+          else onChange(withExclude({ ids: [] }));
         }}
         options={[
           ...(allowAll ? [{ value: "all", label: "所有人" }] : []),
@@ -90,7 +106,7 @@ export function StaffSelectorEditor({
             placeholder="如 N3、N4、ICU"
             value={arr(allLabels ? value?.labels_all : value?.labels_any)}
             options={labels.map((l) => ({ value: l, label: l }))}
-            onChange={(v: string[]) => onChange(withExclude(allLabels ? { labels_all: v } : { labels_any: v }))}
+            onChange={(v: string[]) => onChange({ ...(value ?? {}), ...(allLabels ? { labels_all: v } : { labels_any: v }) })}
             aria-label="层级或技能"
           />
           <span>
@@ -99,7 +115,10 @@ export function StaffSelectorEditor({
               checked={!!allLabels}
               onChange={(on) => {
                 const list = arr(allLabels ? value?.labels_all : value?.labels_any);
-                onChange(withExclude(on ? { labels_all: list } : { labels_any: list }));
+                const base = { ...(value ?? {}) };
+                delete base.labels_any;
+                delete base.labels_all;
+                onChange({ ...base, ...(on ? { labels_all: list } : { labels_any: list }) });
               }}
             />{" "}
             须同时具备
@@ -125,7 +144,7 @@ export function StaffSelectorEditor({
           placeholder="选择人员"
           value={arr(value?.ids)}
           options={people}
-          onChange={(v: string[]) => onChange({ ids: v })}
+          onChange={(v: string[]) => onChange({ ...(value ?? {}), ids: v })}
           aria-label="指定人员"
         />
       )}
@@ -147,6 +166,11 @@ export function StaffSelectorEditor({
           }}
           aria-label="排除人员"
         />
+      )}
+      {hidden.length > 0 && (
+        <div role="note" aria-label="人员附加筛选条件">
+          <Alert type="info" showIcon title="同时还限定以下条件（编辑时保留）" description={hidden.join("；")} />
+        </div>
       )}
     </Space>
   );
@@ -180,6 +204,15 @@ export function ShiftSelectorEditor({
   const mode = shiftMode(value);
   const siteList = arr(value?.sites);
   const withSites = (base: Selector): Selector => (siteList.length ? { ...base, sites: siteList } : base);
+  const hidden: string[] = [];
+  if (mode !== "codes" && arr(value?.codes).length) {
+    hidden.push(`指定班种：${valuesText(value?.codes, shifts.map((s) => ({ value: s.code, label: `${s.code} ${s.display_name}` })))}`);
+  }
+  if (mode !== "tags" && arr(value?.tags_any).length) hidden.push(`班次属性：${valuesText(value?.tags_any, TAGS)}`);
+  if (mode !== "states" && arr(value?.states).length) hidden.push(`班次状态：${valuesText(value?.states, STATES)}`);
+  if (sites.length <= 1 && siteList.length) {
+    hidden.push(`院区：${valuesText(siteList, sites.map((s) => ({ value: s.code, label: s.name })))}`);
+  }
   return (
     <Space direction="vertical" className="full">
       <Radio.Group
@@ -205,7 +238,7 @@ export function ShiftSelectorEditor({
           placeholder="选择班种"
           value={arr(value?.codes)}
           options={shifts.map((s) => ({ value: s.code, label: `${s.code} ${s.display_name}` }))}
-          onChange={(v: string[]) => onChange(withSites({ codes: v }))}
+          onChange={(v: string[]) => onChange({ ...(value ?? {}), codes: v })}
           aria-label="班种"
         />
       )}
@@ -215,7 +248,7 @@ export function ShiftSelectorEditor({
           className="selector-input"
           value={arr(value?.tags_any)}
           options={TAGS}
-          onChange={(v: string[]) => onChange(withSites({ tags_any: v }))}
+          onChange={(v: string[]) => onChange({ ...(value ?? {}), tags_any: v })}
           aria-label="班次属性"
         />
       )}
@@ -245,6 +278,11 @@ export function ShiftSelectorEditor({
           }}
           aria-label="院区"
         />
+      )}
+      {hidden.length > 0 && (
+        <div role="note" aria-label="班次附加筛选条件">
+          <Alert type="info" showIcon title="同时还限定以下条件（编辑时保留）" description={hidden.join("；")} />
+        </div>
       )}
     </Space>
   );
