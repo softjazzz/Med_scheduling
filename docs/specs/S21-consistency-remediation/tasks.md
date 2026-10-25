@@ -36,7 +36,12 @@
   失败经过见 [E 报告](e-2026-10-25.md)、[B 报告](b-2026-10-25.md)。
 - [x] TP.4 分层门禁（plan 修订 2，G1）：`tools/commit-checked.sh` 和 `tools/commit-gate.ps1` 支持 full/focused/docs；规则在 `tools/dev/commit_gate.py`；`api/tests/test_commit_gate.py` 共 28 项，先红后绿（首次是模块缺失导致收集失败；`with_scope` 新增时同样先因缺失而收集失败）。冒烟测试：docs 模式下有非 Markdown 改动、focused 模式不列测试、focused 列出 `shell:` 项、未知模式，这四种都被拒绝，没有产生提交。实际检查范围以 G1 提交说明末尾的 `Check-Scope` 为准。
 - [x] TP.5 E、B 集成后，冻结写入，对最终状态跑一次完整门禁（plan 修订 2 收口）。做法：本条记录和交接、索引的同步，作为最后一个提交 `docs: S21 B/C/E 收口并以全量门禁验证最终状态`，用**全量模式**提交；这次门禁检查的就是包含 B、C、E 的最终代码加上这些文档。条件标记：只有该提交实际存在，且提交说明末尾记录为 `Check-Scope: full (tools/check.ps1)` 时才完成；门禁失败就取消勾选并保留证据，不预填通过数。
-- [ ] TP.3 E 提交后，移除本轮新建的 worktree 和 `venv-api-s21*`，记录清理情况（plan 4.3）。
+- [x] TP.3 E 提交后，移除本轮新建的 worktree 和 `venv-api-s21*`，记录清理情况（plan 4.3）。收口全量门禁 `057ac12` 通过后完成：
+  - 先用 `rmdir` 只删除三个 `web\node_modules` 目录联接，主工作区 `node_modules` 前后都是 61 个目录；
+  - 再 `git worktree remove --force` 删除 `D:\LLM\nsched-s21b/c/e`，并 `prune`；
+  - 最后删除 `venv-api-s21b/c/e`。
+
+  旧实验工作区 `nurse-scheduling-spike` 和共享的 `venv-api` 不属于本轮，保留未动。补丁和日志留在仓库外 `%TEMP%\nsched-s21\`。
 
 ## B 导航保护
 
