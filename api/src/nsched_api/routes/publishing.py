@@ -58,7 +58,7 @@ class Repair(BaseModel):
     start_date: date
     end_date: date
     expected_version: int  # the published version
-    time_limit_s: int | None = Field(default=None, ge=5, le=110)
+    time_limit_s: int | None = Field(default=None, ge=5, le=300)
 
 
 class Swap(BaseModel):

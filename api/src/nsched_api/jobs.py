@@ -31,8 +31,9 @@ RESULT_COLUMNS = (
 
 
 def time_budget(n_staff: int, requested: int | None = None) -> dict[str, int]:
-    """Seconds for solving and for diagnosis (S07-Q7)."""
-    total = 25 if n_staff <= 50 else 50 if n_staff <= 100 else 110
+    """Seconds for solving and for diagnosis (S07-Q7). Teams above 100 run as a 300 s
+    background job (S07 AC-22); above 200 there is time but no quality commitment."""
+    total = 25 if n_staff <= 50 else 50 if n_staff <= 100 else 300
     if requested is not None:
         total = min(total, requested)
     return {
