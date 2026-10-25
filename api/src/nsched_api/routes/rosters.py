@@ -402,6 +402,7 @@ def diff_versions(
 
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters/{version}/export.xlsx")
 def export_version(
+    request: Request,
     scope: ReadScope,
     period_id: uuid.UUID,
     version: int,
@@ -425,18 +426,29 @@ def export_version(
                 (scope.ward_id,),
             ).fetchall()
         }
-    assert ward is not None
-    draft = not (period["published_version"] == version and row["hard_violations"] == 0)
-    content = export_workbook(
-        ward_name=ward["name"],
-        dates=period_dates(period["start_date"], period["end_date"]),
-        cells=row["cells"],
-        names=names,
-        shift_colors=colors,
-        holidays=set(period["holidays"]),
-        draft=draft,
-        hard_violations=row["hard_violations"],
-    )
+        assert ward is not None
+        draft = not (period["published_version"] == version and row["hard_violations"] == 0)
+        content = export_workbook(
+            ward_name=ward["name"],
+            dates=period_dates(period["start_date"], period["end_date"]),
+            cells=row["cells"],
+            names=names,
+            shift_colors=colors,
+            holidays=set(period["holidays"]),
+            draft=draft,
+            hard_violations=row["hard_violations"],
+        )
+        # S21G: the workbook holds names, so a built export is audited in the same
+        # transaction; the detail has no personal data and a failed export records nothing.
+        audit.record(
+            conn,
+            request,
+            scope,
+            "roster.export",
+            "period",
+            str(period_id),
+            {"version": version, "draft": draft},
+        )
     # S21D AC-D3: the file name follows the same rule as the in-sheet draft mark.
     suffix = "-草案" if draft else ""
     filename = quote(f"{ward['name']}-{period['start_date']}-v{version}{suffix}.xlsx")
