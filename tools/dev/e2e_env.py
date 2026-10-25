@@ -158,7 +158,23 @@ def main() -> None:
             grid_ward = admin.create_ward(conn, tenant, "GRID", "网格验收（合成）")
             grid_head = admin.create_user(conn, tenant, "网格验收护士长", "head_nurse", [grid_ward])
             grid = {"ward": str(grid_ward), "token": admin.issue_token(conn, grid_head)}
-        info = seeded | {"dsn": pg.dsn(APP_ROLE, DBNAME), "fixtures": fixtures(out), "grid": grid}
+            multiward_head = admin.create_user(
+                conn,
+                tenant,
+                "多科室验收护士长",
+                "head_nurse",
+                [UUID(seeded["ward"]), grid_ward],
+            )
+            multiward = {
+                "token": admin.issue_token(conn, multiward_head),
+                "wards": [seeded["ward"], str(grid_ward)],
+            }
+        info = seeded | {
+            "dsn": pg.dsn(APP_ROLE, DBNAME),
+            "fixtures": fixtures(out),
+            "grid": grid,
+            "multiward": multiward,
+        }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin
     finally:

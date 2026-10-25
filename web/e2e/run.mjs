@@ -19,6 +19,7 @@ import { verifyGrid200 } from "./grid-200.mjs";
 import { verifyFixtureOutput } from "./fixture-output.mjs";
 import { verifySelectorFidelity } from "./selector-fidelity.mjs";
 import { verifyHolidayStale } from "./holiday-stale.mjs";
+import { verifyUnsavedNavigation } from "./unsaved-navigation.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1010,6 +1011,14 @@ async function main() {
     // S21C: a changed holiday set marks the saved roster as needing regeneration.
     step = "holiday-stale";
     for (const description of await verifyHolidayStale({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+      check(true, description);
+    }
+
+    // S21B: unsaved workbench edits survive every navigation path until confirmed.
+    step = "unsaved-navigation";
+    for (const description of await verifyUnsavedNavigation({
+      page, baseUrl, wardId: info.ward, token: info.head_nurse_token, multiward: info.multiward,
+    })) {
       check(true, description);
     }
 

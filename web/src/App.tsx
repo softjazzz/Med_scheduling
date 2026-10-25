@@ -11,7 +11,7 @@ import {
   UnorderedListOutlined,
 } from "@ant-design/icons";
 import { App as AntApp, Badge, Button, Drawer, Grid, Layout, Menu, Select, Spin, Typography } from "antd";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError, getToken, setToken, setUnauthorizedHandler } from "./api/client";
 import type { Me, Proposal } from "./api/types";
@@ -40,10 +40,52 @@ const PAGES = [
 
 type PageKey = (typeof PAGES)[number]["key"];
 
-function useHash(): string {
-  const [hash, setHash] = useState(() => window.location.hash.replace(/^#\/?/, ""));
+const currentHash = () => window.location.hash.replace(/^#\/?/, "");
+const historyIndex = (): number | undefined => {
+  const value: unknown = (window.history.state as { nschedIndex?: unknown } | null)?.nschedIndex;
+  return typeof value === "number" ? value : undefined;
+};
+const stampHistory = (index: number) =>
+  window.history.replaceState({ ...(window.history.state as object | null), nschedIndex: index }, "");
+
+// Every hash change (menu, typed hash, back/forward) passes `confirmLeave` before the page
+// switches (S21B). Entries are numbered in history.state, so a cancelled back/forward
+// returns to the very same entry instead of rewriting the address.
+function useGuardedHash(confirmLeave: () => Promise<boolean>): string {
+  const [hash, setHash] = useState(currentHash);
+  const committed = useRef(hash);
+  const index = useRef(0);
+  const restoring = useRef(false);
+  const confirm = useRef(confirmLeave);
+  confirm.current = confirmLeave;
   useEffect(() => {
-    const onChange = () => setHash(window.location.hash.replace(/^#\/?/, ""));
+    const initial = historyIndex();
+    if (initial === undefined) stampHistory(index.current);
+    else index.current = initial;
+    const onChange = () => {
+      const next = currentHash();
+      let target = historyIndex();
+      if (target === undefined) {
+        target = index.current + 1;
+        stampHistory(target);
+      }
+      if (restoring.current || next === committed.current) {
+        restoring.current = false;
+        index.current = target;
+        return;
+      }
+      const from = index.current;
+      void confirm.current().then((leave) => {
+        if (leave) {
+          committed.current = next;
+          index.current = target;
+          setHash(next);
+        } else {
+          restoring.current = true;
+          window.history.go(from - target);
+        }
+      });
+    };
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
@@ -51,13 +93,32 @@ function useHash(): string {
 }
 
 export function App() {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(() => getToken() !== null);
   const [wardId, setWardId] = useState<string | null>(null);
   const [periodId, setPeriodId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const hash = useHash();
+  const unsaved = useRef(false);
+  const setUnsaved = useCallback((value: boolean) => {
+    unsaved.current = value;
+  }, []);
+  const confirmLeave = useCallback(
+    () =>
+      unsaved.current
+        ? new Promise<boolean>((resolve) => {
+            modal.confirm({
+              title: "放弃未保存的修改？",
+              okText: "放弃并离开",
+              cancelText: "留在当前页面",
+              onOk: () => resolve(true),
+              onCancel: () => resolve(false),
+            });
+          })
+        : Promise.resolve(true),
+    [modal],
+  );
+  const hash = useGuardedHash(confirmLeave);
   const screens = Grid.useBreakpoint();
   const narrow = !screens.md;
 
@@ -115,9 +176,11 @@ export function App() {
             refreshMe: loadMe,
             periodId,
             setPeriodId,
+            setUnsaved,
+            confirmLeave,
           }
         : null,
-    [me, ward, loadMe, periodId],
+    [me, ward, loadMe, periodId, setUnsaved, confirmLeave],
   );
 
   if (loading) return <Spin fullscreen tip="加载中" />;
@@ -194,8 +257,11 @@ export function App() {
             value={session.ward.id}
             options={me.wards.map((w) => ({ value: w.id, label: w.name }))}
             onChange={(id: string) => {
-              setWardId(id);
-              setPeriodId(null);
+              void confirmLeave().then((leave) => {
+                if (!leave) return;
+                setWardId(id);
+                setPeriodId(null);
+              });
             }}
             aria-label="科室"
           />

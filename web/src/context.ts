@@ -10,6 +10,10 @@ export interface Session {
   refreshMe: () => Promise<void>;
   periodId: string | null;
   setPeriodId: (id: string | null) => void;
+  /** The workbench reports whether it holds edits that leaving would discard (S21B). */
+  setUnsaved: (unsaved: boolean) => void;
+  /** Ask before discarding unsaved edits; resolves true when leaving may proceed. */
+  confirmLeave: () => Promise<boolean>;
 }
 
 export const SessionContext = createContext<Session | null>(null);

@@ -219,6 +219,14 @@ export function Workbench() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [draft?.dirty]);
 
+  // Menu, hash, history and ward changes ask through the session before discarding (S21B).
+  const { setUnsaved, confirmLeave } = session;
+  const dirty = !!draft?.dirty;
+  useEffect(() => {
+    setUnsaved(dirty);
+    return () => setUnsaved(false);
+  }, [dirty, setUnsaved]);
+
   // -- actions -----------------------------------------------------------------------------
 
   const createPeriod = async (body: { start_date: string; end_date: string; holidays: string[] }) => {
@@ -455,12 +463,15 @@ export function Workbench() {
           className="period-select"
           placeholder="选择排班周期"
           value={period?.id}
-          onChange={(id: string) => setPeriodId(id)}
+          onChange={(id: string) => void confirmLeave().then((leave) => leave && setPeriodId(id))}
           options={periods.map((p) => ({ value: p.id, label: `${p.start_date} 至 ${p.end_date}` }))}
           aria-label="排班周期"
         />
         {canWrite && (
-          <Button icon={<PlusOutlined />} onClick={() => setPeriodModal(true)}>
+          <Button
+            icon={<PlusOutlined />}
+            onClick={() => void confirmLeave().then((leave) => leave && setPeriodModal(true))}
+          >
             新建周期
           </Button>
         )}

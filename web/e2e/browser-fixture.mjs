@@ -99,7 +99,7 @@ export async function runBrowserAcceptance(verify) {
     await page.getByPlaceholder("nst_...").fill(info.head_nurse_token);
     await page.getByRole("button", { name: /^登\s*录$/ }).click();
     await page.getByText("排班工作台").first().waitFor();
-    const checks = await verify({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token, nurseToken: info.nurse_token, grid: info.grid, fixtures: info.fixtures });
+    const checks = await verify({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token, nurseToken: info.nurse_token, grid: info.grid, multiward: info.multiward, fixtures: info.fixtures });
     for (const check of checks) console.log(`ok ${check}`);
     if (errors.length) throw new Error(errors.join(" | "));
     console.log(`BROWSER ACCEPTANCE PASSED (${checks.length} checks): no browser or network errors`);
