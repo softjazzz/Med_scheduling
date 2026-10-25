@@ -108,9 +108,48 @@ function killTree(child) {
 const btn = (page, name) =>
   page.getByRole("button", { name: new RegExp(name.split("").join("\\s*")) });
 
+// Wait until an element has no running animations and keeps the same position for
+// consecutive frames, so a click lands where the element finally rests (as in
+// selector-fidelity.mjs).
+async function settle(locator, what) {
+  const still = await locator.evaluate(async (element) => {
+    await Promise.all(element.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)));
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    let last = JSON.stringify(element.getBoundingClientRect());
+    for (let i = 0; i < 30; i += 1) {
+      await frame();
+      const now = JSON.stringify(element.getBoundingClientRect());
+      if (now === last) return true;
+      last = now;
+    }
+    return false;
+  });
+  if (!still) throw new Error(`${what} kept moving and never settled`);
+}
+
 async function pickOption(page, combo, text) {
+  // Scrolling while the dropdown is still positioning can move the option away from a
+  // pending click; an ignored click then fails much later with a misleading message.
+  await combo.scrollIntoViewIfNeeded();
+  await settle(combo, "select field");
   await combo.click();
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: text }).first().click();
+  const dropdown = page.locator(".ant-select-dropdown:visible").last();
+  await dropdown.waitFor();
+  const option = dropdown.locator(".ant-select-item-option", { hasText: text }).first();
+  await option.scrollIntoViewIfNeeded();
+  await settle(dropdown, "select dropdown");
+  await settle(option, `select option “${text}”`);
+  const wasSelected = await option.evaluate((element) => element.classList.contains("ant-select-item-option-selected"));
+  await option.click();
+  // One click, no retry. A single select closes once the click registered; a multiple
+  // select stays open and must show the option toggled.
+  const state = wasSelected ? ":not(.ant-select-item-option-selected)" : ".ant-select-item-option-selected";
+  await Promise.any([
+    page.locator(`.ant-select-dropdown:visible .ant-select-item-option${state}`, { hasText: text }).first().waitFor({ timeout: 3000 }),
+    page.locator(".ant-select-dropdown:visible").first().waitFor({ state: "hidden", timeout: 3000 }),
+  ]).catch(() => {
+    throw new Error(`select option “${text}” was clicked but the choice did not take effect`);
+  });
   // Multiple selects keep their dropdown open. Tab would toggle the highlighted option,
   // so close it by clicking a neutral spot (the modal title, or the page header).
   if (await page.locator(".ant-select-dropdown:visible").count()) {
