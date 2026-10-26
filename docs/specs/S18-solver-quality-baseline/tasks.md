@@ -117,7 +117,7 @@ F预注册：F0为原200人data seed 0，每search seed 0–9各tier_share(A)/re
 依据[后台档任务书](../../plans/2026-10-24-s18-large-team-tier.md)。执行方为 Claude，在仓库外工作区实施；正式运行和门禁等用户确认空档。
 
 - [x] T7.1 注册协议、独立评分、下界、Q1–Q5 判定、30 人协议端到端真实运行与复核、5 类重哈希篡改拒绝、目录重启拒绝（AC-27 至 AC-29；`test_s18_large_team.py` 23 项。红灯：模块缺失时收集失败 `ModuleNotFoundError: No module named 's18_large_team'`；加入实现后通过）。
-- [ ] T7.3（第 3 步）生产预算：101 人及以上改为 300 秒后台作业，已在 S07 AC-22 实现并提交（见 S07 tasks T7.1–T7.3）；200 人 API 端到端专项验收（S07 T7.4）待运行，运行通过后才勾选。
+- [x] T7.3（第 3 步）生产预算：101 人及以上改为 300 秒后台作业，已在 S07 AC-22 实现并提交（`01d5d2d`，见 S07 tasks T7.1–T7.3）；200 人 API 端到端专项验收（S07 T7.4）于 2026-10-25 单独运行并通过：从建作业到结果可查 186.0 秒（门槛 330 秒），可发布、硬违规 0，high 阶段在时限内未证明最优（目标 60、下界 0），见 [S07 报告](../S07-solve-jobs/report.md)。
 - [x] T7.2 实现提交之后，在用户确认的空档内串行运行正式验证，冻结结果、写报告、补冻结保护，并走受控结果提交（AC-27 至 AC-29；绑定 `7b1dc65`，`docs/results/s18-large-team-2026-10-24/`，[报告](large-team-2026-10-24.md)，`test_s18_large_team_results.py`。Q1–Q5 全部通过：主验证集 15 次工时 gap 与 high gap 均为 0；缺人对照 3 次可发布）。
 
 预注册：主验证集 B1–B5（平衡变体，data seed 1–5）× search seed 0–2，共 15 次；缺人对照 P1–P3（data seed 1–3）× search seed 0，共 3 次。先对 B1–B5 各算一次无上限 high 次数下界（60 秒、8 workers、seed 0），再按 B1→B5、每个输入 seed 0→2，最后 P1→P3 依次求解。每次 300 秒，current_assignment、tier_share、current 预算、8 workers、trace 开启、diagnose 关闭。门槛：Q1 18 次可发布、硬违规 0、无 UNKNOWN/error；Q2 工时 gap 每次 ≤ 2,880、中位数 ≤ 960；Q3 high gap 每次 ≤ 600、中位数 ≤ 240；Q4 大夜极差 ≤ 3、周末极差 ≤ 2；Q5 引擎用时 ≤ 310 秒、首个合规解 ≤ 60 秒。data seed 0 只引用小实验已冻结结果作对照。结果目录 `docs/results/s18-large-team-<实际运行日期>/`。
