@@ -96,9 +96,10 @@ def with_scope(message: str, trailer: str) -> str:
 
 
 def _git(repo: Path, *args: str) -> str:
+    # Trailing newline only: a status line starting with a space (' M path') is meaningful.
     return subprocess.run(
         ["git", *args], cwd=repo, check=True, capture_output=True, text=True
-    ).stdout.strip()
+    ).stdout.rstrip("\n")
 
 
 def verify_frozen(repo: Path, tree: str) -> list[str]:

@@ -131,6 +131,19 @@ def test_verify_rejects_a_new_untracked_file(staged: tuple[Path, str]) -> None:
     assert verify_frozen(repo, tree)
 
 
+def test_verify_rejects_an_unstaged_edit_listed_first(tmp_path: Path) -> None:
+    # ' M a.txt' sorts before the staged 'A  b.txt'; its leading space must survive.
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "x")
+    (tmp_path / "b.txt").write_text("staged\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    tree = _git(tmp_path, "write-tree")
+    (tmp_path / "a.txt").write_text("edited during checks\n", encoding="utf-8")
+    assert verify_frozen(tmp_path, tree)
+
+
 def test_verify_rejects_a_changed_index(staged: tuple[Path, str]) -> None:
     repo, tree = staged
     (repo / "c.txt").write_text("staged later\n", encoding="utf-8")

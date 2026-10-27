@@ -182,7 +182,8 @@ export interface PeriodRequest {
 export interface Stage {
   tier: string;
   objective: number;
-  bound: number;
+  /** null when the tier found no improving solution in time (no bound reported). */
+  bound: number | null;
   optimal: boolean;
   seconds: number;
 }
