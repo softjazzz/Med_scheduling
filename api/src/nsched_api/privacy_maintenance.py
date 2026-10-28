@@ -50,7 +50,8 @@ class SafeArgumentParser(argparse.ArgumentParser):
         raise MaintenanceError("MAINTENANCE_ARGUMENTS_REQUIRED") from None
 
 
-def _target_dsn() -> str:
+def target_dsn() -> str:
+    """Validate one explicitly configured maintenance target before connecting."""
     dsn = os.environ.get("NSCHED_OWNER_DSN", "")
     try:
         parts = conninfo_to_dict(dsn)
@@ -69,7 +70,8 @@ def _target_dsn() -> str:
     return dsn
 
 
-def _check_target(conn: Conn, tenant: uuid.UUID, ward: uuid.UUID) -> None:
+def check_target(conn: Conn, tenant: uuid.UUID, ward: uuid.UUID) -> None:
+    """Require the table owner and a concrete authorized maintenance scope."""
     role = conn.execute(
         "SELECT current_user AS actor, pg_get_userbyid(relowner) AS owner "
         "FROM pg_class WHERE oid = 'rule_set_version'::regclass"
@@ -252,6 +254,17 @@ def _scan(conn: Conn, tenant: uuid.UUID, ward: uuid.UUID) -> dict[str, Any]:
     }
 
 
+def inspect_storage(conn: Conn, tenant: uuid.UUID, ward: uuid.UUID) -> dict[str, Any]:
+    """Inspect one owner-authorized scope without changing its storage representation.
+
+    The caller must provide a read-only transaction when used as a preflight.
+    The full manifest stays inside the maintenance boundary; callers exposing a
+    readiness report should project only its fixed statuses and counts.
+    """
+    check_target(conn, tenant, ward)
+    return _scan(conn, tenant, ward)
+
+
 def _convert(conn: Conn, tenant: uuid.UUID, ward: uuid.UUID) -> int:
     converted = 0
     rows = conn.execute(
@@ -334,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--confirm-maintenance", action="store_true")
     try:
         args = parser.parse_args(argv)
-        dsn = _target_dsn()
+        dsn = target_dsn()
         try:
             tenant, ward = uuid.UUID(args.tenant), uuid.UUID(args.ward)
         except ValueError:
@@ -366,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
                         + " IN SHARE ROW EXCLUSIVE MODE"
                     )
                 )
-            _check_target(conn, tenant, ward)
+            check_target(conn, tenant, ward)
             report = _scan(conn, tenant, ward)
             if args.command == "apply":
                 if report["counts"]["blocked"]:
