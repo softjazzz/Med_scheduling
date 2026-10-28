@@ -1,8 +1,8 @@
 # 实施切片
 
-每个切片一个目录，包含三件套：
-
 2026-10-27增量：S19 AC-11 AI发送事务加固已在`4614fd0`通过默认完整门禁并受控提交（engine625/API517/Web8+384/harness8），见[集成证据](S19-audit-safety-repairs/ai-send-2026-10-27.md)。该修复不包含另行交付的S22缺岗修复界面，未推送、未合并；S19新隐私链路真实模型验收和既有副本处置仍未执行。
+
+每个切片一个目录，包含三件套：
 
 - `spec.md`：做什么、验收标准（可测试的写法）；
 - `plan.md`：怎么做，引用 `design/`，只写增量；
@@ -35,6 +35,7 @@
 | S19 | 全仓审核整改：发布、隐私与配置完整性 | F2、F5、F11、F14 | S03–S05、S10、S15 | M2/M3 | **已完成，76b8859**（[报告](S19-audit-safety-repairs/report.md)；逐条AI发送前预览；现有数据维护和新实模型验收未执行） |
 | S20 | 引擎语义与自然月交叉验收 | F2、F3 | S02、S16、S17、S19 | M2 | **已完成，0fe1317**（[报告](S20-engine-semantic-repairs/report.md)；T10月度激活、诊断硬软边界、T13完整月验收） |
 | S21 | 第二阶段业务一致性整改 | F2–F4、F9–F10 | S08、S13–S14、S19–S20 | M2/M3 | **已完成（2026-10-25）**：A–G 均已提交，台账语义决定及实现已完成，[完成报告](S21-consistency-remediation/report.md)；`6778215` 全量收口，2026-10-27 在含 300 秒预算的 `3626708` 上再次完整通过（[收口记录](../stage-reports/2026-10-27-budget-closeout.md)）。[并行合同](S21-consistency-remediation/plan.md#4-本轮bce-三路并行开发f-只读调查2026-10-25-claude-修订)、[R1记录](S21-consistency-remediation/r1-2026-10-25.md)保留为过程依据 |
+| S22 | 护士长缺岗修复工作台 | F4、F5、F8 | S08、S10、S21 | M2/M3 | **独立功能分支集成中**：`codex/absence-workbench-integration`，未混入PR1；界面、真实repair与显式发布、审查补修及验收状态见[报告](S22-absence-workbench/report.md)，最终完整门禁/受控提交待执行 |
 
 S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；44 个旧 JSON 的 Git 字节保真见[独立报告](S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)。不改历史实验结论或生产预算。
 

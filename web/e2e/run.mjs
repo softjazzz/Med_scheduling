@@ -21,6 +21,7 @@ import { verifySelectorFidelity } from "./selector-fidelity.mjs";
 import { verifyHolidayStale } from "./holiday-stale.mjs";
 import { verifyUnsavedNavigation } from "./unsaved-navigation.mjs";
 import { verifyPrintExport } from "./print-export.mjs";
+import { runAbsenceSuite } from "./absence-workbench.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1077,6 +1078,15 @@ try {
     });
   }
   for (const line of results) console.log(line);
-  console.log(exitCode ? "E2E FAILED" : `E2E PASSED (${results.length} checks)`);
 }
+let absenceChecks = 0;
+if (!exitCode) {
+  try {
+    absenceChecks = await runAbsenceSuite();
+  } catch (err) {
+    exitCode = 1;
+    console.error(`FAILED S22 ${err instanceof Error ? err.message : err}`);
+  }
+}
+console.log(exitCode ? "E2E FAILED" : `E2E PASSED (${results.length + absenceChecks} checks)`);
 process.exit(exitCode);
