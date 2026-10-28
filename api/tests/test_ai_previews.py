@@ -4,8 +4,7 @@ import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from threading import Event, Lock
-from time import monotonic
+from threading import Event
 
 import pytest
 from conftest import Api, World, assert_problem
@@ -19,6 +18,39 @@ from nsched_api.ai.bridge import BridgeError
 from nsched_api.domain import message_previews
 
 __all__ = ["app"]
+
+
+def test_slow_confirmation_leaves_a_single_connection_pool_available_for_business_reads(
+    app: FastAPI, head: Api, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ward = small_ward(head, world)
+    session = start(head, ward)
+    base = f"{ward.base}/ai/sessions/{session['id']}"
+    preview = head.post(f"{base}/message-previews", {"text": "请检查夜班公平"}).json()
+    app.state.db.pool.resize(1, 1)
+    entered, release = Event(), Event()
+    prompt = fake(app).prompt
+
+    def slow_prompt(*args) -> None:
+        entered.set()
+        assert release.wait(15), "test did not release bridge"
+        prompt(*args)
+
+    monkeypatch.setattr(fake(app), "prompt", slow_prompt)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sending = pool.submit(head.post, f"{base}/messages", {"preview_id": preview["id"]})
+        try:
+            assert entered.wait(10)
+            reading = pool.submit(head.get, f"{ward.base}/staff")
+            # This is a real HTTP business read, completed while transport is
+            # still paused, not a pool statistic or observation of a row lock.
+            response = reading.result(timeout=2)
+            assert response.status_code == 200, response.text
+            assert len(response.json()) == len(ward.staff)
+            assert not sending.done()
+        finally:
+            release.set()
+        assert sending.result(timeout=20).status_code == 202
 
 
 def test_direct_message_cannot_bypass_preview(app: FastAPI, head: Api, world: World) -> None:
@@ -247,8 +279,8 @@ def test_moving_preview_row_association_invalidates_authenticated_payload(
     assert all(not conversation.messages for conversation in fake(app).sessions.values())
 
 
-def test_concurrent_confirmations_with_different_keys_wait_and_send_one_turn(
-    app: FastAPI, head: Api, world: World, owner, monkeypatch: pytest.MonkeyPatch
+def test_concurrent_confirmations_with_different_keys_conflict_then_retry_one_turn(
+    app: FastAPI, head: Api, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ward = small_ward(head, world)
     session = start(head, ward)
@@ -257,17 +289,13 @@ def test_concurrent_confirmations_with_different_keys_wait_and_send_one_turn(
     bridge = fake(app)
     prompt = bridge.prompt
     entered, release = Event(), Event()
-    counter_lock = Lock()
     prompt_count = 0
 
     def blocked_prompt(*args) -> None:
         nonlocal prompt_count
-        with counter_lock:
-            prompt_count += 1
-            first = prompt_count == 1
-        if first:
-            entered.set()
-            assert release.wait(15), "test did not release the bridge boundary"
+        prompt_count += 1
+        entered.set()
+        assert release.wait(15), "test did not release the bridge boundary"
         prompt(*args)
 
     monkeypatch.setattr(bridge, "prompt", blocked_prompt)
@@ -278,24 +306,14 @@ def test_concurrent_confirmations_with_different_keys_wait_and_send_one_turn(
             second = pool.submit(
                 head.post, f"{base}/messages", {"preview_id": preview["id"]}, "second"
             )
-            deadline = monotonic() + 10
-            while True:
-                blocked = owner.execute(
-                    "SELECT EXISTS (SELECT 1 FROM pg_locks waiting "
-                    "WHERE NOT waiting.granted "
-                    "AND cardinality(pg_blocking_pids(waiting.pid)) > 0 "
-                    "AND EXISTS (SELECT 1 FROM pg_locks held WHERE held.pid = waiting.pid "
-                    "AND held.relation = 'ai_message_preview'::regclass))"
-                ).fetchone()
-                if blocked == (True,):
-                    break
-                assert not second.done(), "second confirmation did not wait for the first"
-                assert monotonic() < deadline, "second request never reached a real database lock"
-                Event().wait(0.01)  # observe actual lock state, never time a guessed race
+            assert_problem(second.result(timeout=2), 409, "AI_PREVIEW_SENDING")
+            assert not first.done(), "transport must remain paused until the conflict is observed"
+            assert prompt_count == 1
         finally:
             release.set()
         assert first.result(timeout=20).status_code == 202
-        assert second.result(timeout=20).status_code == 202
+    retry = head.post(f"{base}/messages", {"preview_id": preview["id"]}, key="second")
+    assert retry.status_code == 202, retry.text
     assert prompt_count == 1
     users = [
         message.text

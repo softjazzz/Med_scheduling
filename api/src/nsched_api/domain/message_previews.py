@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from nsched_api.ai import context
-from nsched_api.ai.bridge import BridgeClient
+from nsched_api.ai.bridge import BridgeClient, BridgeError
 from nsched_api.auth import WardScope
-from nsched_api.db import Conn
+from nsched_api.db import Conn, Database
 from nsched_api.domain.pseudonym import for_ward
 from nsched_api.errors import ApiError
 from nsched_api.privacy_crypto import PrivacyContext
@@ -79,16 +81,27 @@ def create(
     return {"id": str(preview_id), "model_text": model_text, "expires_at": expires_at.isoformat()}
 
 
-def confirm(
+@dataclass(frozen=True)
+class Dispatch:
+    preview_id: uuid.UUID
+    token: uuid.UUID
+    dsh_session_id: str
+    model_text: str
+    context: str
+
+
+def sending() -> ApiError:
+    return ApiError(409, "AI_PREVIEW_SENDING", "这条预览正在发送", "请稍后重试同一条预览")
+
+
+def claim(
     conn: Conn,
     scope: WardScope,
     session_id: uuid.UUID,
     preview_id: uuid.UUID,
     dsh_session_id: str,
-    client: BridgeClient,
-) -> dict[str, bool]:
-    # The row lock serializes confirmations even with different HTTP keys. Do
-    # not lock the ward or session while the bridge may call business tools.
+) -> Dispatch | None:
+    """Freeze and claim one confirmed snapshot inside a short transaction."""
     preview = conn.execute(
         "SELECT * FROM ai_message_preview WHERE id = %s AND ai_session_id = %s "
         "AND ward_id = %s AND user_id = %s FOR UPDATE",
@@ -97,20 +110,77 @@ def confirm(
     if preview is None:
         raise ApiError(404, "AI_PREVIEW_NOT_FOUND", "没有这个发送预览")
     if preview["confirmed_at"] is not None:
-        return {"accepted": True}
-    if preview["expires_at"] <= utc_now():
+        return None
+    now = utc_now()
+    if preview["claim_until"] is not None and preview["claim_until"] > now:
+        raise sending()
+    if preview["send_started_at"] is None and preview["expires_at"] <= now:
         raise ApiError(409, "AI_PREVIEW_EXPIRED", "发送预览已过期", "请重新预览并确认")
-    payload = conn.privacy.open_json(
+    reviewed = conn.privacy.open_json(
         preview["payload"], privacy_context(scope, session_id, preview_id)
     )
-    pseudo = for_ward(conn, scope.ward_id)
-    injected = context.build(conn, scope.ward_id, session_id, pseudo)
-    # Uncertain transport failures roll back the confirmation. A retry still
-    # uses this exact request ID so DSH cannot start a second model turn.
-    client.prompt(dsh_session_id, f"user_preview_{preview_id}", payload["model_text"], injected)
-    conn.execute("UPDATE ai_message_preview SET confirmed_at = now() WHERE id = %s", (preview_id,))
-    conn.execute(
-        "UPDATE ai_session SET last_user_message_at = now(), title = '排班对话' WHERE id = %s",
-        (session_id,),
+    dispatch_context = replace(
+        privacy_context(scope, session_id, preview_id), field="dispatch_payload"
     )
+    if preview["dispatch_payload"] is None:
+        payload = {
+            "model_text": reviewed["model_text"],
+            "context": context.build(
+                conn, scope.ward_id, session_id, for_ward(conn, scope.ward_id)
+            ),
+        }
+        envelope = conn.privacy.seal_json(payload, dispatch_context)
+    else:
+        envelope = preview["dispatch_payload"]
+        payload = conn.privacy.open_json(envelope, dispatch_context)
+    token = uuid.uuid4()
+    conn.execute(
+        "UPDATE ai_message_preview SET send_started_at = coalesce(send_started_at, %s), "
+        "dispatch_payload = %s, claim_token = %s, claim_until = %s WHERE id = %s",
+        (now, Jsonb(envelope), token, now + timedelta(seconds=60), preview_id),
+    )
+    return Dispatch(preview_id, token, dsh_session_id, payload["model_text"], payload["context"])
+
+
+def confirm(
+    db: Database,
+    scope: WardScope,
+    session_id: uuid.UUID,
+    dispatch: Dispatch,
+    client: BridgeClient,
+) -> dict[str, bool]:
+    """No transaction or borrowed connection may surround the bridge call."""
+    try:
+        client.prompt(
+            dispatch.dsh_session_id,
+            f"user_preview_{dispatch.preview_id}",
+            dispatch.model_text,
+            dispatch.context,
+        )
+    except BridgeError:
+        try:
+            with db.tx(scope.tenant_id) as conn:
+                conn.execute(
+                    "UPDATE ai_message_preview SET claim_token = NULL, claim_until = NULL "
+                    "WHERE id = %s AND claim_token = %s",
+                    (dispatch.preview_id, dispatch.token),
+                )
+        except psycopg.Error:
+            # A failed cleanup leaves the durable lease for recovery. Do not
+            # let it expose the original bridge error through exception logs.
+            pass
+        raise
+    with db.tx(scope.tenant_id) as conn:
+        updated = conn.execute(
+            "UPDATE ai_message_preview SET confirmed_at = now(), "
+            "claim_token = NULL, claim_until = NULL WHERE id = %s AND claim_token = %s "
+            "RETURNING id",
+            (dispatch.preview_id, dispatch.token),
+        ).fetchone()
+        if updated is None:
+            raise sending()
+        conn.execute(
+            "UPDATE ai_session SET last_user_message_at = now(), title = '排班对话' WHERE id = %s",
+            (session_id,),
+        )
     return {"accepted": True}
