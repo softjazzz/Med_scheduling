@@ -83,6 +83,7 @@ export function Workbench() {
     [currentPeriodId],
   );
   const [roster, setRoster] = useState<RosterVersion | null>(null);
+  const [rosterSource, setRosterSource] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [validation, setValidation] = useState<Validation | null>(null);
   const [validating, setValidating] = useState(false);
@@ -108,7 +109,8 @@ export function Workbench() {
   );
   const names = useMemo(() => new Map((staffQ.data ?? []).map((s) => [s.code, s.name])), [staffQ.data]);
   const isHead = !!period && viewing !== null && viewing === period.roster_version;
-  const editable = canWrite && isHead;
+  const rosterReady = !!roster && !!draft && rosterSource === pbase && roster.version === viewing;
+  const editable = canWrite && isHead && rosterReady;
 
   // -- loading ----------------------------------------------------------------------------
 
@@ -141,6 +143,11 @@ export function Workbench() {
   useEffect(() => {
     if (!pbase || viewing === null) return;
     let cancelled = false;
+    setRoster(null);
+    setRosterSource(null);
+    setDraft(null);
+    setValidation(null);
+    setEditor(null);
     setCompareWith(null);
     setDiff(null);
     setExplanation(null);
@@ -151,6 +158,7 @@ export function Workbench() {
       .then((r) => {
         if (cancelled) return;
         setRoster(r);
+        setRosterSource(pbase);
       })
       .catch((err: unknown) => message.error(errorText(err)));
     api
@@ -528,7 +536,10 @@ export function Workbench() {
         <Empty description={canWrite ? "这个周期还没有班表，点击“生成班表”" : "这个周期还没有班表"} />
       )}
 
-      {roster && draft && viewed && (
+      {period && viewing !== null && !rosterReady && (
+        <div role="status" className="mb"><Spin size="small" /> 正在加载第 {viewing} 版班表…</div>
+      )}
+      {rosterReady && roster && draft && viewed && (
         <>
           <div className="status-line">
             <Tag color={viewed.source === "solve" ? "blue" : "purple"}>
@@ -678,7 +689,7 @@ export function Workbench() {
         </>
       )}
 
-      {editor && draft && (
+      {rosterReady && editor && draft && (
         <>
           <div className="editor-mask" onClick={() => setEditor(null)} />
           <div className="cell-editor" style={{ top: editor.top, left: editor.left }} role="dialog" aria-label="选择班次">

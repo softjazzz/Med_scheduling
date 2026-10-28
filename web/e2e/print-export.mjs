@@ -121,7 +121,35 @@ export async function verifyPrintExport({ page, baseUrl, wardId, token, grid, mu
     };
     const draftName = await download();
     check(draftName.includes("草案") && draftName.includes("第2版"), `the current unpublished version downloads as a draft (${draftName})`);
-    await choose(".version-select", "第 1 版");
+    const versionUrl = `**/api/v1/wards/${grid.ward}/periods/${published.period.id}/rosters/1`;
+    let reached;
+    let release;
+    let finished;
+    const responseReached = new Promise((resolve) => { reached = resolve; });
+    const responseRelease = new Promise((resolve) => { release = resolve; });
+    const responseFinished = new Promise((resolve) => { finished = resolve; });
+    const holdVersion = async (route) => {
+      try {
+        const response = await route.fetch();
+        reached();
+        await responseRelease;
+        await route.fulfill({ response });
+      } finally {
+        finished();
+      }
+    };
+    await tab.route(versionUrl, holdVersion);
+    try {
+      await choose(".version-select", "第 1 版");
+      await responseReached;
+      const exportButton = tab.getByRole("button", { name: /导出\s*Excel/ });
+      check(await exportButton.count() === 0 || !(await exportButton.isEnabled()),
+        "a pending version response cannot export the previously loaded roster");
+    } finally {
+      release();
+      await responseFinished;
+      await tab.unroute(versionUrl, holdVersion);
+    }
     await tab.getByText(/^当前违规 \d+ 处$/).waitFor();
     const publishedName = await download();
     check(!publishedName.includes("草案") && publishedName.includes("第1版"), `the published clean version downloads without the draft mark (${publishedName})`);

@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
 
-const CASES = ["menu", "hash", "history", "period", "ward", "version", "mobile"];
+const CASES = ["menu", "hash", "history", "history-race", "history-branch", "history-latest", "period", "ward", "version", "mobile"];
 const QUESTION = "放弃未保存的修改？";
 
 export async function verifyUnsavedNavigation({ page, baseUrl, wardId, token, multiward }, onlyCase) {
@@ -187,6 +187,101 @@ export async function verifyUnsavedNavigation({ page, baseUrl, wardId, token, mu
     await page.waitForURL("**/#/workbench");
     check(JSON.stringify(await entry(page)) === JSON.stringify(middle), "forward reaches the kept workbench entry");
     await unchanged(fixture, "history navigation");
+  }
+
+  if (run("history-race")) {
+    for (const width of [1440, 390]) {
+      const fixture = await setup(`history-race-${width}`);
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, fixture);
+      for (const hash of ["#/rules", "#/staff", "#/workbench"]) {
+        await page.evaluate((value) => { window.location.hash = value; }, hash);
+        await page.waitForURL(`**/${hash}`);
+        // Observe the public page render before the next actual history operation.
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+      await ready(page, fixture);
+      await edit(page, fixture);
+      const before = await entry(page);
+      await page.goBack();
+      await page.locator(".ant-modal-confirm-title:visible", { hasText: QUESTION }).waitFor();
+      await page.goBack();
+      await page.waitForURL("**/#/rules");
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      check(await page.locator(".ant-modal-confirm:visible").count() === 1,
+        `${width}px rapid back navigation opens exactly one confirmation`);
+      await answer(page, "stay", `${width}px rapid back navigation`);
+      await page.waitForURL("**/#/workbench");
+      check(JSON.stringify(await entry(page)) === JSON.stringify(before), `${width}px cancellation restores the original history entry`);
+      await stillUnsaved(page, fixture, `${width}px rapid back cancellation`);
+      await unchanged(fixture, `${width}px rapid back cancellation`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  if (run("history-branch")) {
+    for (const width of [1440, 390]) {
+      const fixture = await setup(`history-branch-${width}`);
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, fixture);
+      for (const hash of ["#/rules", "#/staff", "#/workbench"]) {
+        await page.evaluate((value) => { window.location.hash = value; }, hash);
+        await page.waitForURL(`**/${hash}`);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+      await ready(page, fixture);
+      await edit(page, fixture);
+      await page.goBack();
+      await page.locator(".ant-modal-confirm-title:visible", { hasText: QUESTION }).waitFor();
+      await page.goBack();
+      await page.waitForURL("**/#/rules");
+      // A real hash navigation from the older entry truncates the workbench's forward branch.
+      await page.evaluate(() => { window.location.hash = "#/requests"; });
+      await page.waitForURL("**/#/requests");
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      check(await page.locator(".ant-modal-confirm:visible").count() === 1,
+        `${width}px a new history branch keeps one pending confirmation`);
+      await answer(page, "stay", `${width}px truncated history branch`);
+      check(hashOf(page) === "#/workbench", `${width}px cancellation restores the visible workbench's address after truncation`);
+      await stillUnsaved(page, fixture, `${width}px truncated branch cancellation`);
+      await page.goBack();
+      await answer(page, "stay", `${width}px navigation after branch restoration`);
+      await page.waitForURL("**/#/workbench");
+      await stillUnsaved(page, fixture, `${width}px repeated branch cancellation`);
+      await unchanged(fixture, `${width}px truncated history branch`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  if (run("history-latest")) {
+    for (const width of [1440, 390]) {
+      const fixture = await setup(`history-latest-${width}`);
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, fixture);
+      for (const hash of ["#/rules", "#/staff", "#/workbench"]) {
+        await page.evaluate((value) => { window.location.hash = value; }, hash);
+        await page.waitForURL(`**/${hash}`);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+      await ready(page, fixture);
+      await edit(page, fixture);
+      await page.goBack();
+      await page.locator(".ant-modal-confirm-title:visible", { hasText: QUESTION }).waitFor();
+      await page.goBack();
+      await page.waitForURL("**/#/rules");
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      check(await page.locator(".ant-modal-confirm:visible").count() === 1,
+        `${width}px confirming the last destination uses one dialog`);
+      await answer(page, "leave", `${width}px last observed history destination`);
+      await page.getByRole("button", { name: /新增规则/ }).waitFor();
+      check(hashOf(page) === "#/rules", `${width}px the visible rules page matches the last history destination`);
+      await page.evaluate(() => { window.location.hash = "#/workbench"; });
+      await page.waitForURL("**/#/workbench");
+      await choose(page, ".period-select", fixture.label);
+      await onlySaved(page, fixture, `${width}px confirmed last destination`);
+      await unchanged(fixture, `${width}px confirmed last destination`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
   }
 
   if (run("period")) {

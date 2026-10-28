@@ -55,6 +55,9 @@ function useGuardedHash(confirmLeave: () => Promise<boolean>): string {
   const [hash, setHash] = useState(currentHash);
   const committed = useRef(hash);
   const index = useRef(0);
+  const observedIndex = useRef(0);
+  const pending = useRef(false);
+  const originLost = useRef(false);
   const restoring = useRef(false);
   const confirm = useRef(confirmLeave);
   confirm.current = confirmLeave;
@@ -62,27 +65,41 @@ function useGuardedHash(confirmLeave: () => Promise<boolean>): string {
     const initial = historyIndex();
     if (initial === undefined) stampHistory(index.current);
     else index.current = initial;
+    observedIndex.current = index.current;
     const onChange = () => {
       const next = currentHash();
       let target = historyIndex();
       if (target === undefined) {
-        target = index.current + 1;
+        target = observedIndex.current + 1;
         stampHistory(target);
+        if (pending.current && target <= index.current) originLost.current = true;
       }
+      observedIndex.current = target;
+      if (pending.current) return;
       if (restoring.current || next === committed.current) {
         restoring.current = false;
         index.current = target;
         return;
       }
       const from = index.current;
+      pending.current = true;
+      originLost.current = false;
       void confirm.current().then((leave) => {
+        pending.current = false;
+        const latest = currentHash();
+        const latestIndex = historyIndex() ?? observedIndex.current;
         if (leave) {
-          committed.current = next;
-          index.current = target;
-          setHash(next);
-        } else {
+          committed.current = latest;
+          index.current = latestIndex;
+          setHash(latest);
+        } else if (originLost.current) {
+          // A new hash from an older entry has removed the original forward entry.
+          // Replace the current branch tip; history.go cannot reach that deleted entry.
+          window.history.replaceState(window.history.state, "", `#/${committed.current}`);
+          index.current = latestIndex;
+        } else if (from !== latestIndex) {
           restoring.current = true;
-          window.history.go(from - target);
+          window.history.go(from - latestIndex);
         }
       });
     };

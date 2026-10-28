@@ -1,5 +1,7 @@
 # S21 业务一致性整改实施计划
 
+2026-10-27 PR 审查补修：导航并发确认按新增 AC-B4 和[补修计划](../../plans/2026-10-27-pr1-followup.md)执行；早期已完成组不重开，公开验收边界沿用已获用户确认的 B 组入口，按当前 AGENTS 分层检查。本轮用户调整合作模式：Codex 负责具体设计、实现、测试和提交，Claude 负责大方向。
+
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** 按已授权的 A–G 范围修复可复现的不一致，保留每组独立验收及提交证据。
