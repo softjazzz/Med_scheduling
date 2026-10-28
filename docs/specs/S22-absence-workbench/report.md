@@ -2,6 +2,8 @@
 
 日期：2026-10-27起。主目录 `D:\LLM\nurse-scheduling`，**独立功能分支 `codex/absence-workbench-integration`**，起点 `ed75cece0dd756b5249067199b7155425bd20d96`。当前PR1分支 `codex/s21-consistency-remediation` 保持不含S22。没有推送、开PR或合并。
 
+**最终状态（2026-10-28）：** `8e6c617187669ec2ccfdf76ccc5eafaec8ecb5b7`已通过默认完整门禁并受控提交；engine625、API517、Web单元8/整合浏览器447（其中S22为16场景63项）、harness8全部通过。实际日志/摘要/清理见末节。下文“待执行”及15场景58项保留为历史过程，不是最终状态。
+
 ## 1. 交付与范围
 
 B原始交付位于 `D:\LLM\nsched-agent-handoffs\2026-10-27\B-output`：基线 `594767671976eb6a22e4bfdee44133e4065cdf2c`，补丁SHA256 `1A4A5A3ED83CF942A751FC771DE74901C47611857DD895D1E50DFE8203F727B4`。先在独立功能分支执行 `git apply --check --index`、核对8个文件归属，再应用补丁并检查暂存差异。无后端、数据库迁移、引擎、预算或依赖改动。
@@ -54,3 +56,34 @@ B交回时记录构建、单测8项、原导航114项及11场景43项通过；�
 停止后，`active-stale`独立红→绿4项，随后补齐原AC-05预算文案，`resume`新增断言独立红→绿3项，各次生产改动后构建通过。先前15case/58项对应此前代码，不能冒充新增用例后的整套结果。最终注册16case，完整门禁将从头串行重验全部，不拼接中止轮结果。此后冻结，不再追加实现；最终结果仍待补记。
 
 风险/边界：重新开始只放弃当前候选展示，不撤销已登记请假；刷新后仍基于有效基线的待确认候选可以恢复。取消正在运行的作业不等于撤销请假。全部为合成数据；没有读取真实DSH日志、密钥目录或既有业务实例，没有连接或修改5432，没有真实模型、S18实验、推送或合并。最终清理以门禁结束后的进程/端口核对为准，不预先声称已清理全部。
+
+### 最终完整门禁与提交
+
+实际命令（主目录，全部工作树冻结、整机串行）：
+
+```powershell
+& 'C:\Program Files\Git\bin\bash.exe' tools/commit-checked.sh -F 'D:/LLM/nsched-agent-handoffs/2026-10-27/integration-B/commit-message.txt'
+```
+
+2026-10-28 **00:05:29–00:31:18（America/Chicago）**，约**1549.21秒**，退出0，从头完成全部步骤，没有拼接主动中止轮的结果：
+
+| 检查 | 实际结果 |
+|---|---|
+| engine | 风格/格式/Pyright通过，625 passed，663.49秒 |
+| API | 风格/格式/Pyright通过，517 passed、1项perf_200按既有配置排除，291.88秒 |
+| Web | 类型/生产构建通过，单元8 passed；原有384检查及S22的16场景63项，共447检查通过，无意外控制台/网络错误 |
+| harness | WSL DSH-Ubuntu类型检查和8项测试通过，无真实模型调用 |
+| 冻结验证 | 暂存tree `62e6b1b93b79e33020be7750bd4836642407a9a2`核对通过，检查后未重新暂存未验证内容 |
+| 受控提交 | `8e6c617187669ec2ccfdf76ccc5eafaec8ecb5b7`，`Check-Scope: full (tools/check.ps1)` |
+
+日志`integration-B/full-gate.log` SHA256：`9EBEB733435FEC473FBB1D104C1901998D5B38CDEA728D6F16AA0EC9D0E1E197`，起止时间/退出码/提交/tree见同目录`gate-result.json`。A/B两棵子树暂存tree与`before-final.json`一致，均无未暂存修改。PR1分支仍为`ed75cece0dd756b5249067199b7155425bd20d96`，没有接入任何S22文件；B相对该分支仅14个文档/Web文件，不含API、engine、harness或依赖修改。
+
+### 环境清理与后续入口
+
+完整门禁后主工作区干净，没有本轮pytest、Chrome/API/worker/夹具进程或3000端口监听；私有临时PG由测试/浏览器夹具finally停止并清理，没有停止任何既有数据库或其他项目进程。主动中止的是引擎阶段，尚未启动API/PG夹具。
+
+环境复核发现早期集成目标测试沿用了B专用夹具的原默认值，使`venv-api-absence-ui`可编辑安装临时指向主目录。集成夹具已改为默认主API环境；门禁完成后用显式B环境执行 `uv sync --project D:\LLM\nsched-absence-workbench\api --frozen --offline`恢复，没有联网回退或改依赖。随后分别导入验证：主`venv-api`指向主目录，A/B环境各指向各自工作树；外层`UV_PROJECT_ENVIRONMENT`未设置，B原交付没有未暂存修改。原子树/补丁保留，不擅自删除或替换。
+
+后续以本独立集成分支及本报告为准，原B工作树只保留原始交付。B基于尚未合并的PR1，若将来评审B增量，应比较`ed75cec`/PR1分支到本分支；直接与main比较会包含尚未合并的PR1祖先提交，不能把那些变化都算作B。推送、开PR、合并仍待用户明确授权。
+
+本节及spec/tasks/HANDOFF/索引事实补记随后通过受控`--mode docs`提交，仅Markdown，不重跑测试；最终代码验证依据仍是8e6c617的完整门禁。S19真实模型/旧副本处置及S06/S09/S11/S12既有边界未因此改变。
