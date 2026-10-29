@@ -34,16 +34,29 @@ def require_current_session(session: dict[str, Any]) -> None:
         )
 
 
+def stored_context(row: dict[str, Any], field: str = "payload") -> PrivacyContext:
+    """The AAD of a stored preview field, from the row alone (also used by upgrade checks)."""
+    return PrivacyContext(
+        tenant_id=row["tenant_id"],
+        ward_id=row["ward_id"],
+        entity_type="ai_message_preview",
+        entity_id=row["id"],
+        field=field,
+        version=f"v1:session={row['ai_session_id']}:user={row['user_id']}",
+    )
+
+
 def privacy_context(
     scope: WardScope, session_id: uuid.UUID, preview_id: uuid.UUID
 ) -> PrivacyContext:
-    return PrivacyContext(
-        tenant_id=scope.tenant_id,
-        ward_id=scope.ward_id,
-        entity_type="ai_message_preview",
-        entity_id=preview_id,
-        field="payload",
-        version=f"v1:session={session_id}:user={scope.principal.user_id}",
+    return stored_context(
+        {
+            "tenant_id": scope.tenant_id,
+            "ward_id": scope.ward_id,
+            "id": preview_id,
+            "ai_session_id": session_id,
+            "user_id": scope.principal.user_id,
+        }
     )
 
 
