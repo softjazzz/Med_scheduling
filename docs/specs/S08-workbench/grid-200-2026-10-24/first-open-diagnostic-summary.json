@@ -1,0 +1,167 @@
+{
+  "purpose": "bounded diagnostic, not acceptance retries",
+  "source": "C:/Users/Coldplay/AppData/Local/Temp/nsched-s08-grid-load-diagnostic-20261024.json",
+  "source_sha256": "8cb71b4d85363ea1f4dcaeca0824fe7bf4ff92ae476ac5db72861211bc1fe9e6",
+  "trials": [
+    {
+      "trial": 1,
+      "status": "passed",
+      "validation_request_at_ms": 1792864789441,
+      "validation_response_at_ms": 1792864789472,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 31
+    },
+    {
+      "trial": 2,
+      "status": "passed",
+      "validation_request_at_ms": 1792864790314,
+      "validation_response_at_ms": 1792864790364,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 50
+    },
+    {
+      "trial": 3,
+      "status": "passed",
+      "validation_request_at_ms": 1792864791190,
+      "validation_response_at_ms": 1792864791215,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 25
+    },
+    {
+      "trial": 4,
+      "status": "passed",
+      "validation_request_at_ms": 1792864792097,
+      "validation_response_at_ms": 1792864792119,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 22
+    },
+    {
+      "trial": 5,
+      "status": "passed",
+      "validation_request_at_ms": 1792864792978,
+      "validation_response_at_ms": 1792864793000,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 22
+    },
+    {
+      "trial": 6,
+      "status": "passed",
+      "validation_request_at_ms": 1792864793939,
+      "validation_response_at_ms": 1792864793966,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 27
+    },
+    {
+      "trial": 7,
+      "status": "passed",
+      "validation_request_at_ms": 1792864794866,
+      "validation_response_at_ms": 1792864794890,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 24
+    },
+    {
+      "trial": 8,
+      "status": "passed",
+      "validation_request_at_ms": 1792864795757,
+      "validation_response_at_ms": 1792864795781,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 24
+    },
+    {
+      "trial": 9,
+      "status": "passed",
+      "validation_request_at_ms": 1792864796684,
+      "validation_response_at_ms": 1792864796711,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 27
+    },
+    {
+      "trial": 10,
+      "status": "passed",
+      "validation_request_at_ms": 1792864797622,
+      "validation_response_at_ms": 1792864797643,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 21
+    },
+    {
+      "trial": 11,
+      "status": "passed",
+      "validation_request_at_ms": 1792864798533,
+      "validation_response_at_ms": 1792864798604,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 71
+    },
+    {
+      "trial": 12,
+      "status": "passed",
+      "validation_request_at_ms": 1792864799466,
+      "validation_response_at_ms": 1792864799492,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 26
+    },
+    {
+      "trial": 13,
+      "status": "passed",
+      "validation_request_at_ms": 1792864800361,
+      "validation_response_at_ms": 1792864800394,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 33
+    },
+    {
+      "trial": 14,
+      "status": "passed",
+      "validation_request_at_ms": 1792864801265,
+      "validation_response_at_ms": 1792864801286,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 21
+    },
+    {
+      "trial": 15,
+      "status": "passed",
+      "validation_request_at_ms": 1792864802155,
+      "validation_response_at_ms": 1792864802189,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 34
+    },
+    {
+      "trial": 16,
+      "status": "passed",
+      "validation_request_at_ms": 1792864803050,
+      "validation_response_at_ms": 1792864803075,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 25
+    },
+    {
+      "trial": 17,
+      "status": "passed",
+      "validation_request_at_ms": 1792864803954,
+      "validation_response_at_ms": 1792864803976,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 22
+    },
+    {
+      "trial": 18,
+      "status": "passed",
+      "validation_request_at_ms": 1792864804951,
+      "validation_response_at_ms": 1792864804973,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 22
+    },
+    {
+      "trial": 19,
+      "status": "passed",
+      "validation_request_at_ms": 1792864805839,
+      "validation_response_at_ms": 1792864805859,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 20
+    },
+    {
+      "trial": 20,
+      "status": "passed",
+      "validation_request_at_ms": 1792864806752,
+      "validation_response_at_ms": 1792864806776,
+      "validation_http_status": 200,
+      "validation_round_trip_ms": 24
+    }
+  ]
+}

@@ -1,0 +1,3146 @@
+{
+  "schema_version": "nsched-benchmark-input/v1",
+  "case_id": "s18-pressure-50-seed-0",
+  "data_seed": 0,
+  "fingerprint": "sha256:54fbe19a7ef3efa9f9afe9dfc5cd1b37892c324362aa5ff7d27c68ff0754af7b",
+  "generator_commit": "a98c874bdbc30b2a13b376fcf761cef5294185ce",
+  "generator": {
+    "path": "tools/synth/ward.py",
+    "staff": 50,
+    "days": 31,
+    "start": "2026-12-01",
+    "soft": true
+  },
+  "payload": {
+    "schema_version": "nsched-problem/v1",
+    "horizon": {
+      "start": "2026-12-01",
+      "end": "2026-12-31"
+    },
+    "shift_types": [
+      {
+        "code": "A",
+        "display_name": "白班",
+        "state": "work",
+        "paid_minutes": 480,
+        "tags": [
+          "day"
+        ],
+        "segments": [
+          {
+            "start": "08:00",
+            "end": "16:00"
+          }
+        ]
+      },
+      {
+        "code": "P",
+        "display_name": "小夜班",
+        "state": "work",
+        "paid_minutes": 480,
+        "tags": [
+          "evening"
+        ],
+        "segments": [
+          {
+            "start": "16:00",
+            "end": "00:00"
+          }
+        ]
+      },
+      {
+        "code": "N",
+        "display_name": "大夜班",
+        "state": "work",
+        "paid_minutes": 480,
+        "tags": [
+          "night"
+        ],
+        "segments": [
+          {
+            "start": "00:00",
+            "end": "08:00"
+          }
+        ]
+      },
+      {
+        "code": "办",
+        "display_name": "办公班",
+        "state": "work",
+        "paid_minutes": 480,
+        "tags": [
+          "admin"
+        ],
+        "segments": [
+          {
+            "start": "08:00",
+            "end": "17:00"
+          }
+        ]
+      },
+      {
+        "code": "夜下",
+        "display_name": "夜下",
+        "state": "rest",
+        "tags": [
+          "post_night"
+        ],
+        "counts_as_rest_day": false
+      },
+      {
+        "code": "休",
+        "display_name": "休息",
+        "state": "rest",
+        "tags": [
+          "off"
+        ]
+      }
+    ],
+    "staff": [
+      {
+        "id": "S001",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "fixed_admin"
+        ]
+      },
+      {
+        "id": "S002",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "fixed_admin"
+        ]
+      },
+      {
+        "id": "S003",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ],
+        "employment_start": "2026-12-21"
+      },
+      {
+        "id": "S004",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S005",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S006",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S007",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S008",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S009",
+        "labels": [
+          "N4"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S010",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S011",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S012",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S013",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S014",
+        "labels": [
+          "N4"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S015",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S016",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S017",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S018",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S019",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S020",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S021",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S022",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S023",
+        "labels": [
+          "N4"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S024",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S025",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S026",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S027",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S028",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S029",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S030",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S031",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S032",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S033",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S034",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S035",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S036",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S037",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S038",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S039",
+        "labels": [
+          "N3"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S040",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S041",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S042",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S043",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ],
+        "employment_start": "2026-12-25"
+      },
+      {
+        "id": "S044",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S045",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ],
+        "long_absences": [
+          {
+            "start": "2026-11-01",
+            "end": "2027-03-01"
+          }
+        ]
+      },
+      {
+        "id": "S046",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S047",
+        "labels": [
+          "N1"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S048",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ],
+        "long_absences": [
+          {
+            "start": "2026-11-01",
+            "end": "2027-03-01"
+          }
+        ]
+      },
+      {
+        "id": "S049",
+        "labels": [
+          "N4"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      },
+      {
+        "id": "S050",
+        "labels": [
+          "N2"
+        ],
+        "pools": [
+          "rotating"
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "id": "cov-A",
+        "template": "T02",
+        "business_label": "白班至少 13 人",
+        "params": {
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "min": 13
+        }
+      },
+      {
+        "id": "cov-P",
+        "template": "T02",
+        "business_label": "小夜班 5 人",
+        "params": {
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "min": 5,
+          "max": 5
+        }
+      },
+      {
+        "id": "cov-N",
+        "template": "T02",
+        "business_label": "大夜班 5 人",
+        "params": {
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "min": 5,
+          "max": 5
+        }
+      },
+      {
+        "id": "cov-N-senior",
+        "template": "T02",
+        "business_label": "大夜班 N3 及以上",
+        "params": {
+          "staff": {
+            "labels_any": [
+              "N3",
+              "N4"
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "min": 1
+        }
+      },
+      {
+        "id": "n-seq",
+        "template": "T05",
+        "business_label": "大夜后夜下再休息",
+        "params": {
+          "kind": "sequence",
+          "steps": [
+            {
+              "codes": [
+                "N"
+              ]
+            },
+            {
+              "codes": [
+                "夜下"
+              ]
+            },
+            {
+              "codes": [
+                "休"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "post-night-only-after-N",
+        "template": "T05",
+        "business_label": "夜下只在大夜后",
+        "params": {
+          "kind": "forbid",
+          "from_shifts": {
+            "codes": [
+              "A",
+              "P",
+              "办",
+              "夜下",
+              "休"
+            ]
+          },
+          "to_shifts": {
+            "codes": [
+              "夜下"
+            ]
+          }
+        }
+      },
+      {
+        "id": "rest-11h",
+        "template": "T05",
+        "business_label": "两班间隔至少 11 小时",
+        "params": {
+          "kind": "min_rest",
+          "min_rest_hours": 11
+        }
+      },
+      {
+        "id": "max-5-work",
+        "template": "T06",
+        "business_label": "最多连续上 5 天",
+        "params": {
+          "basis": "work_days",
+          "window": "rolling",
+          "window_days": 6,
+          "max": 5
+        }
+      },
+      {
+        "id": "min-2-off",
+        "template": "T06",
+        "business_label": "每周至少休 2 天",
+        "params": {
+          "basis": "rest_days",
+          "window": "week",
+          "min": 2
+        }
+      },
+      {
+        "id": "admin-only",
+        "template": "T03",
+        "business_label": "行政人员只上办公班",
+        "params": {
+          "staff": {
+            "pools_any": [
+              "fixed_admin"
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "办"
+            ]
+          },
+          "mode": "only"
+        }
+      },
+      {
+        "id": "rotating-no-admin",
+        "template": "T03",
+        "business_label": "轮转人员不上办公班",
+        "params": {
+          "staff": {
+            "pools_any": [
+              "rotating"
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "办"
+            ]
+          }
+        }
+      },
+      {
+        "id": "cov-admin-weekday",
+        "template": "T02",
+        "business_label": "工作日办公班",
+        "params": {
+          "shifts": {
+            "codes": [
+              "办"
+            ]
+          },
+          "min": 1,
+          "dates": {
+            "weekdays": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        }
+      },
+      {
+        "id": "no-admin-weekend",
+        "template": "T02",
+        "business_label": "周末无办公班",
+        "params": {
+          "shifts": {
+            "codes": [
+              "办"
+            ]
+          },
+          "max": 0,
+          "dates": {
+            "weekdays": [
+              5,
+              6
+            ]
+          }
+        }
+      },
+      {
+        "id": "fair-nights",
+        "template": "T10",
+        "priority": "high",
+        "weight": 60,
+        "business_label": "夜班次数尽量均衡",
+        "params": {
+          "staff": {
+            "pools_any": [
+              "rotating"
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          }
+        }
+      },
+      {
+        "id": "fair-weekends",
+        "template": "T10",
+        "priority": "high",
+        "weight": 60,
+        "business_label": "周末上班尽量均衡",
+        "params": {
+          "staff": {
+            "pools_any": [
+              "rotating"
+            ]
+          },
+          "shifts": {
+            "states": [
+              "work"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5,
+              6
+            ]
+          },
+          "max_spread": 1
+        }
+      },
+      {
+        "id": "hours",
+        "template": "T09",
+        "priority": "high",
+        "business_label": "工时接近目标",
+        "params": {
+          "staff": {
+            "pools_any": [
+              "rotating"
+            ]
+          },
+          "target_minutes": 7200,
+          "tolerance_minutes": 480
+        }
+      },
+      {
+        "id": "wish-S003-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S003"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S003-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S003"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S004-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S004"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S004-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S004"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S005-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S005"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S005-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S005"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S006-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S006"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              4
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S006-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S006"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              4
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S007-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S007"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S007-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S007"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S008-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S008"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S008-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S008"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S009-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S009"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S009-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S009"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S010-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S010"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S010-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S010"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S011-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S011"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S011-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S011"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S012-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S012"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S012-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S012"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S013-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S013"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S013-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S013"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              4
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S014-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S014"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S014-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S014"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S015-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S015"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S015-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S015"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S016-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S016"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S016-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S016"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S017-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S017"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S017-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S017"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S018-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S018"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S018-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S018"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S019-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S019"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S019-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S019"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S020-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S020"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S020-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S020"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S021-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S021"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S021-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S021"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S022-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S022"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S022-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S022"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S023-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S023"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S023-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S023"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S024-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S024"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              4
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S024-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S024"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              4
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S025-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S025"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S025-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S025"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S026-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S026"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S026-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S026"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S027-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S027"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S027-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S027"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S028-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S028"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S028-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S028"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S029-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S029"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S029-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S029"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S030-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S030"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S030-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S030"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S031-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S031"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              4
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S031-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S031"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S032-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S032"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S032-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S032"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S033-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S033"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S033-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S033"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S034-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S034"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S034-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S034"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S035-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S035"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S035-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S035"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S036-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S036"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S036-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S036"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S037-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S037"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S037-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S037"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S038-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S038"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S038-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S038"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S039-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S039"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S039-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S039"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S040-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S040"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S040-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S040"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S041-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S041"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S041-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S041"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S042-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S042"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S042-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S042"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S043-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S043"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S043-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S043"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              3
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S044-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S044"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S044-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S044"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S045-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S045"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S045-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S045"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S046-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S046"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S046-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S046"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S047-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S047"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S047-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S047"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S048-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S048"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              6
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "P"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S048-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S048"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              4
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S049-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S049"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              1
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S049-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S049"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S050-0",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S050"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              0
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      },
+      {
+        "id": "wish-S050-1",
+        "template": "T11",
+        "priority": "normal",
+        "business_label": "个人意愿",
+        "params": {
+          "staff": {
+            "ids": [
+              "S050"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              2
+            ]
+          },
+          "shifts": {
+            "codes": [
+              "N"
+            ]
+          },
+          "kind": "avoid"
+        }
+      }
+    ],
+    "fixed": []
+  }
+}

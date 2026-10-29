@@ -4,7 +4,7 @@
 import { Badge, Descriptions, Empty, List, Select, Spin, Table, Tabs, Tag, Typography } from "antd";
 
 import type { Diff, Explanation, Quality, Validation, VersionSummary } from "../api/types";
-import { CELL_SOURCE_TEXT, dayLabel, hours, PRIORITY_TEXT, VERSION_SOURCE_TEXT } from "../labels";
+import { CELL_SOURCE_TEXT, dayLabel, hours, PRIORITY_TEXT, stageText, VERSION_SOURCE_TEXT } from "../labels";
 
 export interface InsightProps {
   active: string;
@@ -225,12 +225,7 @@ function QualityView({ quality }: { quality: Quality }) {
       />
       {quality.stages.length > 0 && (
         <Typography.Paragraph type="secondary" className="mt">
-          {quality.stages
-            .map(
-              (s) =>
-                `${PRIORITY_TEXT[s.tier] ?? s.tier}：偏离 ${s.objective}，理论下限 ${s.bound}${s.optimal ? "（已证明最优）" : ""}`,
-            )
-            .join("；")}
+          {quality.stages.map(stageText).join("；")}
         </Typography.Paragraph>
       )}
     </div>

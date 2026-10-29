@@ -66,12 +66,29 @@ def bump_config_version(conn: Conn, ward_id: uuid.UUID) -> int:
     return row["config_version"]
 
 
+def lock_config(conn: Conn, ward_id: uuid.UUID) -> dict[str, Any]:
+    """Serialize configuration-dependent writes before reading their inputs.
+
+    The transaction already owns its idempotency record. Always acquire this
+    ward lock before a period or a staff/shift row, and retain it through the
+    final validation and commit, so rules and their referenced configuration
+    cannot each validate against the other's old version.
+
+    The ward key never changes. NO KEY UPDATE still excludes other configuration
+    writers but allows foreign-key checks from independent result writes.
+    """
+    row = conn.execute(
+        "SELECT config_version, rule_set_version FROM ward WHERE id = %s FOR NO KEY UPDATE",
+        (ward_id,),
+    ).fetchone()
+    if row is None:
+        raise ApiError(403, "WARD_FORBIDDEN", "没有这个科室的访问权限")
+    return row
+
+
 def check_config_version(conn: Conn, ward_id: uuid.UUID, expected: int) -> None:
     """Lock the ward row and compare its configuration version."""
-    row = conn.execute(
-        "SELECT config_version FROM ward WHERE id = %s FOR UPDATE", (ward_id,)
-    ).fetchone()
-    assert row is not None
+    row = lock_config(conn, ward_id)
     if row["config_version"] != expected:
         raise ApiError(
             409,

@@ -5,6 +5,7 @@ description = "Nurse scheduling business service: REST API, tenancy, versioning,
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic==1.20.0",
+    "cryptography==50.0.2",
     "fastapi==0.143.0",
     "nsched-engine",
     "openpyxl==3.1.5",
@@ -36,7 +37,10 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers -m 'not perf_200'"
+markers = [
+    "perf_200: 200-person API acceptance (S07 AC-22), about 5 minutes; run alone with -m perf_200",
+]
 
 [tool.ruff]
 target-version = "py312"
@@ -47,6 +51,6 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.pyright]
 include = ["src", "tests", "../tools/dev"]
-extraPaths = ["tests", "../tools/synth"]
+extraPaths = ["tests", "../tools/synth", "../tools/dev", "../tools/bench"]
 pythonVersion = "3.12"
 typeCheckingMode = "standard"

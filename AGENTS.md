@@ -22,13 +22,36 @@
 # 完整检查：engine 和 api 的代码风格、类型、测试（api 测试会自动创建临时 PostgreSQL 实例）
 ./tools/check.ps1
 
-# 检查通过才提交
-bash tools/commit-checked.sh "提交说明"
+# 检查通过才提交（默认全量模式）
+bash tools/commit-checked.sh -F <仓库外消息文件>
+
+# 专项模式：静态检查加列出的测试文件，不是全量门禁
+bash tools/commit-checked.sh --mode focused --focus api:tests/test_x.py --focus web:e2e/y.mjs -F <消息文件>
+
+# 文档模式：只允许 Markdown 改动，只检查暂存差异
+bash tools/commit-checked.sh --mode docs -F <消息文件>
 ```
 
 ```bash
 ./tools/check.sh
 ```
+
+## 分层检查
+
+按阶段选择检查范围，不要每个小改动都跑全量门禁：
+
+| 阶段 | 要跑的检查 | 提交模式 |
+|---|---|---|
+| 开发中的红→绿 | 只跑目标用例 | 不提交 |
+| 一个模块修复完成 | 相关回归、风格、类型检查；涉及界面时再加构建、真实浏览器验收和 390px 验收 | `--mode focused`，`--focus` 列出这些测试文件 |
+| 纯文档提交 | 只检查文档与差异，不跑测试和求解器 | `--mode docs` |
+| 一批工作全部集成后 | 对最终代码状态串行跑一次完整门禁，作为收口依据 | 默认（全量） |
+
+使用规则：
+- **默认是全量**。专项模式必须至少列出一个已存在的测试文件（`engine:tests/…`、`api:tests/…`、`web:e2e/…`），不能执行任意命令，也不能什么都不跑。只要暂存区有 `web/` 的改动，专项模式会自动加跑构建和前端单元测试。文档模式只要出现一个非 Markdown 文件，就会拒绝提交。
+- 脚本先暂存全部改动，再检查这份内容。检查期间只要有文件被修改、新增或重新暂存，就拒绝提交，不会在检查之后用 `git add -A` 把没验证过的改动混进去。
+- 实际检查范围由脚本自动写进提交说明（`Check-Scope:`，专项还有 `Check-Run:`），消息文件里不要自己写这两行。专项或文档模式通过，在提交说明和报告里都不能写成"全量通过"。
+- 门禁规则的测试在 `api/tests/test_commit_gate.py`，改脚本时要同步改测试。
 
 ## 提交与报告
 

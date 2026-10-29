@@ -1,0 +1,443 @@
+{
+  "schema_version": "nsched-s08-grid-browser/v1",
+  "browser_version": "156.0.8078.48",
+  "node_version": "v20.19.0",
+  "platform": "win32",
+  "fixture": {
+    "generator": "tools/synth/ward.py",
+    "data_seed": 7,
+    "days": 31,
+    "rule_scope": "isolated empty ruleset; display acceptance, not clinical scheduling quality"
+  },
+  "cases": [
+    {
+      "count": 30,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "dataReadyAtMs": 416,
+      "firstPaintAtMs": 513,
+      "firstDrawMs": 97,
+      "stepPx": 102,
+      "scrollStartMs": 686.8000000119209,
+      "scrollEndMs": 816.1000000238419,
+      "framesMs": [
+        17.5,
+        17.299999999999955,
+        18.100000000000023,
+        17.300000000000068,
+        17.59999999999991,
+        17.40000000000009,
+        18.09999999999991
+      ],
+      "rowSamples": [
+        25,
+        28,
+        28,
+        30,
+        30,
+        29,
+        29,
+        26,
+        26,
+        23,
+        23,
+        23,
+        23,
+        23
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 190,
+          "headerY": 191,
+          "statusHeight": 22,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 30,
+      "p95Ms": 18.100000000000023,
+      "maxFrameMs": 18.100000000000023,
+      "longTasks": [],
+      "scrollTop": 511,
+      "scrollHeight": 1067,
+      "clientHeight": 556,
+      "scrollLeft": 320,
+      "scrollWidth": 1558,
+      "clientWidth": 1238,
+      "initial": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "final": {
+        "paneY": 190,
+        "headerY": 191,
+        "statusHeight": 22,
+        "pageScrollY": 0,
+        "nameX": 185,
+        "cornerX": 185
+      },
+      "lastName": "合成网格S030S030 N2",
+      "lastValues": [
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    },
+    {
+      "count": 30,
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "dataReadyAtMs": 395,
+      "firstPaintAtMs": 474.2000000178814,
+      "firstDrawMs": 79.2000000178814,
+      "stepPx": 102,
+      "scrollStartMs": 628.3000000119209,
+      "scrollEndMs": 760.7000000178814,
+      "framesMs": [
+        17.199999999999932,
+        18,
+        17.200000000000045,
+        17.100000000000023,
+        17.699999999999932,
+        17.200000000000045,
+        18.100000000000023
+      ],
+      "rowSamples": [
+        22,
+        25,
+        25,
+        28,
+        28,
+        29,
+        29,
+        26,
+        26,
+        23,
+        23,
+        21,
+        21,
+        21,
+        21
+      ],
+      "layoutSamples": [
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        },
+        {
+          "paneY": 368,
+          "headerY": 369,
+          "statusHeight": 48,
+          "pageScrollY": 0
+        }
+      ],
+      "maxRows": 29,
+      "p95Ms": 18.100000000000023,
+      "maxFrameMs": 18.100000000000023,
+      "longTasks": [],
+      "scrollTop": 596,
+      "scrollHeight": 1067,
+      "clientHeight": 471,
+      "scrollLeft": 1186,
+      "scrollWidth": 1558,
+      "clientWidth": 372,
+      "initial": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "final": {
+        "paneY": 368,
+        "headerY": 369,
+        "statusHeight": 48,
+        "pageScrollY": 0,
+        "nameX": 9,
+        "cornerX": 9
+      },
+      "lastName": "合成网格S030S030 N2",
+      "lastValues": [
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休",
+        "A",
+        "P",
+        "N",
+        "办",
+        "夜下",
+        "休"
+      ],
+      "dateHeaders": 31,
+      "holidayHeaders": 1,
+      "pageOverflowPx": 0,
+      "lastRowVisible": true,
+      "headerOnTop": true,
+      "nameOnTop": true,
+      "errors": []
+    }
+  ],
+  "failure": {
+    "count": 200,
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "message": "locator.waitFor: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.status-line').getByText(/^当前违规 \\d+ 处$/) to be visible\u001b[22m\n",
+    "errors": [],
+    "requests": [
+      {
+        "path": "/shift-types",
+        "method": "GET",
+        "status": 200,
+        "at": 1792864169555
+      },
+      {
+        "path": "/periods",
+        "method": "GET",
+        "status": 200,
+        "at": 1792864169555
+      },
+      {
+        "path": "/staff",
+        "method": "GET",
+        "status": 200,
+        "at": 1792864169556
+      },
+      {
+        "path": "/ai/proposals",
+        "method": "GET",
+        "status": 200,
+        "at": 1792864169557
+      },
+      {
+        "path": "/periods/01a16f08-2c0f-7af1-bc1a-df3c8c78d3df/solve-jobs",
+        "method": "GET",
+        "status": 200,
+        "at": 1792864169578
+      },
+      {
+        "path": "/periods/01a16f08-2c0f-7af1-bc1a-df3c8c78d3df/rosters",
+        "method": "GET",
+        "status": 200,
+        "at": 1792864169578
+      },
+      {
+        "path": "/periods/01a16f08-2c0f-7af1-bc1a-df3c8c78d3df/rosters/1",
+        "method": "GET",
+        "status": 200,
+        "at": 1792864169665
+      },
+      {
+        "path": "/periods/01a16f08-2c0f-7af1-bc1a-df3c8c78d3df/rosters/1/quality",
+        "method": "GET",
+        "status": 200,
+        "at": 1792864169668
+      }
+    ],
+    "state": {
+      "probe": {
+        "maxRows": 25,
+        "initial": {
+          "dataReadyAtMs": 487,
+          "firstPaintAtMs": 577.3000000119209,
+          "firstDrawMs": 90.30000001192093
+        }
+      },
+      "grid": "201",
+      "status": "手工修改已保存版本无违规草案（未发布）",
+      "resources": [
+        {
+          "path": "/api/v1/me",
+          "responseEnd": 320.5,
+          "duration": 7.199999988079071
+        },
+        {
+          "path": "/api/v1/wards/01a16f06-46e2-741d-bf23-3238a964df1e/staff",
+          "responseEnd": 377.7000000178814,
+          "duration": 17.700000017881393
+        },
+        {
+          "path": "/api/v1/wards/01a16f06-46e2-741d-bf23-3238a964df1e/shift-types",
+          "responseEnd": 375.09999999403954,
+          "duration": 15
+        },
+        {
+          "path": "/api/v1/wards/01a16f06-46e2-741d-bf23-3238a964df1e/periods",
+          "responseEnd": 377.2000000178814,
+          "duration": 16.900000005960464
+        },
+        {
+          "path": "/api/v1/wards/01a16f06-46e2-741d-bf23-3238a964df1e/ai/proposals",
+          "responseEnd": 378,
+          "duration": 17.299999982118607
+        },
+        {
+          "path": "/api/v1/wards/01a16f06-46e2-741d-bf23-3238a964df1e/periods/01a16f08-2c0f-7af1-bc1a-df3c8c78d3df/rosters",
+          "responseEnd": 403.5,
+          "duration": 16.5
+        },
+        {
+          "path": "/api/v1/wards/01a16f06-46e2-741d-bf23-3238a964df1e/periods/01a16f08-2c0f-7af1-bc1a-df3c8c78d3df/solve-jobs",
+          "responseEnd": 403.2000000178814,
+          "duration": 15.900000005960464
+        },
+        {
+          "path": "/api/v1/wards/01a16f06-46e2-741d-bf23-3238a964df1e/periods/01a16f08-2c0f-7af1-bc1a-df3c8c78d3df/rosters/1",
+          "responseEnd": 487,
+          "duration": 99.5
+        },
+        {
+          "path": "/api/v1/wards/01a16f06-46e2-741d-bf23-3238a964df1e/periods/01a16f08-2c0f-7af1-bc1a-df3c8c78d3df/rosters/1/quality",
+          "responseEnd": 488.7000000178814,
+          "duration": 101
+        }
+      ]
+    }
+  }
+}

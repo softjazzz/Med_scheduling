@@ -3,12 +3,15 @@
 Names, employee numbers and forms of address derived from a name (小刘, 老刘,
 刘老师, 刘姐, 刘哥, 刘护士, and the given name alone) become staff codes before any
 text reaches the model. A form of address shared by several people becomes
-``〔待确认：小刘〕`` so the assistant asks who is meant. Replies are turned back:
-each staff code becomes ``name（code）``.
+``〔待确认人员：S001、S002〕`` without sending the ambiguous name. Larger sets use a
+bounded candidate-group marker resolved only against the current ward index.
+Replies are turned back: each staff code becomes ``name（code）``.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from collections import defaultdict
@@ -68,21 +71,31 @@ class Pseudonymizer:
         people = [p for p in people if p.name]
         self.names = {p.code: p.name for p in people}
         self.employee_nos = {p.employee_no for p in people if p.employee_no}
-        exact: dict[str, str] = {}
+        exact: dict[str, set[str]] = defaultdict(set)
         for p in people:
-            exact[p.name] = p.code
+            exact[p.name].add(p.code)
             if p.employee_no:
-                exact[p.employee_no] = p.code
+                exact[p.employee_no].add(p.code)
         derived: dict[str, set[str]] = defaultdict(set)
         for p in people:
             for alias in addresses(p.name):
                 derived[alias].add(p.code)
-        self.mapping: dict[str, str] = {}
-        for alias, codes in derived.items():
-            if alias in exact:
-                continue  # a full name always wins
-            self.mapping[alias] = next(iter(codes)) if len(codes) == 1 else f"〔待确认：{alias}〕"
-        self.mapping.update(exact)
+        candidates = derived | exact  # a full name takes precedence over derived addresses
+        for p in people:
+            candidates[p.code] = {p.code}
+        self.mapping = {}
+        self.candidate_groups: dict[str, frozenset[str]] = {}
+        for alias, codes in candidates.items():
+            if len(codes) == 1:
+                marker = next(iter(codes))
+            elif len(codes) <= 8:
+                marker = f"〔待确认人员：{'、'.join(sorted(codes))}〕"
+            else:
+                canonical = json.dumps(sorted(codes), ensure_ascii=False, separators=(",", ":"))
+                digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+                marker = f"〔待确认人员组：{digest}〕"
+                self.candidate_groups[marker] = frozenset(codes)
+            self.mapping[alias] = marker
         parts = []
         for token in sorted(self.mapping, key=len, reverse=True):
             parts.append(_bounded(token) if _ASCII.match(token) else re.escape(token))

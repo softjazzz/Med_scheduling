@@ -58,6 +58,15 @@ def call_tool(
         return error_result("SESSION_UNKNOWN", "会话不存在，或会话用户已无权访问这个科室", trace)
     scope, ai_session_id = resolved
     with db.tx(scope.tenant_id) as conn:
+        session = conn.execute(
+            "SELECT privacy_version FROM ai_session WHERE id = %s", (ai_session_id,)
+        ).fetchone()
+        if session is None or session["privacy_version"] != 1:
+            return error_result(
+                "AI_SESSION_PRIVACY_UPGRADE_REQUIRED",
+                "旧对话不能继续调用工具，请新建排班对话",
+                trace,
+            )
         names = {
             r["code"]: r["display_name"]
             for r in conn.execute(
@@ -74,7 +83,8 @@ def _send(db: Database, bridge: BridgeClient, tenant_id: uuid.UUID, event_id: uu
     with db.tx(tenant_id) as conn:
         row = conn.execute(
             """
-            SELECT e.request_id, e.delivered_at, s.dsh_session_id, s.ward_id,
+            SELECT e.request_id, e.delivered_at, e.suppressed_at,
+                   s.dsh_session_id, s.ward_id, s.privacy_version,
                    s.id AS ai_session_id, p.*
             FROM ai_event e JOIN ai_session s ON s.id = e.ai_session_id
             JOIN proposal p ON p.id = e.proposal_id
@@ -82,18 +92,27 @@ def _send(db: Database, bridge: BridgeClient, tenant_id: uuid.UUID, event_id: uu
             """,
             (event_id,),
         ).fetchone()
-        if row is None or row["delivered_at"] is not None:
+        if row is None or row["delivered_at"] is not None or row["suppressed_at"] is not None:
+            return False
+        if row["privacy_version"] != 1:
+            # Retain the outbox/history without re-exposing old conversation context.
+            conn.execute(
+                "UPDATE ai_event SET suppressed_at = now(), "
+                "last_error = 'AI_SESSION_PRIVACY_UPGRADE_REQUIRED' "
+                "WHERE id = %s AND delivered_at IS NULL AND suppressed_at IS NULL",
+                (event_id,),
+            )
             return False
         pseudo = for_ward(conn, row["ward_id"])
         text = context.envelope(row, pseudo)
         injected = context.build(conn, row["ward_id"], row["ai_session_id"], pseudo)
     try:
         bridge.prompt(row["dsh_session_id"], row["request_id"], text, injected)
-    except BridgeError as err:
-        log.warning("event %s not delivered: %s", event_id, err)
+    except BridgeError:
+        log.warning("event %s delivery unavailable", event_id)
         with db.tx(tenant_id) as conn:
             conn.execute(
-                "UPDATE ai_event SET last_error = %s WHERE id = %s", (str(err)[:500], event_id)
+                "UPDATE ai_event SET last_error = 'AI_UNAVAILABLE' WHERE id = %s", (event_id,)
             )
         return False
     with db.tx(tenant_id) as conn:
@@ -127,6 +146,7 @@ def deliver_for_proposal(
                    next_attempt_at = now() + make_interval(secs => %s)
             WHERE id IN (SELECT id FROM ai_event
                          WHERE proposal_id = %s AND delivered_at IS NULL
+                           AND suppressed_at IS NULL
                            AND next_attempt_at <= now()
                          FOR UPDATE SKIP LOCKED)
             RETURNING id

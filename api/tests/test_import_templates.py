@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import time
 from datetime import date
+from statistics import median
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from conftest import Api, World, assert_problem
 from nsched_engine.problem.validate import parse_problem
 from nsched_engine.solve import SolveOptions, solve
 from openpyxl import Workbook, load_workbook
+from timing import measure
 
 from nsched_api.domain.staff_import import COLUMNS
 
@@ -144,15 +146,25 @@ def test_import_rejects_bad_files(head: Api, world: World) -> None:
 def test_fifty_staff_import_is_fast(head: Api, world: World) -> None:
     """AC-24: preview and commit of 50 rows each within 2 seconds."""
     content = xlsx(staff_rows(50))
-    t0 = time.perf_counter()
-    preview = upload(head, f"/wards/{world.ward}/staff-import/preview", content, key=None)
+    preview = None
+
+    def check_preview() -> None:
+        nonlocal preview
+        preview = upload(head, f"/wards/{world.ward}/staff-import/preview", content, key=None)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["create"] == 50, preview.text
+        assert preview.json()["errors"] == [], preview.text
+
+    preview_times = measure(check_preview, runs=5)
+    assert preview is not None
     t1 = time.perf_counter()
     commit = upload(
         head, f"/wards/{world.ward}/staff-import/commit", content, {"expected_version": 0}
     )
     t2 = time.perf_counter()
     assert preview.json()["create"] == 50 and commit.json()["created"] == 50
-    assert t1 - t0 < 2.0, t1 - t0
+    print(f"import preview median {median(preview_times):.2f}s, samples_s={preview_times}")
+    assert median(preview_times) < 2.0, preview_times
     assert t2 - t1 < 2.0, t2 - t1
 
 

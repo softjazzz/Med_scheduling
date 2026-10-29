@@ -1,0 +1,1925 @@
+{
+  "schema_version": "nsched-s18-experiment/v1",
+  "trials": [
+    {
+      "trial_id": "baseline-r0",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "baseline",
+      "arm_id": "baseline",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/baseline-r0.json",
+      "artifact_sha256": "sha256:8da1f6e055f57d6e2631c7a8cce02d22a33f05a67ed144a1b5f237a969d2568f",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 37558,
+          "normal": 8,
+          "low": 0
+        },
+        "high_gap": 38038,
+        "first_feasible_time_s": 6.2943992,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 38038,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 8,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 15577
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 6,
+          "fair-weekends": 6
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.125,
+          "solver": 57.917213700000005,
+          "check": 0.07800000000133878,
+          "engine": 60.57800000000134
+        }
+      }
+    },
+    {
+      "trial_id": "baseline-r1",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "baseline",
+      "arm_id": "baseline",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/baseline-r1.json",
+      "artifact_sha256": "sha256:76c22f7ac5b89bb31ec05ae1e2296c996ae9ee56af4de3ee9112a9e1acdf5afe",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 35329,
+          "normal": 81,
+          "low": 0
+        },
+        "high_gap": 35329,
+        "first_feasible_time_s": 6.764913600000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 35329,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 81,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 13348
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.2030000000013388,
+          "solver": 57.767572200000004,
+          "check": 0.1569999999992433,
+          "engine": 61.11000000000058
+        }
+      }
+    },
+    {
+      "trial_id": "baseline-r2",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "baseline",
+      "arm_id": "baseline",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/baseline-r2.json",
+      "artifact_sha256": "sha256:b5724cf506480d1fbf5f84b7fa33177efaf432d5d6f12f448264ff96f81b1ff6",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 34026,
+          "normal": 8,
+          "low": 0
+        },
+        "high_gap": 34026,
+        "first_feasible_time_s": 6.919825400000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 34026,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 8,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 11985
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 6
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.375,
+          "solver": 57.283423,
+          "check": 0.07800000000133878,
+          "engine": 60.625
+        }
+      }
+    },
+    {
+      "trial_id": "budget-high-first-r0",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "budget",
+      "arm_id": "budget-high-first",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "high_first",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/budget-high-first-r0.json",
+      "artifact_sha256": "sha256:989a2346f6a14fe72f8a41985f60ae5d0d261345fd368e815490668c34c6f07f",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 27246,
+          "normal": 297,
+          "low": 0
+        },
+        "high_gap": 27246,
+        "first_feasible_time_s": 7.023832700000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 27246,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 297,
+            "bound": null,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 5265
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.3909999999996217,
+          "solver": 56.8243303,
+          "check": 0.09400000000096043,
+          "engine": 59.875
+        }
+      }
+    },
+    {
+      "trial_id": "budget-high-first-r1",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "budget",
+      "arm_id": "budget-high-first",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "high_first",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/budget-high-first-r1.json",
+      "artifact_sha256": "sha256:bc0996633a6af86f72b49ce13a97ae3940704eed7144c51ad15cfd810ae85f79",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 30527,
+          "normal": 299,
+          "low": 0
+        },
+        "high_gap": 30527,
+        "first_feasible_time_s": 7.284229600000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 30527,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 299,
+            "bound": null,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 8486
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 8,
+          "fair-weekends": 5
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.4059999999990396,
+          "solver": 56.62024290000001,
+          "check": 0.09400000000096043,
+          "engine": 59.78099999999904
+        }
+      }
+    },
+    {
+      "trial_id": "budget-high-first-r2",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "budget",
+      "arm_id": "budget-high-first",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "high_first",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/budget-high-first-r2.json",
+      "artifact_sha256": "sha256:687baec57a1dcd7a1aa297058de02921f1bb14ef7ff14bb899799db4c08a88b2",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 28007,
+          "normal": 315,
+          "low": 0
+        },
+        "high_gap": 28007,
+        "first_feasible_time_s": 6.9268798,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 28007,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 315,
+            "bound": null,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 6086
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 4
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.3440000000009604,
+          "solver": 57.786447900000006,
+          "check": 0.125,
+          "engine": 61.28099999999904
+        }
+      }
+    },
+    {
+      "trial_id": "hint-none-r0",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "hint",
+      "arm_id": "hint-none",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "none",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/hint-none-r0.json",
+      "artifact_sha256": "sha256:a477cbcc30299d3b9861d956ca68f8fc4c435265288e613e9bc0fa28f582cb8e",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 59494,
+          "normal": 121,
+          "low": 0
+        },
+        "high_gap": null,
+        "first_feasible_time_s": 7.1596482,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 121707,
+            "bound": null,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 121,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 37393
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 7
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.375,
+          "solver": 58.011668,
+          "check": 0.09400000000096043,
+          "engine": 60.61000000000058
+        }
+      }
+    },
+    {
+      "trial_id": "hint-none-r1",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "hint",
+      "arm_id": "hint-none",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "none",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/hint-none-r1.json",
+      "artifact_sha256": "sha256:b701cfc0d9dd88970aa868810752a078966a1aee982fb63a29da22ffac700ef1",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 67066,
+          "normal": 121,
+          "low": 0
+        },
+        "high_gap": null,
+        "first_feasible_time_s": 7.0583225,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 121707,
+            "bound": null,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 121,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 44965
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 7
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.375,
+          "solver": 57.973942699999995,
+          "check": 0.09299999999711872,
+          "engine": 60.625
+        }
+      }
+    },
+    {
+      "trial_id": "hint-none-r2",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "hint",
+      "arm_id": "hint-none",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "none",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": false,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/hint-none-r2.json",
+      "artifact_sha256": "sha256:06d9babaf2b522f5dbc478e61418bcc4dd29b96371ba9c31d8b3665359d13e7f",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 59494,
+          "normal": 121,
+          "low": 0
+        },
+        "high_gap": null,
+        "first_feasible_time_s": 7.535413500000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 121707,
+            "bound": null,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 121,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 37393
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 7
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.4219999999986612,
+          "solver": 57.88481290000001,
+          "check": 0.09400000000096043,
+          "engine": 60.84400000000096
+        }
+      }
+    },
+    {
+      "trial_id": "objective-fairness-r0",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "objective",
+      "arm_id": "objective-fairness",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": [
+        "fair-nights",
+        "fair-weekends"
+      ],
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/objective-fairness-r0.json",
+      "artifact_sha256": "sha256:b9d7bf4b90bad8bbca536920579a76428adbc72d9604760334c6751b9c45caae",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 94140,
+          "normal": 298,
+          "low": 0
+        },
+        "high_gap": 60,
+        "first_feasible_time_s": 7.502428900000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 60,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 72759
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 1,
+          "fair-weekends": 1
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.375,
+          "solver": 58.0940172,
+          "check": 0.09400000000096043,
+          "engine": 60.79699999999866
+        }
+      }
+    },
+    {
+      "trial_id": "objective-fairness-r1",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "objective",
+      "arm_id": "objective-fairness",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": [
+        "fair-nights",
+        "fair-weekends"
+      ],
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/objective-fairness-r1.json",
+      "artifact_sha256": "sha256:de3bf3a321a825526900b58c88c4a0bf8d4669ec88ba8485bef899f376c129e9",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 88303,
+          "normal": 307,
+          "low": 0
+        },
+        "high_gap": 60,
+        "first_feasible_time_s": 7.4411411,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 60,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 66922
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 1,
+          "fair-weekends": 1
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.264999999999418,
+          "solver": 58.2235546,
+          "check": 0.10900000000037835,
+          "engine": 60.71800000000076
+        }
+      }
+    },
+    {
+      "trial_id": "objective-fairness-r2",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "objective",
+      "arm_id": "objective-fairness",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": [
+        "fair-nights",
+        "fair-weekends"
+      ],
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/objective-fairness-r2.json",
+      "artifact_sha256": "sha256:007c4f21f89776176c1389f0b5c38f00f53e54b7eade661e290a9ef63fd4e316",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 78997,
+          "normal": 302,
+          "low": 0
+        },
+        "high_gap": 60,
+        "first_feasible_time_s": 7.0432601,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 60,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 57616
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 1,
+          "fair-weekends": 1
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.3429999999971187,
+          "solver": 58.16819170000001,
+          "check": 0.0779999999977008,
+          "engine": 60.68699999999808
+        }
+      }
+    },
+    {
+      "trial_id": "objective-workload-r0",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "objective",
+      "arm_id": "objective-workload",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": [
+        "hours"
+      ],
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/objective-workload-r0.json",
+      "artifact_sha256": "sha256:cda627ed0bf47ac7a8ee82b28577946049d75c3034f02555eb0b9a7c7d091209",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 23698,
+          "normal": 301,
+          "low": 0
+        },
+        "high_gap": 22978,
+        "first_feasible_time_s": 7.072905400000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 22978,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 1657
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 6
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.2810000000026776,
+          "solver": 56.872851700000005,
+          "check": 0.10900000000037835,
+          "engine": 60.90600000000268
+        }
+      }
+    },
+    {
+      "trial_id": "objective-workload-r1",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "objective",
+      "arm_id": "objective-workload",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": [
+        "hours"
+      ],
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/objective-workload-r1.json",
+      "artifact_sha256": "sha256:3190b2af9c4abcd814e702f8d2fca108ffa8b837225aacd2d6c167a4fcd063c4",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 24087,
+          "normal": 299,
+          "low": 0
+        },
+        "high_gap": 23427,
+        "first_feasible_time_s": 7.6269381,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 23427,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 2106
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.360000000000582,
+          "solver": 58.0384386,
+          "check": 0.09400000000096043,
+          "engine": 60.70400000000154
+        }
+      }
+    },
+    {
+      "trial_id": "objective-workload-r2",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "objective",
+      "arm_id": "objective-workload",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0",
+      "problem_fingerprint": "sha256:3399fa14adc070ad15e979510cc44ee937cd4890fdb2988e1b70b52fa74a5eb3",
+      "ruleset_fingerprint": "sha256:1866e6b117c6099fdd257b46d62727cf1b036582bce44dc852217824e98e5cbc",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": [
+        "hours"
+      ],
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/objective-workload-r2.json",
+      "artifact_sha256": "sha256:492af9691e030dd7dc264f46d866cf4b83b9e0c7927f55d9e524a1dfa8f4ecb8",
+      "status": "time_limit",
+      "publishable": true,
+      "metrics": {
+        "objective_vector": {
+          "high": 23174,
+          "normal": 299,
+          "low": 0
+        },
+        "high_gap": 22514,
+        "first_feasible_time_s": 7.200418900000001,
+        "tier_results": [
+          {
+            "tier": "high",
+            "objective": 22514,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        "workload_gap_to_lower_bound_minutes": {
+          "hours": 1193
+        },
+        "fairness_actual_spread": {
+          "fair-nights": 6,
+          "fair-weekends": 6
+        },
+        "model": {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        "timing_s": {
+          "build": 1.3279999999977008,
+          "solver": 58.08923,
+          "check": 0.0930000000007567,
+          "engine": 60.625
+        }
+      }
+    },
+    {
+      "trial_id": "t13-combined-r0",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-combined",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-combined",
+      "problem_fingerprint": "sha256:a7ff0c6cb3e05534b619e63fd955a3fcf0fc32533b358f37da8e32653e943115",
+      "ruleset_fingerprint": "sha256:c978323cf9b98ff209fc7c80b07294588dd6356e221110938c993957738e9dad",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-combined-r0.json",
+      "artifact_sha256": "sha256:95782847d15c19cb86eaac04c214fc3ff11d32edc1fef5436bf3a69c8e86b993",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    },
+    {
+      "trial_id": "t13-combined-r1",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-combined",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-combined",
+      "problem_fingerprint": "sha256:a7ff0c6cb3e05534b619e63fd955a3fcf0fc32533b358f37da8e32653e943115",
+      "ruleset_fingerprint": "sha256:c978323cf9b98ff209fc7c80b07294588dd6356e221110938c993957738e9dad",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-combined-r1.json",
+      "artifact_sha256": "sha256:2955ff17b23029a3d2089648724071c8b8a10cd8f01f9ad086b0ac8c558c9e67",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    },
+    {
+      "trial_id": "t13-combined-r2",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-combined",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-combined",
+      "problem_fingerprint": "sha256:a7ff0c6cb3e05534b619e63fd955a3fcf0fc32533b358f37da8e32653e943115",
+      "ruleset_fingerprint": "sha256:c978323cf9b98ff209fc7c80b07294588dd6356e221110938c993957738e9dad",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-combined-r2.json",
+      "artifact_sha256": "sha256:f3f17cb2032b09a0dddc0500dca284bd8d9aac916b2b5fd510806f6262bd76fa",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    },
+    {
+      "trial_id": "t13-monthly-r0",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-monthly",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-monthly",
+      "problem_fingerprint": "sha256:c62885a6f24952123b138e0b803a3acf4d32892f554e7d5e135854656c21630b",
+      "ruleset_fingerprint": "sha256:d49a9afe57da4a13ec3fde14d2542ee6f7261672cea8e94a00a77657932d0a9a",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-monthly-r0.json",
+      "artifact_sha256": "sha256:6da2d5986a9c8b3f95ad98aa4a2b79dfa3ffc64dff52557d9105fb189515474f",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    },
+    {
+      "trial_id": "t13-monthly-r1",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-monthly",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-monthly",
+      "problem_fingerprint": "sha256:c62885a6f24952123b138e0b803a3acf4d32892f554e7d5e135854656c21630b",
+      "ruleset_fingerprint": "sha256:d49a9afe57da4a13ec3fde14d2542ee6f7261672cea8e94a00a77657932d0a9a",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-monthly-r1.json",
+      "artifact_sha256": "sha256:cf2c4a0ed97c251bbc6a6eff90c26684780f641ecaff0a1138dc0173c9940ca7",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    },
+    {
+      "trial_id": "t13-monthly-r2",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-monthly",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-monthly",
+      "problem_fingerprint": "sha256:c62885a6f24952123b138e0b803a3acf4d32892f554e7d5e135854656c21630b",
+      "ruleset_fingerprint": "sha256:d49a9afe57da4a13ec3fde14d2542ee6f7261672cea8e94a00a77657932d0a9a",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-monthly-r2.json",
+      "artifact_sha256": "sha256:9a871a065201afd00a74386b39350648dc396c4007ced9465749313f8ba10d6a",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    },
+    {
+      "trial_id": "t13-rolling-r0",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-rolling",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-rolling",
+      "problem_fingerprint": "sha256:9d34770d15e886b9fac9a15445479207f79a59dabd84ec978846a8e726168f9e",
+      "ruleset_fingerprint": "sha256:51a8bb328ab1912be4a7679c729ab4b7cf2ddd92f6ff2ce302bdc5e2a08679b3",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 0,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-rolling-r0.json",
+      "artifact_sha256": "sha256:099c1586bdafb3ed703455fac7eeddc8e3a2e919e80cb7582e1a7f6a6fea7d74",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    },
+    {
+      "trial_id": "t13-rolling-r1",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-rolling",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-rolling",
+      "problem_fingerprint": "sha256:9d34770d15e886b9fac9a15445479207f79a59dabd84ec978846a8e726168f9e",
+      "ruleset_fingerprint": "sha256:51a8bb328ab1912be4a7679c729ab4b7cf2ddd92f6ff2ce302bdc5e2a08679b3",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 1,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-rolling-r1.json",
+      "artifact_sha256": "sha256:0b9a86750a7ca05429b7ae7e722cbbb7d7da7ee67f679e321ec9ba78a11d0d64",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    },
+    {
+      "trial_id": "t13-rolling-r2",
+      "source_commit": "6c308170f8c049f1dc989f20d756153fdcd2b876",
+      "factor": "t13",
+      "arm_id": "t13-rolling",
+      "baseline_arm_id": "baseline",
+      "case_id": "s18-pressure-200-seed-0-t13-rolling",
+      "problem_fingerprint": "sha256:9d34770d15e886b9fac9a15445479207f79a59dabd84ec978846a8e726168f9e",
+      "ruleset_fingerprint": "sha256:51a8bb328ab1912be4a7679c729ab4b7cf2ddd92f6ff2ce302bdc5e2a08679b3",
+      "data_seed": 0,
+      "search_seed": 0,
+      "workers": 8,
+      "time_limit_s": 60.0,
+      "repetition": 2,
+      "budget_strategy": "current",
+      "hint_mode": "current_assignment",
+      "hint_binding": {
+        "status": "not_applicable"
+      },
+      "optimized_rule_ids": null,
+      "diagnostic_only": true,
+      "artifact_path": "docs/results/s18-stage4-rescreen-20261013/trials/t13-rolling-r2.json",
+      "artifact_sha256": "sha256:1bcd797deab5719db29b4f366db648176a6c16a7639cfc493f1a15ac607939ec",
+      "status": "unknown",
+      "publishable": false,
+      "metrics": null
+    }
+  ],
+  "summary": {
+    "baseline": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 3,
+        "unknown": 0
+      },
+      "publishable": 3,
+      "first_feasible_time_s": [
+        6.2943992,
+        6.764913600000001,
+        6.919825400000001
+      ],
+      "objective_vectors": [
+        {
+          "high": 37558,
+          "normal": 8,
+          "low": 0
+        },
+        {
+          "high": 35329,
+          "normal": 81,
+          "low": 0
+        },
+        {
+          "high": 34026,
+          "normal": 8,
+          "low": 0
+        }
+      ],
+      "tier_results": [
+        [
+          {
+            "tier": "high",
+            "objective": 38038,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 8,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 35329,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 81,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 34026,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 8,
+            "bound": 0,
+            "optimal": false
+          }
+        ]
+      ],
+      "workload_gap_to_lower_bound_minutes": [
+        {
+          "hours": 15577
+        },
+        {
+          "hours": 13348
+        },
+        {
+          "hours": 11985
+        }
+      ],
+      "fairness_actual_spread": [
+        {
+          "fair-nights": 6,
+          "fair-weekends": 6
+        },
+        {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        {
+          "fair-nights": 7,
+          "fair-weekends": 6
+        }
+      ],
+      "model": [
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        }
+      ],
+      "timing_s": [
+        {
+          "build": 1.125,
+          "solver": 57.917213700000005,
+          "check": 0.07800000000133878,
+          "engine": 60.57800000000134
+        },
+        {
+          "build": 1.2030000000013388,
+          "solver": 57.767572200000004,
+          "check": 0.1569999999992433,
+          "engine": 61.11000000000058
+        },
+        {
+          "build": 1.375,
+          "solver": 57.283423,
+          "check": 0.07800000000133878,
+          "engine": 60.625
+        }
+      ]
+    },
+    "budget-high-first": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 3,
+        "unknown": 0
+      },
+      "publishable": 3,
+      "first_feasible_time_s": [
+        7.023832700000001,
+        7.284229600000001,
+        6.9268798
+      ],
+      "objective_vectors": [
+        {
+          "high": 27246,
+          "normal": 297,
+          "low": 0
+        },
+        {
+          "high": 30527,
+          "normal": 299,
+          "low": 0
+        },
+        {
+          "high": 28007,
+          "normal": 315,
+          "low": 0
+        }
+      ],
+      "tier_results": [
+        [
+          {
+            "tier": "high",
+            "objective": 27246,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 297,
+            "bound": null,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 30527,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 299,
+            "bound": null,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 28007,
+            "bound": 0,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 315,
+            "bound": null,
+            "optimal": false
+          }
+        ]
+      ],
+      "workload_gap_to_lower_bound_minutes": [
+        {
+          "hours": 5265
+        },
+        {
+          "hours": 8486
+        },
+        {
+          "hours": 6086
+        }
+      ],
+      "fairness_actual_spread": [
+        {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        {
+          "fair-nights": 8,
+          "fair-weekends": 5
+        },
+        {
+          "fair-nights": 7,
+          "fair-weekends": 4
+        }
+      ],
+      "model": [
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        }
+      ],
+      "timing_s": [
+        {
+          "build": 1.3909999999996217,
+          "solver": 56.8243303,
+          "check": 0.09400000000096043,
+          "engine": 59.875
+        },
+        {
+          "build": 1.4059999999990396,
+          "solver": 56.62024290000001,
+          "check": 0.09400000000096043,
+          "engine": 59.78099999999904
+        },
+        {
+          "build": 1.3440000000009604,
+          "solver": 57.786447900000006,
+          "check": 0.125,
+          "engine": 61.28099999999904
+        }
+      ]
+    },
+    "hint-none": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 3,
+        "unknown": 0
+      },
+      "publishable": 3,
+      "first_feasible_time_s": [
+        7.1596482,
+        7.0583225,
+        7.535413500000001
+      ],
+      "objective_vectors": [
+        {
+          "high": 59494,
+          "normal": 121,
+          "low": 0
+        },
+        {
+          "high": 67066,
+          "normal": 121,
+          "low": 0
+        },
+        {
+          "high": 59494,
+          "normal": 121,
+          "low": 0
+        }
+      ],
+      "tier_results": [
+        [
+          {
+            "tier": "high",
+            "objective": 121707,
+            "bound": null,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 121,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 121707,
+            "bound": null,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 121,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 121707,
+            "bound": null,
+            "optimal": false
+          },
+          {
+            "tier": "normal",
+            "objective": 121,
+            "bound": 0,
+            "optimal": false
+          }
+        ]
+      ],
+      "workload_gap_to_lower_bound_minutes": [
+        {
+          "hours": 37393
+        },
+        {
+          "hours": 44965
+        },
+        {
+          "hours": 37393
+        }
+      ],
+      "fairness_actual_spread": [
+        {
+          "fair-nights": 7,
+          "fair-weekends": 7
+        },
+        {
+          "fair-nights": 7,
+          "fair-weekends": 7
+        },
+        {
+          "fair-nights": 7,
+          "fair-weekends": 7
+        }
+      ],
+      "model": [
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        }
+      ],
+      "timing_s": [
+        {
+          "build": 1.375,
+          "solver": 58.011668,
+          "check": 0.09400000000096043,
+          "engine": 60.61000000000058
+        },
+        {
+          "build": 1.375,
+          "solver": 57.973942699999995,
+          "check": 0.09299999999711872,
+          "engine": 60.625
+        },
+        {
+          "build": 1.4219999999986612,
+          "solver": 57.88481290000001,
+          "check": 0.09400000000096043,
+          "engine": 60.84400000000096
+        }
+      ]
+    },
+    "objective-fairness": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 3,
+        "unknown": 0
+      },
+      "publishable": 3,
+      "first_feasible_time_s": [
+        7.502428900000001,
+        7.4411411,
+        7.0432601
+      ],
+      "objective_vectors": [
+        {
+          "high": 94140,
+          "normal": 298,
+          "low": 0
+        },
+        {
+          "high": 88303,
+          "normal": 307,
+          "low": 0
+        },
+        {
+          "high": 78997,
+          "normal": 302,
+          "low": 0
+        }
+      ],
+      "tier_results": [
+        [
+          {
+            "tier": "high",
+            "objective": 60,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 60,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 60,
+            "bound": 0,
+            "optimal": false
+          }
+        ]
+      ],
+      "workload_gap_to_lower_bound_minutes": [
+        {
+          "hours": 72759
+        },
+        {
+          "hours": 66922
+        },
+        {
+          "hours": 57616
+        }
+      ],
+      "fairness_actual_spread": [
+        {
+          "fair-nights": 1,
+          "fair-weekends": 1
+        },
+        {
+          "fair-nights": 1,
+          "fair-weekends": 1
+        },
+        {
+          "fair-nights": 1,
+          "fair-weekends": 1
+        }
+      ],
+      "model": [
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        }
+      ],
+      "timing_s": [
+        {
+          "build": 1.375,
+          "solver": 58.0940172,
+          "check": 0.09400000000096043,
+          "engine": 60.79699999999866
+        },
+        {
+          "build": 1.264999999999418,
+          "solver": 58.2235546,
+          "check": 0.10900000000037835,
+          "engine": 60.71800000000076
+        },
+        {
+          "build": 1.3429999999971187,
+          "solver": 58.16819170000001,
+          "check": 0.0779999999977008,
+          "engine": 60.68699999999808
+        }
+      ]
+    },
+    "objective-workload": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 3,
+        "unknown": 0
+      },
+      "publishable": 3,
+      "first_feasible_time_s": [
+        7.072905400000001,
+        7.6269381,
+        7.200418900000001
+      ],
+      "objective_vectors": [
+        {
+          "high": 23698,
+          "normal": 301,
+          "low": 0
+        },
+        {
+          "high": 24087,
+          "normal": 299,
+          "low": 0
+        },
+        {
+          "high": 23174,
+          "normal": 299,
+          "low": 0
+        }
+      ],
+      "tier_results": [
+        [
+          {
+            "tier": "high",
+            "objective": 22978,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 23427,
+            "bound": 0,
+            "optimal": false
+          }
+        ],
+        [
+          {
+            "tier": "high",
+            "objective": 22514,
+            "bound": 0,
+            "optimal": false
+          }
+        ]
+      ],
+      "workload_gap_to_lower_bound_minutes": [
+        {
+          "hours": 1657
+        },
+        {
+          "hours": 2106
+        },
+        {
+          "hours": 1193
+        }
+      ],
+      "fairness_actual_spread": [
+        {
+          "fair-nights": 7,
+          "fair-weekends": 6
+        },
+        {
+          "fair-nights": 7,
+          "fair-weekends": 5
+        },
+        {
+          "fair-nights": 6,
+          "fair-weekends": 6
+        }
+      ],
+      "model": [
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        },
+        {
+          "variables": 32078,
+          "constraints": 47797
+        }
+      ],
+      "timing_s": [
+        {
+          "build": 1.2810000000026776,
+          "solver": 56.872851700000005,
+          "check": 0.10900000000037835,
+          "engine": 60.90600000000268
+        },
+        {
+          "build": 1.360000000000582,
+          "solver": 58.0384386,
+          "check": 0.09400000000096043,
+          "engine": 60.70400000000154
+        },
+        {
+          "build": 1.3279999999977008,
+          "solver": 58.08923,
+          "check": 0.0930000000007567,
+          "engine": 60.625
+        }
+      ]
+    },
+    "t13-combined": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 0,
+        "unknown": 3
+      },
+      "publishable": 0,
+      "first_feasible_time_s": [],
+      "objective_vectors": [],
+      "tier_results": [],
+      "workload_gap_to_lower_bound_minutes": [],
+      "fairness_actual_spread": [],
+      "model": [],
+      "timing_s": []
+    },
+    "t13-monthly": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 0,
+        "unknown": 3
+      },
+      "publishable": 0,
+      "first_feasible_time_s": [],
+      "objective_vectors": [],
+      "tier_results": [],
+      "workload_gap_to_lower_bound_minutes": [],
+      "fairness_actual_spread": [],
+      "model": [],
+      "timing_s": []
+    },
+    "t13-rolling": {
+      "status_counts": {
+        "error": 0,
+        "feasible": 0,
+        "infeasible": 0,
+        "optimal": 0,
+        "time_limit": 0,
+        "unknown": 3
+      },
+      "publishable": 0,
+      "first_feasible_time_s": [],
+      "objective_vectors": [],
+      "tier_results": [],
+      "workload_gap_to_lower_bound_minutes": [],
+      "fairness_actual_spread": [],
+      "model": [],
+      "timing_s": []
+    }
+  },
+  "unavailable_arms": [
+    {
+      "arm_id": "hint-certified-witness",
+      "status": "unavailable",
+      "reason": "no same-input certified witness"
+    }
+  ],
+  "selected_for_matrix": []
+}

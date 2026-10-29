@@ -25,6 +25,7 @@ from nsched_api.ai.bridge import BridgeClient, FakeBridge, make_bridge
 from nsched_api.ai.gateway import deliver_events
 from nsched_api.db import Database
 from nsched_api.jobs import write_result
+from nsched_api.privacy_crypto import PrivacyCipher
 from nsched_api.settings import Settings
 
 log = logging.getLogger("nsched_api.worker")
@@ -100,7 +101,7 @@ class Worker:
         try:
             return deliver_events(self.db, self.bridge)
         except Exception:
-            log.exception("AI event delivery failed")
+            log.error("AI event delivery unavailable")
             return 0
 
     def _load(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> tuple[dict, dict]:
@@ -199,7 +200,12 @@ class Worker:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = Settings.from_env()
-    db = Database(settings.database_dsn)
+    db = Database(
+        settings.database_dsn,
+        privacy=PrivacyCipher(
+            active_key_id=settings.privacy_active_key_id, keys=settings.privacy_keys
+        ),
+    )
     db.open()
     stop = threading.Event()
     bridge = make_bridge(settings.bridge_url, settings.bridge_token)

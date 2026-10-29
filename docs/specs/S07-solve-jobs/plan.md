@@ -61,6 +61,8 @@ api/src/nsched_api/
 
 ## 6. 测试策略
 
+2026-10-24 按[计时测试整改任务书](../../plans/2026-10-24-perf-test-hardening.md)修订 AC-21 的质量报告/解释测法；公开计时辅助函数先红后绿，每次真实 HTTP 调用（含预热）仍校验响应内容。AC-20 端到端生成的原单次计时与门槛不变，不改生产代码。红绿、三轮复测和完整门禁见[本轮报告](../../stage-reports/2026-10-24-perf-test-hardening.md)。
+
 - 每条 AC 对应 `api/tests/` 中的测试，走完整 HTTP 路径和真实的 PostgreSQL。
 - 并发领取：多个线程同时调用领取函数。
 - 租约过期：直接把 `lease_until` 改到过去，模拟 worker 崩溃。

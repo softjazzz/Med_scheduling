@@ -1,0 +1,407 @@
+{
+  "schema_version": "nsched-benchmark-input/v1",
+  "case_id": "s18-ci-pressure-30",
+  "data_seed": 0,
+  "fingerprint": "sha256:5b0b9c9fdd64c23511aa1845c4af463cd1a4ef771703a13f082415c0310f4bc8",
+  "generator": {
+    "path": "tools/bench/s18_cases.py",
+    "version": "s18-alternating-cycle/v1",
+    "staff": 30,
+    "days": 14,
+    "start": "2026-12-07"
+  },
+  "payload": {
+    "schema_version": "nsched-problem/v1",
+    "horizon": {
+      "start": "2026-12-07",
+      "end": "2026-12-20"
+    },
+    "shift_types": [
+      {
+        "code": "A",
+        "display_name": "白班",
+        "state": "work",
+        "segments": [
+          {
+            "start": "08:00",
+            "end": "16:00"
+          }
+        ],
+        "paid_minutes": 480,
+        "tags": [
+          "day"
+        ]
+      },
+      {
+        "code": "休",
+        "display_name": "休息",
+        "state": "rest",
+        "tags": [
+          "off"
+        ]
+      }
+    ],
+    "staff": [
+      {
+        "id": "S001",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S002",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S003",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S004",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S005",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S006",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S007",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S008",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S009",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S010",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S011",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S012",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S013",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S014",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S015",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S016",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S017",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S018",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S019",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S020",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S021",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S022",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S023",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S024",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S025",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S026",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S027",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S028",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        }
+      },
+      {
+        "id": "S029",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 2880
+        },
+        "long_absences": [
+          {
+            "start": "2026-11-07",
+            "end": "2027-01-19"
+          }
+        ]
+      },
+      {
+        "id": "S030",
+        "pools": [
+          "rotating"
+        ],
+        "params": {
+          "target_minutes": 3840
+        },
+        "employment_start": "2026-12-14"
+      }
+    ],
+    "rules": [
+      {
+        "id": "cov-A",
+        "template": "T02",
+        "business_label": "每天白班固定 14 人",
+        "params": {
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "min": 14,
+          "max": 14
+        }
+      },
+      {
+        "id": "max-5-work",
+        "template": "T06",
+        "business_label": "任意 6 天最多工作 5 天",
+        "params": {
+          "basis": "work_days",
+          "window": "rolling",
+          "window_days": 6,
+          "max": 5
+        }
+      },
+      {
+        "id": "min-2-off",
+        "template": "T06",
+        "business_label": "每完整周至少休息 2 天",
+        "params": {
+          "basis": "rest_days",
+          "window": "week",
+          "min": 2
+        }
+      },
+      {
+        "id": "hours",
+        "template": "T09",
+        "priority": "high",
+        "business_label": "工时接近逐人目标",
+        "params": {
+          "tolerance_minutes": 0
+        }
+      },
+      {
+        "id": "fair-shifts",
+        "template": "T10",
+        "priority": "high",
+        "weight": 60,
+        "business_label": "全期白班次数差不超过 1",
+        "params": {
+          "shifts": {
+            "codes": [
+              "A"
+            ]
+          },
+          "max_spread": 1
+        }
+      },
+      {
+        "id": "fair-weekends",
+        "template": "T10",
+        "priority": "high",
+        "weight": 60,
+        "business_label": "周末工作次数差不超过 1",
+        "params": {
+          "shifts": {
+            "states": [
+              "work"
+            ]
+          },
+          "dates": {
+            "weekdays": [
+              5,
+              6
+            ]
+          },
+          "max_spread": 1
+        }
+      }
+    ],
+    "fixed": []
+  }
+}

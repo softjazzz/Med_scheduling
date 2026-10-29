@@ -17,13 +17,17 @@ import sys
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
+from uuid import UUID
 
 from openpyxl import Workbook
 
-from nsched_api import cli, migrate
+from nsched_api import admin, cli, migrate
 from nsched_api.db import connect_dicts
 from nsched_api.domain.staff_import import COLUMNS
 from nsched_api.pgcluster import APP_ROLE, OWNER_ROLE, LocalCluster, find_bin_dir, free_port
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synth"))
+from ward import ward as synthetic_ward  # noqa: E402
 
 DBNAME = "nsched_e2e"
 
@@ -40,7 +44,7 @@ def fixtures(out: Path) -> dict[str, str]:
             ["E902", "导入丙", None, "N3", None, "轮转", None, None, None, 160],
         ],
     }
-    paths = {"history": history_fixture(out)}
+    paths = {"history": history_fixture(out)} | grid_fixtures(out)
     for name, rows in files.items():
         wb = Workbook()
         ws = wb.active
@@ -54,6 +58,39 @@ def fixtures(out: Path) -> dict[str, str]:
     return paths
 
 
+def grid_fixtures(out: Path) -> dict[str, str]:
+    """Generator-derived staff files, imported by the browser through the public API."""
+    paths = {}
+    for count, start in ((30, date(2026, 12, 1)), (200, date(2027, 1, 1))):
+        payload = synthetic_ward(count, 31, start, seed=7)
+        wb = Workbook()
+        ws = wb.active
+        assert ws is not None
+        ws.append([name for name, _required, _note in COLUMNS])
+        for member in payload["staff"]:
+            ws.append(
+                [
+                    f"G-{member['id']}",
+                    f"合成网格{member['id']}",
+                    member["id"],
+                    member["labels"][0],
+                    None,
+                    member["pools"][0],
+                    None,
+                    member.get("employment_start"),
+                    None,
+                    160,
+                ]
+            )
+        file = out / f"grid-{count}.xlsx"
+        wb.save(file)
+        paths[f"grid_{count}"] = str(file)
+    config = out / "grid-shifts.json"
+    config.write_text(json.dumps(payload["shift_types"], ensure_ascii=False), encoding="utf-8")
+    paths["grid_shifts"] = str(config)
+    return paths
+
+
 def history_fixture(out: Path) -> str:
     """Six months of synthetic history for the 30 demo nurses (S04 browser test).
 
@@ -63,7 +100,8 @@ def history_fixture(out: Path) -> str:
     days are left blank.
     """
     rng = random.Random(11)
-    first = date(2026, 6, 1)
+    # A historical import must be strictly in the past, not a future plan.
+    first = date(2025, 6, 1)
     days = [first + timedelta(days=i) for i in range(183)]
     grid: dict[int, list[str]] = {}
     for n in range(1, 31):
@@ -116,7 +154,27 @@ def main() -> None:
         migrate.upgrade(pg.url(OWNER_ROLE, DBNAME))
         with connect_dicts(pg.dsn(OWNER_ROLE, DBNAME)) as conn:
             seeded = cli.seed_demo(conn, 30, "apn", seed=7)
-        info = seeded | {"dsn": pg.dsn(APP_ROLE, DBNAME), "fixtures": fixtures(out)}
+            tenant = UUID(seeded["tenant"])
+            grid_ward = admin.create_ward(conn, tenant, "GRID", "网格验收（合成）")
+            grid_head = admin.create_user(conn, tenant, "网格验收护士长", "head_nurse", [grid_ward])
+            grid = {"ward": str(grid_ward), "token": admin.issue_token(conn, grid_head)}
+            multiward_head = admin.create_user(
+                conn,
+                tenant,
+                "多科室验收护士长",
+                "head_nurse",
+                [UUID(seeded["ward"]), grid_ward],
+            )
+            multiward = {
+                "token": admin.issue_token(conn, multiward_head),
+                "wards": [seeded["ward"], str(grid_ward)],
+            }
+        info = seeded | {
+            "dsn": pg.dsn(APP_ROLE, DBNAME),
+            "fixtures": fixtures(out),
+            "grid": grid,
+            "multiward": multiward,
+        }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin
     finally:

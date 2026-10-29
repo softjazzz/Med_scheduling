@@ -14,7 +14,7 @@ from nsched_api.db import Conn
 from nsched_api.domain.config import load_shift_types
 from nsched_api.domain.rules import RuleEntry
 from nsched_api.domain.templates import TEMPLATES
-from nsched_api.domain.wards import bump_config_version
+from nsched_api.domain.wards import bump_config_version, lock_config
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.routes.rule_sets import save_rule_set
@@ -49,7 +49,7 @@ def apply_template(
     request: Request, scope: WriteScope, key: IdempotencyKey, body: ApplyTemplate
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
-        conn.execute("SELECT 1 FROM ward WHERE id = %s FOR UPDATE", (scope.ward_id,))
+        lock_config(conn, scope.ward_id)
         if load_shift_types(conn, scope.ward_id):
             raise ApiError(409, "WARD_NOT_EMPTY", "科室已有班种，不能再套用模板")
         template = TEMPLATES[body.template]
@@ -65,6 +65,7 @@ def apply_template(
             entries,
             f"套用模板：{template['name']}",
             action="rule_set.apply_template",
+            public_note=True,
         )
         audit.record(
             conn,

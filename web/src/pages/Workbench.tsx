@@ -83,6 +83,7 @@ export function Workbench() {
     [currentPeriodId],
   );
   const [roster, setRoster] = useState<RosterVersion | null>(null);
+  const [rosterSource, setRosterSource] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [validation, setValidation] = useState<Validation | null>(null);
   const [validating, setValidating] = useState(false);
@@ -108,7 +109,8 @@ export function Workbench() {
   );
   const names = useMemo(() => new Map((staffQ.data ?? []).map((s) => [s.code, s.name])), [staffQ.data]);
   const isHead = !!period && viewing !== null && viewing === period.roster_version;
-  const editable = canWrite && isHead;
+  const rosterReady = !!roster && !!draft && rosterSource === pbase && roster.version === viewing;
+  const editable = canWrite && isHead && rosterReady;
 
   // -- loading ----------------------------------------------------------------------------
 
@@ -141,6 +143,11 @@ export function Workbench() {
   useEffect(() => {
     if (!pbase || viewing === null) return;
     let cancelled = false;
+    setRoster(null);
+    setRosterSource(null);
+    setDraft(null);
+    setValidation(null);
+    setEditor(null);
     setCompareWith(null);
     setDiff(null);
     setExplanation(null);
@@ -151,6 +158,7 @@ export function Workbench() {
       .then((r) => {
         if (cancelled) return;
         setRoster(r);
+        setRosterSource(pbase);
       })
       .catch((err: unknown) => message.error(errorText(err)));
     api
@@ -218,6 +226,14 @@ export function Workbench() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [draft?.dirty]);
+
+  // Menu, hash, history and ward changes ask through the session before discarding (S21B).
+  const { setUnsaved, confirmLeave } = session;
+  const dirty = !!draft?.dirty;
+  useEffect(() => {
+    setUnsaved(dirty);
+    return () => setUnsaved(false);
+  }, [dirty, setUnsaved]);
 
   // -- actions -----------------------------------------------------------------------------
 
@@ -455,12 +471,15 @@ export function Workbench() {
           className="period-select"
           placeholder="选择排班周期"
           value={period?.id}
-          onChange={(id: string) => setPeriodId(id)}
+          onChange={(id: string) => void confirmLeave().then((leave) => leave && setPeriodId(id))}
           options={periods.map((p) => ({ value: p.id, label: `${p.start_date} 至 ${p.end_date}` }))}
           aria-label="排班周期"
         />
         {canWrite && (
-          <Button icon={<PlusOutlined />} onClick={() => setPeriodModal(true)}>
+          <Button
+            icon={<PlusOutlined />}
+            onClick={() => void confirmLeave().then((leave) => leave && setPeriodModal(true))}
+          >
             新建周期
           </Button>
         )}
@@ -517,7 +536,10 @@ export function Workbench() {
         <Empty description={canWrite ? "这个周期还没有班表，点击“生成班表”" : "这个周期还没有班表"} />
       )}
 
-      {roster && draft && viewed && (
+      {period && viewing !== null && !rosterReady && (
+        <div role="status" className="mb"><Spin size="small" /> 正在加载第 {viewing} 版班表…</div>
+      )}
+      {rosterReady && roster && draft && viewed && (
         <>
           <div className="status-line">
             <Tag color={viewed.source === "solve" ? "blue" : "purple"}>
@@ -550,7 +572,7 @@ export function Workbench() {
               type="warning"
               showIcon
               className="mb"
-              title="规则、人员或请假已变化，这个版本需要重新生成"
+              title="规则、人员、请假或节假日已变化，这个版本需要重新生成"
               description="违规标记已按最新规则计算。"
             />
           )}
@@ -605,7 +627,8 @@ export function Workbench() {
                 onClick={() =>
                   void download(
                     `${pbase}/rosters/${roster.version}/export.xlsx`,
-                    `排班-${period?.start_date}-第${roster.version}版-草案.xlsx`,
+                    // Same rule as the server and the print view: published and clean (S21D).
+                    `排班-${period?.start_date}-第${roster.version}版${viewed.published && roster.hard_violations === 0 ? "" : "-草案"}.xlsx`,
                   ).catch((err: unknown) => message.error(errorText(err)))
                 }
               >
@@ -613,7 +636,7 @@ export function Workbench() {
               </Button>
               <Button
                 icon={<PrinterOutlined />}
-                onClick={() => window.open(`#/print/${period?.id}/${roster.version}`, "_blank")}
+                onClick={() => window.open(`#/print/${session.ward.id}/${period?.id}/${roster.version}`, "_blank")}
               >
                 打印
               </Button>
@@ -666,7 +689,7 @@ export function Workbench() {
         </>
       )}
 
-      {editor && draft && (
+      {rosterReady && editor && draft && (
         <>
           <div className="editor-mask" onClick={() => setEditor(null)} />
           <div className="cell-editor" style={{ top: editor.top, left: editor.left }} role="dialog" aria-label="选择班次">

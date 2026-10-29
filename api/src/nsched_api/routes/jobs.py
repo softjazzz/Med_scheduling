@@ -14,6 +14,7 @@ from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.publishing import changes_between
 from nsched_api.domain.rosters import load_version
+from nsched_api.domain.wards import lock_config
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.jobs import JOB_COLUMNS, create_job, job_out, load_job, load_result
@@ -25,7 +26,7 @@ router = APIRouter(tags=["solve-jobs"])
 class JobCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    time_limit_s: int | None = Field(default=None, ge=5, le=110)
+    time_limit_s: int | None = Field(default=None, ge=5, le=300)
 
 
 class Empty(BaseModel):
@@ -45,6 +46,7 @@ def start_job(
     body: JobCreate,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         row = create_job(
             conn,
@@ -127,7 +129,12 @@ def cancel_job(
     body: Empty,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
-        row = load_job(conn, scope.ward_id, job_id)
+        row = conn.execute(
+            f"SELECT {JOB_COLUMNS} FROM solve_job WHERE id = %s AND ward_id = %s FOR UPDATE",
+            (job_id, scope.ward_id),
+        ).fetchone()
+        if row is None:
+            raise ApiError(404, "JOB_NOT_FOUND", "没有找到这个生成任务")
         if row["status"] == "queued":
             conn.execute(
                 "UPDATE solve_job SET status = 'cancelled', finished_at = now() WHERE id = %s",

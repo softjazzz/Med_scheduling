@@ -94,7 +94,7 @@ ScheduleProblem（一次求解的完整输入，不可变，带指纹）
 - **跨周期历史（S02）**：扩展日期轴 = 最早历史日至周期最后一天。历史天里**没有记录**的格子：计数时视为"不属于任何被选班种"，判断连续段豁免时视为"必须休息日"（不确定就不追究）。T05 只检查后一天在周期内的相邻日对；T05 序列只计周期内的失败步骤；T06 的 `max` 检查包含至少一个周期内日期的窗口，`min` 只检查完整、全部在册、并且每天都有记录的窗口；T07 的超长段只计包含周期内日期的窗口；过短段只在中断日（段后第一天）位于周期内时计入（在历史里就已中断的不计）；"周期第一天"豁免改为"扩展轴第一天"。T02、T08–T12 只看周期内的日期。
 - **意愿（T11 `prefer`）**：必须休息日上的"希望上某班"不计为未满足。
 - **工时目标（T09）**：目标 × 可工作天数 ÷ 周期天数，四舍五入到分钟；可工作 = 在册且不在长期不可用期间。
-- **公平（T10）**：只统计整个周期都可工作的人员；组内少于 2 人时违反量为 0。
+- **公平（T10）**：只统计整个周期都可工作的人员；组内少于 2 人时违反量为 0。非空月度重复条件自身在本期无日期时整条规则不激活，台账不单独产生硬冲突或软罚分；月度有日期但与其他日期条件交集为空时，不扩大此豁免，允许空选择的规则仍计算历史台账差。编译与校验分别判定。
 - **最小休息间隔（T05 `min_rest`）**：只在相邻两天都是工作班时检查。间隔 = 后一天最早时段的开始时刻 − 前一天最晚时段的结束时刻（按实际时间计算，包括跨零点和 `day_offset`）。
 - **周期内排法（T13）**：按人员逐个检查。`steps` 是连续自然日的班次选择器序列，`dates` 只筛选排法起始日；一个排法必须完整落在同一统计窗口内。不同起始日分别计次，可以重叠。`rolling` / `week` / `month` 可使用历史尾部；只有窗口完整、历史班次全部已知且人员全窗口在册时才检查最低出现次数。`horizon` 只看本周期。
 
@@ -169,6 +169,7 @@ ScheduleProblem（一次求解的完整输入，不可变，带指纹）
 ### 4.3 产品原则在模型层的体现
 
 - 覆盖人数或资格不足 → `infeasible`；诊断与恢复建议一律 `publishable:false`。
+- 静态覆盖缺口仅来自硬T02，人员排除/固定格冲突仅来自结构性限制和硬T03/T04；软规则不能作为不可行原因，也不能遮蔽真正的硬规则排除。软违反量仍由正常质量报告呈现。
 - 已发布班次 = 硬固定，只能通过显式人工解锁形成新的输入版本。
 - 硬约束违规的手工草案可以保存，但必须 `publishable:false`。
 
@@ -237,17 +238,35 @@ engine/                    纯 Python 库，不依赖 Web 框架和数据库
 
 ## 8. 性能目标
 
+质量阶段的StageResult.seconds使用高分辨率单调perf_counter包住本层求解调用，避免Windows Python3.12的15.625ms monotonic时钟跳变导致外层耗时短于solver wall time。预算口径及严格观测validator容差不因这项精度修复改变。
+
 | 规模 | 周期 | 首个可行解 | 完整返回（含质量阶段） |
 |---|---|---|---|
 | 50 人 | 28–31 天 | ≤ 10 秒 | ≤ 30 秒 |
 | 100 人 | 28–31 天 | ≤ 20 秒 | ≤ 60 秒 |
-| 200 人 | 28–31 天 | 记录基线，不设门槛 | 记录基线 |
+| 200 人 | 28–31 天 | 记录基线，不设门槛 | 后台作业：求解 300 秒，端到端 ≤ 330 秒（2026-10-25，S07 AC-22；合成验证 Q1–Q5 通过，不承诺最优） |
+
+2026-10-24 用户确认范围调整：S18 按[结题报告](../specs/S18-solver-quality-baseline/closure-2026-10-24.md)阶段结题，200 人质量未解决但暂不阻塞 V1；50/100 人求解和 S08 的 200 人展示验收不降低。保留冻结压力基线、全部状态和偏差，不切换 tier_share/current_assignment 默认，不继续矩阵、加强下界或二次可行性尝试；重启条件以 S18 spec 第 7 节为准，任何再次运行次数层之前先完成 T4.7d。
 
 每张规则卡和规则卡组合都要纳入性能基准测试。超过门槛时，先调整建模方式，不放宽规则。
 
-性能结果必须区分 assignment 变量与完整模型变量，约束数使用完整模型口径；建模、CP-SAT 累计、独立校验和引擎端到端耗时分别记录。当前统计 schema 为 `nsched-solve-stats/v2`：模型规模采样阶段标为 `compiled_before_tier_bounds`，表示首次求解时的编译模型、尚未追加后续分层目标边界；`solver_wall_time_s` 的范围标为 `main_schedule_solves`，只累计主排班的可行性和质量层 CP-SAT 调用，不包含诊断子求解。`wall_time_s` 作为兼容字段表示未截断的端到端耗时，不能再标成求解器耗时；历史同名字段不按新语义重释。
+性能结果必须区分 assignment 变量与完整模型变量，约束数使用完整模型口径；建模、CP-SAT 累计、独立校验和引擎端到端耗时分别记录。当前统计 schema 为 `nsched-solve-stats/v3`：`search_seed` 明确表示搜索 seed；`seed`、`num_variables`、`num_constraints`、`wall_time_s` 作为 v2 兼容别名，`legacy_fields_version=nsched-solve-stats/v2` 固定其语义。原始 proto 变量按精确 `[0, 1]` domain 区分 boolean/integer，模型规模采样阶段标为 `compiled_before_tier_bounds`；`solver_wall_time_s` 的范围为 `main_schedule_solves`，只累计主排班调用，诊断子求解以 `diagnosis_solver_calls` 和 `diagnosis_solver_wall_time_s` 单独记录。历史同名字段不按新语义重释。
+
+完整生命周期轨迹使用 `nsched-solve-trace/v1`，仅在 `SolveOptions.capture_trace=True` 的 benchmark 路径启用：首次可行来自真实 solution callback，随后记录每个活动 tier 的结束解、追加词典序边界后的模型计数和最终解；solver response 中的 presolve 后数量单独标为 `solver_response_after_presolve`。结构基线及按实际模板聚合的变量/约束增量用于复算 T09/T10/T11/T13 等模板成本。初始编译先对结构基线做一次完整 proto 计数，随后每条规则只扫描本次追加的变量 domain，并按变量/约束长度差聚合模板增量；不得为生成统计而在每条规则前后重扫不断增长的完整 proto。生命周期阶段采样仍按各自声明阶段独立全量计数。开启统计不得改变变量、约束、penalty 或目标。质量层的已达 objective 与随后追加的词典序上界从本次返回解的整数 measures 精确重算；CP-SAT response 的 bound、状态和搜索统计照实记录，但 response objective 元数据不得覆盖与 roster/solver measures/checker 一致的精确值。默认 API worker 不启用或持久化该轨迹。
+
+S18 观测产物 `nsched-s18-run/v1` 由 `tools/bench/s18_observe.py` 生成并严格验证：重新编译冻结输入核对活动层、原始模型计数和模板增量，独立复算每个 roster 的硬违规与 soft measures，并在每个中间层检查此前全部已固定的词典序上界。30 人固化样本位于 `docs/results/s18-observability-ci-pressure-30-search-0.json`；它验证观测合同，不是 200 人性能或质量结论。
+
+S18 的 200 人压力输入以 `data_seed=0`、完整 payload 和问题 fingerprint 固化。供需下界由 `tools/bench/s18_supply_audit.py` 独立审计：只读取已验证问题、选择器和 `ProblemIndex` 的结构事实，不调用 CP-SAT 编译器、求解器目标或求解结果。审计按 T09 人员范围计算，重叠的总覆盖与资质子集覆盖取安全下界而不重复累计；无法安全归属的多班种覆盖或已知不可行覆盖返回结构化“不支持”，不得猜值。正式固化结果见 `docs/results/s18-supply-audit-200-seed-0.json`。
+
+S18 witness 以“输入 fingerprint + 完整规则集 fingerprint + witness 版本”绑定。`tools/bench/s18_witness.py` 只用独立 `evaluate()` 从一份完整 roster 重算全部 soft measures 和 `high / normal / low` 加权向量；任何字段与重算结果不符都拒绝，因此不能跨输入借用或拼接多份班表的局部最优值。全固定 roster 的 CP-SAT 运行只作为编译侧 measure 与 checker 的二次交叉验证，不是 witness 生成器或合法性 owner。CI 使用 30 人、14 天的中等规模供需受压案例，保留长期缺勤、中途入职和正的工时供需下界；已验证 witness 的分层质量向量是防退化上界，不用单纯耗时或求解状态代替质量断言。
+
+S18 首轮 200 人筛选还确认了预算边界：`SolveOptions.time_limit_s` 当前是从 Python 建模前开始扣减的总墙钟预算，不是单独的 CP-SAT 搜索预算。冻结 seed 0 在 8 个 arm × 3 次运行中的建模时间为 `231.08–541.31` 秒，超过预注册的 60 秒总预算，导致首次 feasibility 调用的 `budget_s=0.0`，24 次均为 `unknown`。这不能解释成“CP-SAT 搜索 60 秒失败”。在优化建模或正式改变预算口径之前，不运行 5×5 矩阵，不用这些结果比较预算、hint 或目标策略质量；既有结果保留在 `docs/results/s18-stage4-screening/` 并由 manifest 哈希绑定。
+
+阶段 4A 确认上述建模时间主要来自 benchmark-only 逐规则全量 proto 统计，而非 CP-SAT 模型构造本身。改为新增项计数后，绑定 `96fc52e` 的 200 人 baseline 建模为 `1.703` 秒，首次 feasibility 获得 `28.625` 秒预算；模型规模仍为 `32,078/47,797`。`time_limit_s` 保持端到端总墙钟目标，不改义为纯搜索预算；`build_time_s`、`solver_wall_time_s` 和 `engine_wall_time_s` 继续分列。旧零预算筛选不重写，新实现必须重新筛选后才能进入矩阵。
 
 ## 9. 风险
+
+S18 2026-10-13增量实验：显式`current_solution`使用最近成功response的完整原始变量作下一层hint，UNKNOWN不覆盖，常量层边界保持变量集合稳定；复制/写入/摘要成本计入原总预算，生产默认assignment不变。新run/v3、trial/v2对成功/失败强制实际hint数量及摘要沿用链，旧格式只读。`5de78aa`同输入60秒两臂各三次的加权向量改善并满足原矩阵准入，但夜班/周末公平极差退化；总目标改善不等于每项护理指标改善，不能据此切换默认。详见[实验报告](../specs/S18-solver-quality-baseline/full-hint-2026-10-13.md)。
 
 | 风险 | 缓解 |
 |---|---|

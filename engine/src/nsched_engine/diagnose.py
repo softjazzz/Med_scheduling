@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Literal
 
@@ -76,14 +76,33 @@ class Diagnosis:
     publishable: Literal[False] = False
 
 
+@dataclass
+class DiagnosisMetrics:
+    """Thread-safe counters for actual diagnostic CP-SAT calls."""
+
+    solver_calls: int = 0
+    solver_wall_time_s: float = 0.0
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def record(self, solver: cp_model.CpSolver) -> None:
+        with self._lock:
+            self.solver_calls += 1
+            self.solver_wall_time_s += solver.wall_time
+
+
 def diagnose(
-    problem: ValidatedProblem, options: SolveOptions, *, known_infeasible: bool = False
+    problem: ValidatedProblem,
+    options: SolveOptions,
+    *,
+    known_infeasible: bool = False,
+    metrics: DiagnosisMetrics | None = None,
 ) -> Diagnosis:
     """``known_infeasible``: the caller already proved all hard rules infeasible."""
+    metrics = metrics or DiagnosisMetrics()
     blocker = _Blocker(problem)
     gaps = tuple(_coverage_gaps(problem, blocker))
     fixed_conflicts = tuple(_fixed_conflicts(problem, blocker))
-    conflicts, complete = _rule_conflicts(problem, options, known_infeasible)
+    conflicts, complete = _rule_conflicts(problem, options, known_infeasible, metrics)
     conflict = conflicts[0] if conflicts else None
     parts = []
     if gaps:
@@ -107,6 +126,8 @@ class _Blocker:
         self.fixed = {(f.staff_id, f.date): f.shift_code for f in problem.fixed}
         self.filters: list[tuple[str, EligibilityParams | AvailabilityParams, frozenset[str]]] = []
         for rule in problem.rules:
+            if rule.priority != "hard":
+                continue
             params = problem.params[rule.id]
             if isinstance(params, EligibilityParams | AvailabilityParams):
                 self.filters.append((rule.id, params, resolve_staff(params.staff, problem)))
@@ -146,6 +167,8 @@ class _Blocker:
 
 def _coverage_gaps(problem: ValidatedProblem, blocker: _Blocker):
     for rule in problem.rules:
+        if rule.priority != "hard":
+            continue
         params = problem.params[rule.id]
         if not isinstance(params, CoverageParams) or not params.min:
             continue
@@ -200,10 +223,17 @@ class _Oracle:
       rule switches to constants, so presolve sees a plain model.
     """
 
-    def __init__(self, problem: ValidatedProblem, options: SolveOptions, budget: _Budget):
+    def __init__(
+        self,
+        problem: ValidatedProblem,
+        options: SolveOptions,
+        budget: _Budget,
+        metrics: DiagnosisMetrics,
+    ):
         self.problem = problem
         self.options = options
         self.budget = budget
+        self.metrics = metrics
         self.builder = ModelBuilder(problem, diagnostic=True).build()
         self.feasible: list[frozenset[str]] = []
         self.infeasible: list[frozenset[str]] = []
@@ -240,6 +270,7 @@ class _Oracle:
         solver.parameters.num_workers = workers
         solver.parameters.random_seed = self.options.seed
         status = solver.solve(model)
+        self.metrics.record(solver)
         if status == cp_model.INFEASIBLE:
             with self.lock:
                 self.infeasible.append(rules)
@@ -260,7 +291,10 @@ class _Oracle:
 
 
 def _assumption_core(
-    problem: ValidatedProblem, options: SolveOptions, seconds: float
+    problem: ValidatedProblem,
+    options: SolveOptions,
+    seconds: float,
+    metrics: DiagnosisMetrics,
 ) -> list[str] | None:
     """Quick attempt at an assumption core; None if not obtained in ``seconds``."""
     builder = ModelBuilder(problem, diagnostic=True).build()
@@ -270,7 +304,9 @@ def _assumption_core(
     solver.parameters.max_time_in_seconds = seconds
     solver.parameters.num_workers = 1
     solver.parameters.random_seed = options.seed
-    if solver.solve(builder.model) != cp_model.INFEASIBLE:
+    status = solver.solve(builder.model)
+    metrics.record(solver)
+    if status != cp_model.INFEASIBLE:
         return None
     return [by_index[i] for i in solver.sufficient_assumptions_for_infeasibility()]
 
@@ -311,11 +347,14 @@ def _constructive(oracle: _Oracle, candidates: list[str]) -> tuple[list[str], bo
 
 
 def _rule_conflicts(
-    problem: ValidatedProblem, options: SolveOptions, known_infeasible: bool
+    problem: ValidatedProblem,
+    options: SolveOptions,
+    known_infeasible: bool,
+    metrics: DiagnosisMetrics,
 ) -> tuple[tuple[RuleConflict, ...], bool]:
     """Find up to three disjoint, verified sets of conflicting hard rules (AC-16, AC-17)."""
     budget = _Budget(options.diagnose_time_limit_s)
-    oracle = _Oracle(problem, options, budget)
+    oracle = _Oracle(problem, options, budget, metrics)
     labels = {r.id: r.business_label for r in problem.rules}
     remaining = [r.id for r in problem.rules if r.priority == "hard"]
     if known_infeasible:
@@ -323,7 +362,7 @@ def _rule_conflicts(
     quick = min(1.0, options.diagnose_time_limit_s / 5)
     # Assumption cores only pay off on small models (S01 report, plan S02 section 6).
     small = len(oracle.builder.x) <= ASSUMPTION_CORE_MAX_VARIABLES
-    core = _assumption_core(problem, options, quick) if small else None
+    core = _assumption_core(problem, options, quick, metrics) if small else None
     conflicts: list[RuleConflict] = []
     complete = False
     for round_no in range(max(1, min(options.max_conflicts, MAX_CONFLICTS))):

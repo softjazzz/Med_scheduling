@@ -16,10 +16,13 @@ from nsched_api import audit
 from nsched_api.auth import CurrentPrincipal, ReadScope, WardScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.config import load_shift_types
+from nsched_api.domain.privacy import rule_for_person
 from nsched_api.domain.rule_catalog import CATALOG
 from nsched_api.domain.rule_memory import attention, for_period, stamp
+from nsched_api.domain.rule_privacy import hydrate_version, pack_version, requires_private_storage
 from nsched_api.domain.rule_text import describe
 from nsched_api.domain.rules import RuleEntry, head_entries, validate_entries
+from nsched_api.domain.wards import lock_config
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.routes.periods import load_period
@@ -59,15 +62,9 @@ def user_names(conn: Conn, rules: list[dict[str, Any]]) -> dict[str, str]:
     return {r["id"]: r["display_name"] for r in rows}
 
 
-SENSITIVE_REASON = "个人原因"
-
-
 def masked(entry: dict[str, Any], can_write: bool) -> dict[str, Any]:
     """Sensitive reasons are for head nurses only; others see "个人原因" (PRD F14)."""
-    meta = entry["meta"]
-    if can_write or not meta.get("reason_sensitive") or not meta.get("reason"):
-        return entry
-    return entry | {"meta": meta | {"reason": SENSITIVE_REASON, "quote": None}}
+    return rule_for_person(entry, can_write)
 
 
 def with_descriptions(
@@ -101,7 +98,8 @@ def version_out(row: dict, with_rules: bool = True) -> dict[str, Any]:
 
 
 _SELECT = """
-    SELECT r.version, r.rules, r.note, r.created_at, u.display_name AS created_by_name
+    SELECT r.tenant_id, r.ward_id, r.version, r.rules, r.note, r.private_fields, r.public_note,
+           r.created_at, u.display_name AS created_by_name
     FROM rule_set_version r JOIN app_user u ON u.id = r.created_by
 """
 
@@ -114,8 +112,11 @@ def save_rule_set(
     entries: list[RuleEntry],
     note: str | None,
     action: str = "rule_set.save",
+    *,
+    public_note: bool = False,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Validate and append a new version; returns (version, warnings)."""
+    lock_config(conn, scope.ward_id)
     errors, warnings = validate_entries(conn, scope.ward_id, entries)
     if errors:
         only_reasons = all(e["code"] == "RULE_REASON_REQUIRED" for e in errors)
@@ -145,21 +146,38 @@ def save_rule_set(
     version = row["rule_set_version"]
     # The CAS above guarantees expected_version was the head being replaced.
     before = conn.execute(
-        "SELECT rules FROM rule_set_version WHERE ward_id = %s AND version = %s",
+        "SELECT tenant_id, ward_id, version, rules, note, private_fields, public_note "
+        "FROM rule_set_version WHERE ward_id = %s AND version = %s",
         (scope.ward_id, expected_version),
     ).fetchone()
-    previous = [RuleEntry.model_validate(e) for e in before["rules"]] if before else []
+    previous = (
+        [RuleEntry.model_validate(e) for e in hydrate_version(conn, before, private=True)["rules"]]
+        if before
+        else []
+    )
     entries = stamp(entries, previous, str(scope.principal.user_id), datetime.now(UTC))
+    safe_rules, safe_note, private_fields = pack_version(
+        conn,
+        scope.tenant_id,
+        scope.ward_id,
+        version,
+        [e.model_dump(mode="json") for e in entries],
+        note,
+        public_note=public_note,
+    )
     conn.execute(
-        "INSERT INTO rule_set_version (tenant_id, ward_id, version, rules, note, created_by) "
-        "VALUES (%s, %s, %s, %s, %s, %s)",
+        "INSERT INTO rule_set_version "
+        "(tenant_id, ward_id, version, rules, note, created_by, private_fields, public_note) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
         (
             scope.tenant_id,
             scope.ward_id,
             version,
-            Jsonb([e.model_dump(mode="json") for e in entries]),
-            note,
+            Jsonb(safe_rules),
+            safe_note,
             scope.principal.user_id,
+            Jsonb(private_fields) if private_fields is not None else None,
+            public_note,
         ),
     )
     audit.record(
@@ -182,6 +200,8 @@ def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> di
             "WHERE r.ward_id = %s",
             (scope.ward_id,),
         ).fetchone()
+        if row is not None:
+            row = hydrate_version(conn, row, private=scope.principal.can_write)
         names = shift_names(conn, scope.ward_id)
         users = user_names(conn, row["rules"]) if row else {}
     if row is None:
@@ -241,6 +261,7 @@ def list_versions(
         rows = conn.execute(
             _SELECT + " WHERE r.ward_id = %s ORDER BY r.version DESC", (scope.ward_id,)
         ).fetchall()
+        rows = [hydrate_version(conn, r, private=scope.principal.can_write) for r in rows]
     return [version_out(r, with_rules=False) for r in rows]
 
 
@@ -252,6 +273,8 @@ def get_version(
         row = conn.execute(
             _SELECT + " WHERE r.ward_id = %s AND r.version = %s", (scope.ward_id, version)
         ).fetchone()
+        if row is not None:
+            row = hydrate_version(conn, row, private=scope.principal.can_write)
         names = shift_names(conn, scope.ward_id)
         users = user_names(conn, row["rules"]) if row else {}
     if row is None:
@@ -271,7 +294,15 @@ def put_rule_set(
         )
         return 201, {"version": version, "warnings": warnings}
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    payload = body.model_dump(mode="json")
+    return run_write(
+        request,
+        scope,
+        key,
+        payload,
+        operation,
+        private_response=requires_private_storage(payload["rules"], body.note),
+    )
 
 
 @router.post("/wards/{ward_id}/rule-set/validate")

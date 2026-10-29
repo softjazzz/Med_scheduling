@@ -42,8 +42,66 @@ function textColor(hex: string | undefined): string {
   return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? "#1f1f1f" : "#ffffff";
 }
 
+interface VirtualRowProps {
+  row: GridRow;
+  start: number;
+  template: string;
+  width: number;
+  grid: GridProps;
+}
+
+// Scrolling changes the visible range, not the data of rows that remain visible.
+// Full grid props invalidate a row on edits/marks/selection; no partial comparator.
+const VirtualRow = memo(function VirtualRow({ row, start, template, width, grid: props }: VirtualRowProps) {
+  const { dates, cells, shifts, cellMarks } = props;
+  const codes = cells[row.code] ?? [];
+  return (
+    <div
+      className="grid-row"
+      role="row"
+      style={{ gridTemplateColumns: template, transform: `translateY(${start}px)`, height: ROW_HEIGHT, width }}
+    >
+      <div className="grid-name" role="rowheader" title={`${row.name}（${row.code}）`}>
+        <span className="name">{row.name}</span>
+        <span className="meta">{row.code} {row.level}</span>
+      </div>
+      {dates.map((iso, index) => {
+        const value = codes[index] ?? "";
+        const shift = shifts.get(value);
+        const marks = cellMarks[row.code]?.[iso];
+        const locked = props.isLocked(row.code, index);
+        const isSelected = props.selected?.code === row.code && props.selected.index === index;
+        const cls = [
+          "grid-cell", marks?.length ? "violated" : "",
+          props.changed.has(`${row.code}|${index}`) ? "changed" : "",
+          props.diff.has(`${row.code}|${iso}`) ? "diffed" : "",
+          props.manual.has(`${row.code}|${iso}`) ? "manual" : "",
+          isSelected ? "selected" : "",
+        ].join(" ");
+        const label = `${row.name} ${dayLabel(iso).day} ${shift?.display_name ?? (value || "未排")}`;
+        return (
+          <button
+            key={iso}
+            type="button"
+            role="gridcell"
+            className={cls}
+            data-cell={`${row.code}|${iso}`}
+            aria-label={label}
+            title={marks?.length ? `违反：${marks.join("；")}` : label}
+            style={{ background: shift?.color, color: textColor(shift?.color) }}
+            onClick={(e) => props.onCellClick(row.code, index, e.currentTarget)}
+          >
+            {value || "·"}
+            {locked && <LockFilled className="lock-icon" aria-label="已锁定" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+});
+
 export const RosterGrid = memo(function RosterGrid(props: GridProps) {
-  const { rows, dates, holidays, cells, shifts, cellMarks, dayMarks } = props;
+  const { rows, dates, holidays, dayMarks } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -86,59 +144,15 @@ export const RosterGrid = memo(function RosterGrid(props: GridProps) {
         {virtualizer.getVirtualItems().map((item) => {
           const row = rows[item.index];
           if (!row) return null;
-          const codes = cells[row.code] ?? [];
           return (
-            <div
+            <VirtualRow
               key={row.code}
-              className="grid-row"
-              role="row"
-              style={{
-                gridTemplateColumns: template,
-                transform: `translateY(${item.start}px)`,
-                height: ROW_HEIGHT,
-                width,
-              }}
-            >
-              <div className="grid-name" role="rowheader" title={`${row.name}（${row.code}）`}>
-                <span className="name">{row.name}</span>
-                <span className="meta">
-                  {row.code} {row.level}
-                </span>
-              </div>
-              {dates.map((iso, index) => {
-                const value = codes[index] ?? "";
-                const shift = shifts.get(value);
-                const marks = cellMarks[row.code]?.[iso];
-                const locked = props.isLocked(row.code, index);
-                const isSelected =
-                  props.selected?.code === row.code && props.selected.index === index;
-                const cls = [
-                  "grid-cell",
-                  marks?.length ? "violated" : "",
-                  props.changed.has(`${row.code}|${index}`) ? "changed" : "",
-                  props.diff.has(`${row.code}|${iso}`) ? "diffed" : "",
-                  props.manual.has(`${row.code}|${iso}`) ? "manual" : "",
-                  isSelected ? "selected" : "",
-                ].join(" ");
-                const label = `${row.name} ${dayLabel(iso).day} ${shift?.display_name ?? (value || "未排")}`;
-                return (
-                  <button
-                    key={iso}
-                    type="button"
-                    role="gridcell"
-                    className={cls}
-                    data-cell={`${row.code}|${iso}`}
-                    aria-label={label}
-                    title={marks?.length ? `违反：${marks.join("；")}` : label}
-                    style={{ background: shift?.color, color: textColor(shift?.color) }}
-                    onClick={(e) => props.onCellClick(row.code, index, e.currentTarget)}
-                  >
-                    {value || "·"}
-                    {locked && <LockFilled className="lock-icon" aria-label="已锁定" />}
-                  </button>
-                );
-              })}
-            </div>
+              row={row}
+              start={item.start}
+              template={template}
+              width={width}
+              grid={props}
+            />
           );
         })}
       </div>

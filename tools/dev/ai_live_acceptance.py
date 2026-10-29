@@ -2,7 +2,9 @@
 
 Manual, costs a few model calls, needs the WSL distro DSH-Ubuntu with the harness
 installed (harness/run.sh) and DEEPSEEK_API_KEY / NSCHED_BRIDGE_TOKEN in .env.
-Synthetic data only. Starts a private database, the API on the WSL gateway
+Synthetic data only. Requires an interactive operator to review and type SEND
+for each exact model-bound preview; cancellation never sends the text.
+Starts a private database, the API on the WSL gateway
 address, and the DSH host in WSL; then:
 
   A. says a rule with a person's name → AI proposes → confirm → rule written,
@@ -17,6 +19,7 @@ address, and the DSH host in WSL; then:
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -119,9 +122,24 @@ class Run:
 
         return wait_until(done, TURN_TIMEOUT_S, "the assistant's answer")
 
-    def say(self, session: str, text: str) -> dict[str, Any]:
+    def say(self, session: str, text: str, private_note: str | None = None) -> dict[str, Any]:
         before = sum(1 for m in self.messages(session)["messages"] if m["role"] == "assistant")
-        self.call("POST", f"/ai/sessions/{session}/messages", {"text": text}, key=True)
+        preview = self.call(
+            "POST",
+            f"/ai/sessions/{session}/message-previews",
+            {"text": text, "private_note": private_note},
+            key=True,
+        )
+        print("\n即将发送给模型的实际文本：\n" + preview["model_text"])
+        print("请确认没有患者、外科室人员、健康或家庭等敏感原因；私密备注不会发送。")
+        if input("确认本条发送请输入 SEND，其他输入取消：").strip() != "SEND":
+            raise RuntimeError("已取消发送，预览文本未发给模型")
+        self.call(
+            "POST",
+            f"/ai/sessions/{session}/messages",
+            {"preview_id": preview["id"]},
+            key=True,
+        )
         return self.settled(session, before)
 
     def pending(self, session: str) -> list[dict[str, Any]]:
@@ -136,11 +154,17 @@ FAILED_TURN = "这一轮没有完成"
 
 
 def scenario_propose(
-    run: Run, session: str, text: str, nudge: str, stats: dict[str, int]
+    run: Run,
+    session: str,
+    text: str,
+    nudge: str,
+    stats: dict[str, int],
+    *,
+    private_note: str | None = None,
 ) -> tuple[dict, dict | None]:
     """Say ``text``; follow up (at most twice) as a head nurse would when no proposal
     appears, saying "请重试" after a failed turn. Failed turns are counted."""
-    convo = run.say(session, text)
+    convo = run.say(session, text, private_note)
     for _ in range(2):
         if run.pending(session):
             break
@@ -152,6 +176,8 @@ def scenario_propose(
 
 
 def main() -> int:
+    if not sys.stdin.isatty():
+        raise SystemExit("真实模型验收需要交互终端，逐条人工预览确认；不允许自动发送")
     result_path = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     token = env_value("NSCHED_BRIDGE_TOKEN")
     env_value("DEEPSEEK_API_KEY")  # fail early; never printed
@@ -162,8 +188,18 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="nsched-live-"))
     procs: list[subprocess.Popen[Any]] = []
     out: dict[str, Any] = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
+    out["message_protocol"] = "explicit-preview-confirm/v1"
     checks: dict[str, bool] = out["checks"]
     stats = out["stats"] = {"failed_turns": 0}
+    private_marker = f"synthetic-private-note-{uuid.uuid4().hex}"
+    # One ephemeral keyring shared only by this isolated synthetic run's child
+    # processes; never print it or include it in acceptance artifacts.
+    privacy_env = {
+        "NSCHED_PRIVACY_ACTIVE_KEY_ID": "synthetic-live-v1",
+        "NSCHED_PRIVACY_KEYS_JSON": json.dumps(
+            {"synthetic-live-v1": base64.b64encode(os.urandom(32)).decode("ascii")}
+        ),
+    }
     try:
         env_proc = subprocess.Popen(
             [sys.executable, str(REPO / "tools/dev/e2e_env.py"), str(work)],
@@ -171,6 +207,7 @@ def main() -> int:
             stdout=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            env=os.environ | privacy_env,
         )
         procs.append(env_proc)
         assert env_proc.stdout is not None
@@ -192,6 +229,7 @@ def main() -> int:
                     str(port),
                 ],
                 env=os.environ
+                | privacy_env
                 | {
                     "NSCHED_DATABASE_DSN": info["dsn"],
                     "NSCHED_BRIDGE_URL": BRIDGE,
@@ -247,9 +285,10 @@ def main() -> int:
         convo, prop = scenario_propose(
             run,
             session,
-            "合成护士05 从下个月起不上夜班，到明年 3 月底为止。她家里老人住院，需要照顾。",
+            "合成护士05 从下个月起不上夜班，到明年 3 月底为止。",
             "请按这个意思生成规则提议，我来确认。",
             stats,
+            private_note=f"{private_marker}：合成家庭备注，家里老人住院，需要照顾。",
         )
         out["A_reply"] = last_reply(convo)
         checks["A: the assistant proposed a rule"] = prop is not None
@@ -328,7 +367,10 @@ def main() -> int:
         # employee numbers, only codes. Decoded by harness/scan-sessions.mjs.
         patterns = work / "patterns.json"
         patterns.write_text(
-            json.dumps(["合成护士", "D00[0-9]{2}", "S0(05|12)"], ensure_ascii=False),
+            json.dumps(
+                ["合成护士", "D00[0-9]{2}", "S0(05|12)", private_marker],
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
         scan = subprocess.run(
@@ -356,6 +398,9 @@ def main() -> int:
             and found["hits"]["D00[0-9]{2}"] == 0
         )
         checks["AC-13 the model saw staff codes instead"] = found["hits"]["S0(05|12)"] > 0
+        checks["AC-07 this run's private note never entered DSH logs"] = (
+            found["hits"][private_marker] == 0
+        )
         convo = run.messages(session)
         checks["UI shows the head nurse's messages with names restored"] = any(
             m["role"] == "user" and "合成护士05（S005）" in m["text"] for m in convo["messages"]

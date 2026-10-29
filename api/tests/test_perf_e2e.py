@@ -10,11 +10,13 @@ import sys
 import time
 from datetime import date
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import pytest
 from conftest import Api, World
 from fastapi import FastAPI
+from timing import measure
 
 from nsched_api.worker import Worker
 
@@ -101,28 +103,40 @@ def test_end_to_end_generation_time(
         assert t6 - t5 <= 30.0, t6 - t5
 
     if n_staff == 100:  # S10 AC-12: cover candidates within 2 s
-        t7 = time.perf_counter()
-        cover = head.get(
-            pbase + "/cover-candidates",
-            params={"date": roster["dates"][day], "shift_code": "A", "absent": absent},
-        )
-        t8 = time.perf_counter()
-        assert cover.status_code == 200, cover.text
-        print(f"cover candidates {t8 - t7:.2f}s: {len(cover.json()['candidates'])} suitable")
-        assert t8 - t7 <= 2.0, t8 - t7
+
+        def check_cover_candidates() -> None:
+            cover = head.get(
+                pbase + "/cover-candidates",
+                params={"date": roster["dates"][day], "shift_code": "A", "absent": absent},
+            )
+            assert cover.status_code == 200, cover.text
+            assert cover.json()["candidates"], cover.text
+
+        cover_times = measure(check_cover_candidates, runs=5)
+        print(f"cover candidates median {median(cover_times):.2f}s, samples_s={cover_times}")
+        assert median(cover_times) <= 2.0, cover_times
 
     if n_staff == 100:  # AC-21
-        roster = f"{base}/periods/{period['id']}/rosters/1"
-        t1 = time.perf_counter()
-        report = head.get(roster + "/quality")
-        t2 = time.perf_counter()
-        assert report.status_code == 200 and report.json()["hard_violations"] == 0
-        cells = head.get(roster).json()["cells"]
+        roster_path = f"{base}/periods/{period['id']}/rosters/1"
+
+        def check_quality() -> None:
+            report = head.get(roster_path + "/quality")
+            assert report.status_code == 200 and report.json()["hard_violations"] == 0
+            assert len(report.json()["staff"]) == n_staff, report.text
+
+        quality_times = measure(check_quality, runs=5)
+        cells = head.get(roster_path).json()["cells"]
         code = next(iter(cells))
-        t3 = time.perf_counter()
-        why = head.get(roster + "/explain", params={"staff": code, "date": "2026-12-15"})
-        t4 = time.perf_counter()
-        assert why.status_code == 200
-        print(f"quality {t2 - t1:.2f}s, explain {t4 - t3:.2f}s")
-        assert t2 - t1 <= 2.0, t2 - t1
-        assert t4 - t3 <= 1.0, t4 - t3
+
+        def check_explanation() -> None:
+            why = head.get(roster_path + "/explain", params={"staff": code, "date": "2026-12-15"})
+            assert why.status_code == 200
+            body = why.json()
+            assert body["staff"] == code and body["date"] == "2026-12-15", body
+            assert 1 <= len(body["reasons"]) <= 3, body
+
+        explain_times = measure(check_explanation, runs=5)
+        print(f"quality median {median(quality_times):.2f}s, samples_s={quality_times}")
+        print(f"explain median {median(explain_times):.2f}s, samples_s={explain_times}")
+        assert median(quality_times) <= 2.0, quality_times
+        assert median(explain_times) <= 1.0, explain_times

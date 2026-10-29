@@ -163,6 +163,7 @@ def get_statistics(
 
 @router.get("/wards/{ward_id}/statistics.xlsx")
 def export(
+    request: Request,
     scope: ReadScope,
     db: Annotated[Database, Depends(database)],
     first: Annotated[date, Query(alias="from")],
@@ -173,10 +174,21 @@ def export(
         stats = statistics(conn, scope.ward_id, first, last)
         names = {s["code"]: s["name"] for s in load_staff(conn, scope.ward_id, True)}
         ward = conn.execute("SELECT name FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
-    assert ward is not None
+        assert ward is not None
+        content = export_statistics(stats, names, ward["name"])
+        # S21G: audited in the same transaction, only once the workbook is built.
+        audit.record(
+            conn,
+            request,
+            scope,
+            "statistics.export",
+            "ward",
+            str(scope.ward_id),
+            {"from": first.isoformat(), "to": last.isoformat()},
+        )
     filename = quote(f"{ward['name']}-统计-{first}-{last}.xlsx")
     return Response(
-        export_statistics(stats, names, ward["name"]),
+        content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + filename},
     )

@@ -38,7 +38,27 @@ extend-exclude = ["../tools/dev"]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.pyright]
-include = ["src", "tests"]
-extraPaths = ["tests", "../tools/synth"]
+include = [
+    "src",
+    "tests",
+    "../tools/bench/s18_input.py",
+    "../tools/bench/s18_supply_audit.py",
+    "../tools/bench/s18_cases.py",
+    "../tools/bench/s18_witness.py",
+    "../tools/bench/s18_quality.py",
+    "../tools/bench/s18_observe.py",
+    "../tools/bench/s18_variants.py",
+    "../tools/bench/s18_experiment.py",
+    "../tools/bench/s18_measurement.py",
+    "../tools/bench/s18_feasibility_budget.py",
+    "../tools/bench/s18_scaled_audit.py",
+    "../tools/bench/s18_count_relaxation.py",
+    "../tools/bench/s18_count_validation.py",
+    "../tools/bench/s18_spike_inputs.py",
+    "../tools/bench/s18_two_phase.py",
+    "../tools/bench/s18_spike.py",
+    "../tools/bench/s18_large_team.py",
+]
+extraPaths = ["tests", "../tools/synth", "../tools/bench"]
 pythonVersion = "3.12"
 typeCheckingMode = "standard"

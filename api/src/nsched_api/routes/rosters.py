@@ -28,6 +28,7 @@ from nsched_api.domain.rosters import (
     period_dates,
 )
 from nsched_api.domain.snapshot import build
+from nsched_api.domain.wards import lock_config
 from nsched_api.domain.workbench import cell_sources, export_workbook, validation
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
@@ -150,6 +151,7 @@ def adopt_version(
     body: Adopt,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         ensure_planned(period)
         load_version(conn, period_id, version)
@@ -256,6 +258,7 @@ def save_manual_version(
     """A head-nurse edit becomes a new immutable version (S08 AC-02)."""
 
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         ensure_planned(period)
         if period["roster_version"] != body.expected_version:
@@ -341,6 +344,12 @@ def save_manual_version(
             locks=locks,
             created_by=scope.principal.user_id,
             note=body.note,
+            change_authorization={
+                "base_version": period["published_version"],
+                "cells": [{"staff": s, "date": dates[i].isoformat()} for s, i, _code in unlocked],
+            }
+            if unlocked
+            else None,
         )
         moved = move_head(conn, period_id, body.expected_version, version)
         assert moved
@@ -393,6 +402,7 @@ def diff_versions(
 
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters/{version}/export.xlsx")
 def export_version(
+    request: Request,
     scope: ReadScope,
     period_id: uuid.UUID,
     version: int,
@@ -416,18 +426,32 @@ def export_version(
                 (scope.ward_id,),
             ).fetchall()
         }
-    assert ward is not None
-    content = export_workbook(
-        ward_name=ward["name"],
-        dates=period_dates(period["start_date"], period["end_date"]),
-        cells=row["cells"],
-        names=names,
-        shift_colors=colors,
-        holidays=set(period["holidays"]),
-        draft=not (period["published_version"] == version and row["hard_violations"] == 0),
-        hard_violations=row["hard_violations"],
-    )
-    filename = quote(f"{ward['name']}-{period['start_date']}-v{version}-草案.xlsx")
+        assert ward is not None
+        draft = not (period["published_version"] == version and row["hard_violations"] == 0)
+        content = export_workbook(
+            ward_name=ward["name"],
+            dates=period_dates(period["start_date"], period["end_date"]),
+            cells=row["cells"],
+            names=names,
+            shift_colors=colors,
+            holidays=set(period["holidays"]),
+            draft=draft,
+            hard_violations=row["hard_violations"],
+        )
+        # S21G: the workbook holds names, so a built export is audited in the same
+        # transaction; the detail has no personal data and a failed export records nothing.
+        audit.record(
+            conn,
+            request,
+            scope,
+            "roster.export",
+            "period",
+            str(period_id),
+            {"version": version, "draft": draft},
+        )
+    # S21D AC-D3: the file name follows the same rule as the in-sheet draft mark.
+    suffix = "-草案" if draft else ""
+    filename = quote(f"{ward['name']}-{period['start_date']}-v{version}{suffix}.xlsx")
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

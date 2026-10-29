@@ -220,10 +220,13 @@ def patch_period(
         errors = _check_holidays(body.holidays, period["start_date"], period["end_date"])
         if errors:
             raise invalid("PERIOD_INVALID", "排班周期不符合要求", errors)
+        holidays = sorted(set(body.holidays))
+        input_changed = holidays != sorted(set(period["holidays"]))
         row = conn.execute(
-            "UPDATE schedule_period SET holidays = %s, version = version + 1 "
+            "UPDATE schedule_period SET holidays = %s, version = version + 1, "
+            "requests_version = requests_version + %s "
             f"WHERE id = %s AND version = %s RETURNING {PERIOD_COLUMNS}",
-            (sorted(set(body.holidays)), period_id, body.expected_version),
+            (holidays, int(input_changed), period_id, body.expected_version),
         ).fetchone()
         if row is None:
             raise ApiError(

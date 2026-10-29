@@ -7,7 +7,6 @@ endpoints write the rule set.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import uuid
 from typing import Annotated, Any
@@ -16,7 +15,6 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from nsched_api.ai import context
 from nsched_api.ai.bridge import ENVELOPE, BridgeClient, BridgeError
 from nsched_api.ai.gateway import deliver_for_proposal
 from nsched_api.auth import ReadScope, WardScope, WriteScope, database
@@ -31,8 +29,6 @@ from nsched_api.ids import uuid7
 router = APIRouter(tags=["ai"])
 log = logging.getLogger("nsched_api.ai")
 
-MAX_MESSAGE = 2000
-
 
 def bridge(request: Request) -> BridgeClient:
     client = getattr(request.app.state, "bridge", None)
@@ -44,10 +40,8 @@ def bridge(request: Request) -> BridgeClient:
 Bridge = Annotated[BridgeClient, Depends(bridge)]
 
 
-def _unavailable(err: BridgeError) -> ApiError:
-    return ApiError(
-        503, "AI_UNAVAILABLE", "AI 助手暂时无法连接", "请稍后重试", reason=str(err)[:200]
-    )
+def _unavailable() -> ApiError:
+    return ApiError(503, "AI_UNAVAILABLE", "AI 助手暂时无法连接", "请稍后重试")
 
 
 def own_session(conn: Conn, scope: WardScope, session_id: uuid.UUID) -> dict[str, Any]:
@@ -81,9 +75,18 @@ def decided_names(conn: Conn, rows: list[dict[str, Any]]) -> dict[Any, str]:
     return {r["id"]: r["display_name"] for r in found}
 
 
-def proposal_views(conn: Conn, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def proposal_views(
+    conn: Conn, rows: list[dict[str, Any]], scope: WardScope
+) -> list[dict[str, Any]]:
     names = decided_names(conn, rows)
-    return [proposals.view(r, names.get(r["decided_by"])) for r in rows]
+    return [
+        proposals.view(
+            proposals.hydrate_private(conn, r) if scope.principal.can_write else r,
+            names.get(r["decided_by"]),
+            can_write=scope.principal.can_write,
+        )
+        for r in rows
+    ]
 
 
 # -- conversations ---------------------------------------------------------------------------
@@ -96,12 +99,13 @@ def create_session(
     def operation(conn: Conn) -> tuple[int, Any]:
         try:
             dsh_id = client.create()
-        except BridgeError as err:
-            raise _unavailable(err) from err
+        except BridgeError:
+            raise _unavailable() from None
         row = conn.execute(
             """
-            INSERT INTO ai_session (id, tenant_id, ward_id, user_id, dsh_session_id)
-            VALUES (%s, %s, %s, %s, %s) RETURNING *
+            INSERT INTO ai_session (id, tenant_id, ward_id, user_id, dsh_session_id,
+                                    privacy_version)
+            VALUES (%s, %s, %s, %s, %s, 1) RETURNING *
             """,
             (uuid7(), scope.tenant_id, scope.ward_id, scope.principal.user_id, dsh_id),
         ).fetchone()
@@ -124,41 +128,6 @@ def list_sessions(
     return [session_out(r) for r in rows]
 
 
-class MessageIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    text: str = Field(min_length=1, max_length=MAX_MESSAGE)
-
-
-@router.post("/wards/{ward_id}/ai/sessions/{session_id}/messages", status_code=202)
-def send_message(
-    scope: WriteScope,
-    session_id: uuid.UUID,
-    body: MessageIn,
-    key: IdempotencyKey,
-    client: Bridge,
-    db: Annotated[Database, Depends(database)],
-) -> dict[str, Any]:
-    """Pseudonymize and queue the message. A retry with the same Idempotency-Key reuses
-    the same DSH request id, so DSH does not start a second turn (AC-12, AC-19)."""
-    with db.tx(scope.tenant_id) as conn:
-        row = own_session(conn, scope, session_id)
-        pseudo = for_ward(conn, scope.ward_id)
-        text = pseudo.outbound(body.text.strip())
-        conn.execute(
-            "UPDATE ai_session SET last_user_message_at = now(), "
-            "title = coalesce(title, %s) WHERE id = %s",
-            (body.text.strip()[:40], session_id),
-        )
-        injected = context.build(conn, scope.ward_id, session_id, pseudo)
-    digest = hashlib.sha256(f"{scope.principal.user_id}:{key}".encode()).hexdigest()[:32]
-    try:
-        client.prompt(row["dsh_session_id"], f"user_{digest}", text, injected)
-    except BridgeError as err:
-        raise _unavailable(err) from err
-    return {"accepted": True}
-
-
 @router.get("/wards/{ward_id}/ai/sessions/{session_id}/messages")
 def read_messages(
     scope: ReadScope,
@@ -173,11 +142,11 @@ def read_messages(
         rows = conn.execute(
             "SELECT * FROM proposal WHERE ai_session_id = %s ORDER BY created_at", (session_id,)
         ).fetchall()
-        props = proposal_views(conn, rows)
+        props = proposal_views(conn, rows, scope)
     try:
         convo = client.conversation(row["dsh_session_id"])
-    except BridgeError as err:
-        raise _unavailable(err) from err
+    except BridgeError:
+        raise _unavailable() from None
     messages = []
     for m in convo.messages:
         if m.role == "user" and m.text.lstrip().startswith(f"<{ENVELOPE}"):
@@ -203,7 +172,7 @@ def _notify(request: Request, scope: WardScope, proposal_id: uuid.UUID) -> None:
     try:
         deliver_for_proposal(request.app.state.db, client, scope.tenant_id, proposal_id)
     except Exception:  # the decision is committed either way
-        log.exception("wake-up for proposal %s failed", proposal_id)
+        log.error("AI_UNAVAILABLE wake-up for proposal %s failed", proposal_id)
 
 
 def _expire(request: Request, scope: WardScope, db: Database) -> None:
@@ -225,7 +194,7 @@ def list_proposals(
             "ORDER BY created_at DESC LIMIT 100",
             (scope.ward_id, status, status),
         ).fetchall()
-        return proposal_views(conn, rows)
+        return proposal_views(conn, rows, scope)
 
 
 class AcceptIn(BaseModel):
@@ -247,9 +216,11 @@ def accept_proposal(
 
     def operation(conn: Conn) -> tuple[int, Any]:
         row = proposals.accept(conn, request, scope, proposal_id, body.entry)
-        return 200, proposal_views(conn, [row])[0]
+        return 200, proposal_views(conn, [row], scope)[0]
 
-    response = run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    response = run_write(
+        request, scope, key, body.model_dump(mode="json"), operation, private_response=True
+    )
     _notify(request, scope, proposal_id)
     return response
 
@@ -273,8 +244,10 @@ def reject_proposal(
 
     def operation(conn: Conn) -> tuple[int, Any]:
         row = proposals.reject(conn, request, scope, proposal_id, body.reason)
-        return 200, proposal_views(conn, [row])[0]
+        return 200, proposal_views(conn, [row], scope)[0]
 
-    response = run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    response = run_write(
+        request, scope, key, body.model_dump(mode="json"), operation, private_response=True
+    )
     _notify(request, scope, proposal_id)
     return response

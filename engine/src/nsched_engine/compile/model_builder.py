@@ -20,6 +20,7 @@ from __future__ import annotations
 import calendar
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from datetime import date
 
 from ortools.sat.python import cp_model
@@ -52,6 +53,50 @@ MINUTES_PER_DAY = 24 * 60
 TIERS = ("high", "normal", "low")
 
 
+@dataclass(frozen=True)
+class ModelCounts:
+    model_variables_total: int
+    model_boolean_variables: int
+    model_integer_variables: int
+    model_constraints_total: int
+
+    def plus(self, other: ModelCounts) -> ModelCounts:
+        return ModelCounts(
+            self.model_variables_total + other.model_variables_total,
+            self.model_boolean_variables + other.model_boolean_variables,
+            self.model_integer_variables + other.model_integer_variables,
+            self.model_constraints_total + other.model_constraints_total,
+        )
+
+
+def model_counts(model: cp_model.CpModel) -> ModelCounts:
+    """Count raw proto variables by their encoded domain and all constraints."""
+    return _model_counts_since(model, variable_offset=0, constraint_offset=0)
+
+
+def _model_counts_since(
+    model: cp_model.CpModel,
+    *,
+    variable_offset: int,
+    constraint_offset: int,
+) -> ModelCounts:
+    """Count proto items appended after the supplied offsets."""
+    variables = model.proto.variables
+    booleans = sum(
+        len(variables[index].domain) == 2
+        and variables[index].domain[0] == 0
+        and variables[index].domain[1] == 1
+        for index in range(variable_offset, len(variables))
+    )
+    variable_count = len(variables) - variable_offset
+    return ModelCounts(
+        model_variables_total=variable_count,
+        model_boolean_variables=booleans,
+        model_integer_variables=variable_count - booleans,
+        model_constraints_total=len(model.proto.constraints) - constraint_offset,
+    )
+
+
 class ModelBuilder:
     def __init__(
         self,
@@ -59,10 +104,12 @@ class ModelBuilder:
         *,
         diagnostic: bool = False,
         only_rules: frozenset[str] | None = None,
+        collect_model_stats: bool = False,
     ) -> None:
         self.problem = problem
         self.index = ProblemIndex.build(problem)
         self.diagnostic = diagnostic
+        self.collect_model_stats = collect_model_stats
         self.rules = tuple(
             r
             for r in problem.rules
@@ -77,17 +124,34 @@ class ModelBuilder:
         self.codes = tuple(s.code for s in problem.shift_types)
         self.n = len(self.index.dates)
         self.offset = self.index.offset
+        self.base_model_counts = ModelCounts(0, 0, 0, 0)
+        self.template_model_deltas: dict[str, ModelCounts] = {}
 
     # -- public ----------------------------------------------------------------------------
 
     def build(self) -> ModelBuilder:
         self._create_variables()
         self._daily_state()
+        if self.collect_model_stats:
+            self.base_model_counts = model_counts(self.model)
         for rule in self.rules:
+            before_shape = (
+                (len(self.model.proto.variables), len(self.model.proto.constraints))
+                if self.collect_model_stats
+                else None
+            )
             if self.diagnostic:
                 self.assumptions[rule.id] = self.model.new_bool_var(f"assume[{rule.id}]")
             params = self.problem.params[rule.id]
             _COMPILERS[rule.template](self, rule, params)
+            if before_shape is not None:
+                delta = _model_counts_since(
+                    self.model,
+                    variable_offset=before_shape[0],
+                    constraint_offset=before_shape[1],
+                )
+                existing = self.template_model_deltas.get(rule.template, ModelCounts(0, 0, 0, 0))
+                self.template_model_deltas[rule.template] = existing.plus(delta)
         return self
 
     def var(self, staff_id: str, day: int, code: str) -> cp_model.IntVar | None:
@@ -108,11 +172,15 @@ class ModelBuilder:
     def measure(self, rule_id: str) -> cp_model.LinearExprT:
         return sum(self.penalties.get(rule_id, []))
 
-    def tier_objective(self, tier: str) -> cp_model.LinearExprT | None:
+    def tier_objective(
+        self, tier: str, rule_ids: frozenset[str] | None = None
+    ) -> cp_model.LinearExprT | None:
         parts = [
             r.weight * self.measure(r.id)
             for r in self.rules
-            if r.priority == tier and self.penalties.get(r.id)
+            if r.priority == tier
+            and (rule_ids is None or r.id in rule_ids)
+            and self.penalties.get(r.id)
         ]
         return sum(parts) if parts else None
 
@@ -559,6 +627,10 @@ def _workload(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
 
 def _fairness(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(p, FairnessParams)
+    if p.dates.monthly_nth_weekdays:
+        monthly_only = DateSelector(monthly_nth_weekdays=p.dates.monthly_nth_weekdays)
+        if not resolve_dates(monthly_only, b.problem):
+            return
     shifts = resolve_shifts(p.shifts, b.problem)
     days = [b.index.day(d) for d in resolve_dates(p.dates, b.problem)]
     ledger = b.problem.model.history.ledgers.get(p.ledger_key or "", {})

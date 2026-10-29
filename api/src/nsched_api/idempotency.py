@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 from nsched_api.auth import WardScope
 from nsched_api.db import Conn, Database
 from nsched_api.errors import ApiError, trace_id
+from nsched_api.privacy_crypto import PrivacyContext
 
 
 def require_key(idempotency_key: Annotated[str | None, Header()] = None) -> str:
@@ -42,6 +43,15 @@ IdempotencyKey = Annotated[str, Depends(require_key)]
 Operation = Callable[[Conn], tuple[int, Any]]
 
 
+def _key_reused() -> ApiError:
+    return ApiError(
+        422,
+        "IDEMPOTENCY_KEY_REUSED",
+        "这个 Idempotency-Key 已用于另一个请求",
+        "每次新的操作请使用新的键",
+    )
+
+
 def request_hash(request: Request, payload: Any) -> str:
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
     text = f"{request.method} {request.url.path}?{request.url.query}\n{canonical}"
@@ -54,18 +64,35 @@ def run_write(
     key: str,
     payload: Any,
     operation: Operation,
+    *,
+    private_response: bool = False,
 ) -> JSONResponse:
     """Run ``operation`` once per (user, key) inside a tenant-scoped transaction."""
     db: Database = request.app.state.db
     digest = request_hash(request, payload)
+    # Never leave an offline guessing oracle for a private body/query in the database.
+    # The public route identity keeps wrong-route reuse detectable before decryption.
+    stored_digest = (
+        "v2:" + hashlib.sha256(f"{request.method} {request.url.path}".encode()).hexdigest()
+        if private_response
+        else digest
+    )
     user = scope.principal.user_id
+    private_context = PrivacyContext(
+        tenant_id=scope.tenant_id,
+        ward_id=scope.ward_id,
+        entity_type="idempotency_record",
+        entity_id=f"{user}:{key}",
+        field="body",
+        version=2,
+    )
     with db.tx(scope.tenant_id) as conn:
         inserted = conn.execute(
             """
             INSERT INTO idempotency_record (tenant_id, user_id, key, request_hash)
             VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING key
             """,
-            (scope.tenant_id, user, key, digest),
+            (scope.tenant_id, user, key, stored_digest),
         ).fetchone()
         if inserted is None:
             record = conn.execute(
@@ -74,22 +101,44 @@ def run_write(
                 (user, key),
             ).fetchone()
             assert record is not None
-            if record["request_hash"] != digest:
+            if private_response and not record["request_hash"].startswith("v2:"):
+                if record["request_hash"] != digest:
+                    raise _key_reused()
                 raise ApiError(
-                    422,
-                    "IDEMPOTENCY_KEY_REUSED",
-                    "这个 Idempotency-Key 已用于另一个请求",
-                    "每次新的操作请使用新的键",
+                    503,
+                    "PRIVACY_MIGRATION_REQUIRED",
+                    "旧私密幂等记录需要先完成加密维护",
                 )
+            if record["request_hash"] != stored_digest:
+                raise _key_reused()
+            cached = record["body"]
+            if private_response:
+                private = conn.privacy.open_json(cached, private_context)
+                if (
+                    not isinstance(private, dict)
+                    or set(private) != {"request_hash", "response"}
+                    or not isinstance(private["request_hash"], str)
+                ):
+                    raise ApiError(503, "PRIVACY_DATA_UNAVAILABLE", "私密数据无法验证或读取")
+                if private["request_hash"] != digest:
+                    raise _key_reused()
+                cached = private["response"]
             return JSONResponse(
-                record["body"],
+                cached,
                 status_code=record["status_code"],
                 headers={"Idempotent-Replayed": "true", "X-Trace-Id": trace_id(request)},
             )
+        if private_response:
+            conn.privacy.assert_can_seal()
         status, body = operation(conn)
+        stored = (
+            conn.privacy.seal_json({"request_hash": digest, "response": body}, private_context)
+            if private_response
+            else body
+        )
         conn.execute(
             "UPDATE idempotency_record SET status_code = %s, body = %s "
             "WHERE user_id = %s AND key = %s",
-            (status, Jsonb(body), user, key),
+            (status, Jsonb(stored), user, key),
         )
     return JSONResponse(body, status_code=status)

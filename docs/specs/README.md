@@ -2,6 +2,8 @@
 
 每个切片一个目录，包含三件套：
 
+2026-10-27增量：S19 AC-11 AI发送事务加固已在`4614fd0`通过默认完整门禁并受控提交（engine625/API517/Web8+384/harness8），见[集成证据](S19-audit-safety-repairs/ai-send-2026-10-27.md)。该修复不包含另行交付的S22缺岗修复界面，未推送、未合并；S19新隐私链路真实模型验收和既有副本处置仍未执行。
+
 - `spec.md`：做什么、验收标准（可测试的写法）；
 - `plan.md`：怎么做，引用 `design/`，只写增量；
 - `tasks.md`：任务清单，每项都对应测试。
@@ -19,7 +21,7 @@
 | S05 | AI 基础：DSH 配置、nsched-bridge、代号化、只读工具、提议协议、规则记忆库，以及最小的确认界面 | F12、F14 | S03 | M1 | **已完成**（[报告](S05-ai-foundation/report.md)） |
 | S06 | AI 规则访谈与规律追问 + 评估集 | F12、F13 | S04、S05 | M1 | 待写 |
 | S07 | 求解作业与结果：作业队列、worker、诊断、质量报告、解释依据 | F3 | S03 | M1 | **已完成**（[报告](S07-solve-jobs/report.md)） |
-| S08 | 护士长工作台：排班网格、即时校验、锁定、版本对比、统计与导出 | F4、F9、F10 | S07 | M2 | **已完成**（[报告](S08-workbench/report.md)） |
+| S08 | 护士长工作台：排班网格、即时校验、锁定、版本对比、统计与导出 | F4、F9、F10 | S07 | M2 | **已补本机200人量化验收与红绿修补**（[完成报告](S08-workbench/first-load-2026-10-24.md)）：夹具日志背压修复、虚拟行memo，专项40/整合175通过；200人桌面p95 18.1ms，390px通过。完整门禁以包含本记录的受控成功提交和日志为凭据，不追认旧失败 |
 | S09 | 工作台中的 AI：修改追问、解释与推演 | F13、F16 | S06、S08 | M2 | 待写 |
 | S10 | 发布与变更（后端）：发布、请假、换班、缺岗修复 | F5–F8 | S08 | M3 | **已完成**（[报告](S10-publish-change/report.md)；护士端发起的流程和修复、换班的界面留给 S11） |
 | S11 | 小程序 | F5–F8、F15 | S10，以及国内资质主体（PRD Q9） | M3 | 待写 |
@@ -29,7 +31,12 @@
 | S15 | 班种编辑界面 | F2 | S13 | M2 | **已完成**（[报告](S15-shift-editor/report.md)） |
 | S16 | 周期内排法至少出现若干次（G2） | F2 休息与工时规则表达 | S02、S13 | M2 | **已完成（含两轮审核修正）**（[报告](S16-pattern-occurrence/report.md)） |
 | S17 | 每月第 N 个星期几（G3） | F2 日期规则表达 | S13、S16 | M2 | **已完成（含两轮审核修正）**（[报告](S17-monthly-nth-weekday/report.md)） |
-| S18 | 200 人求解质量可信基线 | F3 求解质量、性能与解释 | S02、S16、S17 | M2 | **已按二次复审修订规格，待实施**（[规格](S18-solver-quality-baseline/spec.md)） |
+| S18 | 200 人求解质量可信基线 | F3 求解质量、性能与解释 | S02、S16、S17 | M2 | **阶段结题（2026-10-24，范围调整）**：200 人通用质量未解决、5×5 未执行，默认 tier_share / current_assignment 不变（[结题报告](S18-solver-quality-baseline/closure-2026-10-24.md)）。另行授权的[判定性小实验](S18-solver-quality-baseline/spike-2026-10-24.md)发现时间受限信号；随后后台档第 2 步 Q1–Q5 全部通过（[报告](S18-solver-quality-baseline/large-team-2026-10-24.md)）。**第 3 步已实施**（`01d5d2d`）：101 人及以上预算改为 300 秒；200 人 API 专项一次 186.0 秒、可发布、硬违规 0（`3626708`，[S07 报告](S07-solve-jobs/report.md)）。2026-10-27 最终代码完整检查通过（[收口记录](../stage-reports/2026-10-27-budget-closeout.md)）；不承诺所有输入最优，不把合成验收代替试点 |
+| S19 | 全仓审核整改：发布、隐私与配置完整性 | F2、F5、F11、F14 | S03–S05、S10、S15 | M2/M3 | **已完成，76b8859**（[报告](S19-audit-safety-repairs/report.md)；逐条AI发送前预览；现有数据维护和新实模型验收未执行） |
+| S20 | 引擎语义与自然月交叉验收 | F2、F3 | S02、S16、S17、S19 | M2 | **已完成，0fe1317**（[报告](S20-engine-semantic-repairs/report.md)；T10月度激活、诊断硬软边界、T13完整月验收） |
+| S21 | 第二阶段业务一致性整改 | F2–F4、F9–F10 | S08、S13–S14、S19–S20 | M2/M3 | **已完成（2026-10-25）**：A–G 均已提交，台账语义决定及实现已完成，[完成报告](S21-consistency-remediation/report.md)；`6778215` 全量收口，2026-10-27 在含 300 秒预算的 `3626708` 上再次完整通过（[收口记录](../stage-reports/2026-10-27-budget-closeout.md)）。[并行合同](S21-consistency-remediation/plan.md#4-本轮bce-三路并行开发f-只读调查2026-10-25-claude-修订)、[R1记录](S21-consistency-remediation/r1-2026-10-25.md)保留为过程依据 |
+
+S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；44 个旧 JSON 的 Git 字节保真见[独立报告](S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)。不改历史实验结论或生产预算。
 
 **M1 完成标志**（PRD 第 12 节）：用真实科室的历史班表跑规律挖掘，护士长认可的规则假设 ≥ 50%；生成的班表获得护士长认可。
 

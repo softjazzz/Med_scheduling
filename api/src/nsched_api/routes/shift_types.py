@@ -24,7 +24,7 @@ from nsched_api.db import Conn, Database, trusted
 from nsched_api.domain.config import SHIFT_COLUMNS, engine_shift, load_shift_types
 from nsched_api.domain.issue_text import translate
 from nsched_api.domain.rules import ensure_rules_still_valid
-from nsched_api.domain.wards import bump_config_version, site_codes
+from nsched_api.domain.wards import bump_config_version, lock_config, site_codes
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.ids import uuid7
@@ -207,6 +207,7 @@ def create_shift_type(
     request: Request, scope: WriteScope, key: IdempotencyKey, body: ShiftCreate
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         values = body.model_dump()
         check_with_engine(conn, scope.ward_id, values | {"segments": _segments(body.segments)})
         row = insert_shift_type(conn, scope.tenant_id, scope.ward_id, values)
@@ -234,6 +235,7 @@ def patch_shift_type(
     body: ShiftPatch,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         values = body.model_dump(exclude={"expected_version"}, exclude_unset=True)
         for field, value in values.items():
             if value is None and field not in NULLABLE:
@@ -266,6 +268,7 @@ def archive_shift_type(
     request: Request, scope: WriteScope, key: IdempotencyKey, shift_id: uuid.UUID, body: Expected
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
         row = _update(conn, scope.ward_id, shift_id, body.expected_version, {}, archive=True)
         ensure_rules_still_valid(conn, scope.ward_id)
         bump_config_version(conn, scope.ward_id)

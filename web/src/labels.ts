@@ -1,6 +1,6 @@
 // Nursing-language labels for server values (PRD section 9: no mathematical terms).
 
-import type { Job, RuleEntry, SolveResult } from "./api/types";
+import type { Job, RuleEntry, SolveResult, Stage } from "./api/types";
 
 export const RESULT_TEXT: Record<SolveResult["status"], { text: string; type: "success" | "info" | "warning" | "error" }> = {
   optimal: { text: "已生成合规班表，并已证明在各项目标上最优", type: "success" },
@@ -28,6 +28,12 @@ export const PRIORITY_TEXT: Record<string, string> = {
   normal: "尽量满足（中）",
   low: "尽量满足（低）",
 };
+
+/** One solving stage for the quality tab; a tier that found nothing in time has no bound. */
+export function stageText(s: Stage): string {
+  const bound = s.bound === null ? "理论下限未求出" : `理论下限 ${s.bound}`;
+  return `${PRIORITY_TEXT[s.tier] ?? s.tier}：偏离 ${s.objective}，${bound}${s.optimal ? "（已证明最优）" : ""}`;
+}
 
 export const SOURCE_LEVEL_TEXT: Record<string, string> = {
   national: "国家",

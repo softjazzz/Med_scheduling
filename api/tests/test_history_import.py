@@ -4,15 +4,26 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from conftest import Api, World, assert_problem
 from openpyxl import Workbook
 from wardkit import BASE_RULES, Ward, entry, make_period, small_ward
 
+from nsched_api.routes import history
+
 CYCLE = ["A", "A", "N", "休", "休"]
 FIRST, LAST = date(2026, 9, 1), date(2026, 11, 30)
+
+
+@pytest.fixture(autouse=True)
+def historical_business_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fixed September-November fixture is past at this explicit test clock."""
+    instant = datetime(2026, 12, 1, tzinfo=UTC)
+    monkeypatch.setattr(history, "datetime", SimpleNamespace(now=lambda tz: instant.astimezone(tz)))
 
 
 def history_xlsx(ward: Ward, *, extra_rows: list[list[Any]] | None = None) -> tuple[bytes, dict]:

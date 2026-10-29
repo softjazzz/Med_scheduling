@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, Path, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
@@ -75,6 +76,20 @@ def _overlaps(conn: Conn, ward_id, start: date, end: date) -> list[dict[str, str
     return [{"start": r["start_date"].isoformat(), "end": r["end_date"].isoformat()} for r in rows]
 
 
+def _require_past(end: date, timezone: str) -> None:
+    """Only completed local calendar days may bypass current scheduling rules."""
+    today = datetime.now(ZoneInfo(timezone)).date()
+    if end >= today:
+        raise ApiError(
+            422,
+            "IMPORT_NOT_HISTORY",
+            "文件含今日或未来日期，不能作为历史班表导入",
+            f"按科室时区 {timezone}，历史日期必须早于 {today.isoformat()}；"
+            "待执行班表请在工作台保存草案并通过发布校验",
+            [{"path": "file", "message": f"文件末日 {end.isoformat()} 尚不是历史日期"}],
+        )
+
+
 @router.post("/wards/{ward_id}/history-import/preview")
 def preview(
     scope: ReadScope,
@@ -87,11 +102,12 @@ def preview(
     content = _read(file)
     with db.tx(scope.tenant_id) as conn:
         plan = _plan(conn, scope.ward_id, content, _mapping(mapping), blank_as)
-        overlaps = _overlaps(conn, scope.ward_id, plan.start, plan.end)
         version = conn.execute(
-            "SELECT config_version FROM ward WHERE id = %s", (scope.ward_id,)
+            "SELECT config_version, timezone FROM ward WHERE id = %s", (scope.ward_id,)
         ).fetchone()
-    assert version is not None
+        assert version is not None
+        _require_past(plan.end, version["timezone"])
+        overlaps = _overlaps(conn, scope.ward_id, plan.start, plan.end)
     return plan.summary() | {"overlaps": overlaps, "config_version": version["config_version"]}
 
 
@@ -134,6 +150,9 @@ def commit(
     def operation(conn: Conn) -> tuple[int, Any]:
         check_config_version(conn, scope.ward_id, expected_version)
         plan = _plan(conn, scope.ward_id, content, spellings, blank_as)
+        ward = conn.execute("SELECT timezone FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
+        assert ward is not None
+        _require_past(plan.end, ward["timezone"])
         if plan.unknown:
             raise ApiError(
                 422,
@@ -151,8 +170,6 @@ def commit(
                 "与已有周期重叠",
                 "、".join(f"{o['start']} 至 {o['end']}" for o in overlaps),
             )
-        ward = conn.execute("SELECT timezone FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
-        assert ward is not None
         index = {d: i for i, d in enumerate(plan.days)}
         created = []
         for start, end in plan.months():

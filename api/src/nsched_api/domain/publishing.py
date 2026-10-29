@@ -64,6 +64,51 @@ def check_publishable(conn: Conn, ward_id: uuid.UUID, period: dict[str, Any], ce
         )
 
 
+def check_change_authorization(
+    conn: Conn, period: dict[str, Any], row: dict[str, Any], changes: list[dict[str, Any]]
+) -> None:
+    """Recheck immutable, server-created permission against the publication being replaced."""
+    # New staff/cells have no published assignment to unlock; the ordinary current-rule
+    # validation still applies to them. Deleting an existing assignment is protected.
+    changes = [c for c in changes if c["before"] is not None]
+    if not changes:
+        return
+    authorization = row["change_authorization"]
+    if row["source"] == "repair" and row["job_id"]:
+        job = conn.execute(
+            "SELECT repair FROM solve_job WHERE id = %s AND period_id = %s AND kind = 'repair'",
+            (row["job_id"], period["id"]),
+        ).fetchone()
+        repair = job["repair"] if job else None
+        if repair is not None:
+            authorization = {
+                "base_version": repair["base_version"],
+                "cells": [
+                    {"staff": c["staff"], "date": c["date"]}
+                    for c in changes
+                    if c["date"] >= repair["start_date"]
+                ],
+            }
+    if authorization is not None:
+        if authorization["base_version"] != period["published_version"]:
+            raise ApiError(
+                409,
+                "PUBLICATION_BASE_CHANGED",
+                "候选对应的已发布班表已经变化",
+                "请基于当前已发布班表重新修复，或填写解锁理由另存新版本",
+                current_version=period["published_version"],
+            )
+        allowed = {(c["staff"], c["date"]) for c in authorization["cells"]}
+        if all((c["staff"], c["date"]) in allowed for c in changes):
+            return
+    raise ApiError(
+        422,
+        "PUBLISHED_CHANGE_NOT_AUTHORIZED",
+        "候选没有获得修改这些已发布班次的授权",
+        "请填写解锁理由另存新版本，或基于当前发布版本发起修复、换班",
+    )
+
+
 def publish(
     conn: Conn,
     request: Request,
@@ -84,17 +129,19 @@ def publish(
     if period["published_version"] == version:
         raise ApiError(409, "ALREADY_PUBLISHED", "这个版本已经发布")
     row = load_version(conn, period["id"], version)
+    previous = period["published_version"]
+    changes: list[dict[str, Any]] = []
+    if previous is not None:
+        before = load_version(conn, period["id"], previous)["cells"]
+        changes = changes_between(period["start_date"], before, row["cells"])
+        check_change_authorization(conn, period, row, changes)
     check_publishable(conn, scope.ward_id, period, row["cells"])
     if version != period["roster_version"]:
         assert move_head(conn, period["id"], period["roster_version"], version)
-    previous = period["published_version"]
     if previous is None:
-        changes: list[dict[str, Any]] = []
         notify = sorted(row["cells"])
         kind = "publish"
     else:
-        before = load_version(conn, period["id"], previous)["cells"]
-        changes = changes_between(period["start_date"], before, row["cells"])
         notify = sorted({c["staff"] for c in changes})
         kind = KIND_BY_SOURCE.get(row["source"], "change")
     conn.execute(
@@ -146,7 +193,7 @@ def unlocked_cells(
     for staff, row in sorted(published.items()):
         new = cells.get(staff)
         for i, code in enumerate(row):
-            if new is not None and i < len(new) and new[i] != code:
+            if new is None or i >= len(new) or new[i] != code:
                 out.append((staff, i, code))
     return out
 

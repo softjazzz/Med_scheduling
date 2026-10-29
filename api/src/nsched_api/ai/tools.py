@@ -3,8 +3,8 @@
 Every tool reads or proposes; none writes the rule set, publishes or edits a
 roster (AC-09). Inputs arrive as ``nsched-tool-input/v1`` and are validated
 strictly; outputs are ``nsched-tool-result/v1``. Tool output holds staff codes
-only: free text a person typed (rule names, reasons, quotes) goes through the
-ward's pseudonymizer, and sensitive reasons read "个人原因" (AC-13).
+and descriptions regenerated from structured rules, never stored free-text
+explanations or quotations (S19 AC-05).
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from nsched_api.auth import WardScope
 from nsched_api.db import Conn
 from nsched_api.domain import proposals
 from nsched_api.domain.config import load_shift_types, load_staff
+from nsched_api.domain.privacy import rule_for_model
 from nsched_api.domain.pseudonym import Pseudonymizer, addresses
 from nsched_api.domain.rule_catalog import CATALOG
 from nsched_api.domain.rule_text import describe
@@ -27,7 +28,6 @@ from nsched_api.domain.rules import RuleEntry, head_entries, validate_entries
 
 INPUT_SCHEMA = "nsched-tool-input/v1"
 RESULT_SCHEMA = "nsched-tool-result/v1"
-SENSITIVE_REASON = "个人原因"
 IDENTITY_FIELDS = frozenset(
     {"tenant", "tenant_id", "hospital", "ward", "ward_id", "user", "user_id", "role"}
 )
@@ -88,17 +88,17 @@ def tool(
 def rule_view(ctx: ToolContext, entry: RuleEntry, roles: dict[str, str]) -> dict[str, Any]:
     """A stored rule as the model sees it: codes only, sensitive reasons hidden."""
     meta = entry.meta
-    rule = dict(entry.rule)
-    rule["business_label"] = ctx.pseudo.outbound(str(rule.get("business_label", "")))
-    sensitive = meta.reason_sensitive and bool(meta.reason)
+    projected = rule_for_model(entry.model_dump(mode="json"))
+    rule = projected["rule"]
+    rule["business_label"] = ctx.pseudo.outbound(rule["business_label"])
     return {
         "rule_id": entry.rule.get("id"),
         "rule": rule,
         "description": describe(entry.rule, ctx.names),
         "source_level": meta.source_level,
         "origin": meta.origin,
-        "reason": SENSITIVE_REASON if sensitive else ctx.pseudo.outbound(meta.reason or "") or None,
-        "quote": None if sensitive else ctx.pseudo.outbound(meta.quote or "") or None,
+        "reason": projected["meta"]["reason"],
+        "quote": None,
         "valid_from": meta.valid_from.isoformat() if meta.valid_from else None,
         "valid_until": meta.valid_until.isoformat() if meta.valid_until else None,
         "review_on": meta.review_on.isoformat() if meta.review_on else None,
@@ -235,29 +235,32 @@ def rule_search(ctx: ToolContext, args: RuleSearch) -> list[dict[str, Any]]:
         if args.staff_code and args.staff_code not in selected_ids(entry.rule.get("params")):
             continue
         view = rule_view(ctx, entry, roles)
-        if (
-            args.query
-            and args.query not in f"{view['rule']['business_label']} {view['description']}"
-        ):
+        # The default head is already public-safe; never hydrate private labels for search.
+        public_label = ctx.pseudo.outbound(entry.rule.get("business_label", ""))
+        if args.query and args.query not in f"{public_label} {view['description']}":
             continue
         found.append(view)
     return found[: args.limit]
 
 
 class StaffLookup(ToolInput):
-    alias: str | None = Field(default=None, max_length=40)
+    alias: str | None = Field(default=None, max_length=2000)
     code: str | None = Field(default=None, max_length=16)
     label: str | None = Field(default=None, max_length=32)
 
 
 @tool(
     "staff_lookup",
-    "查人员代号。用户说的称呼不唯一时（显示为〔待确认：小刘〕），用 alias 填称呼"
-    "（如 小刘）列出候选人，再请用户确认是哪一位；也可按代号或层级查。"
+    "查人员代号。用户说的姓名或称呼不唯一时（显示为〔待确认人员：S001、S002〕"
+    "或〔待确认人员组：组代号〕），"
+    "用 alias 填完整候选标记，列出候选人后请用户确认；也可按代号或层级查。"
     "只返回代号、层级和人员池，不返回姓名。",
     StaffLookup,
     {
-        "alias": {"type": "string", "description": "称呼，如 小刘、刘老师"},
+        "alias": {
+            "type": "string",
+            "description": "消息中的完整候选或候选组标记，不拆分、不编造组代号",
+        },
         "code": {"type": "string", "description": "人员代号，如 S005"},
         "label": {"type": "string", "description": "层级或技能，如 N3"},
     },
@@ -265,10 +268,26 @@ class StaffLookup(ToolInput):
 def staff_lookup(ctx: ToolContext, args: StaffLookup) -> list[dict[str, Any]]:
     if not (args.alias or args.code or args.label):
         raise ToolError("TOOL_INPUT_INVALID", "请至少填写 alias、code 或 label 之一")
-    alias = (args.alias or "").removeprefix("〔待确认：").removesuffix("〕").strip()
+    raw_alias = (args.alias or "").strip()
+    candidates: set[str] | frozenset[str] | None = None
+    if raw_alias.startswith("〔待确认人员组："):
+        candidates = ctx.pseudo.candidate_groups.get(raw_alias)
+        if candidates is None:
+            raise ToolError(
+                "STAFF_CANDIDATES_CHANGED", "候选人员已变化或标记无效，请重新预览或指定人员代号"
+            )
+        alias = ""
+    elif raw_alias.startswith("〔待确认人员：") and raw_alias.endswith("〕"):
+        candidates = set(raw_alias.removeprefix("〔待确认人员：").removesuffix("〕").split("、"))
+        alias = ""
+    else:
+        # Compatibility for older explicitly provided addresses; output still contains codes only.
+        alias = raw_alias.removeprefix("〔待确认：").removesuffix("〕")
     found = []
     for s in load_staff(ctx.conn, ctx.scope.ward_id, include_archived=True):
-        if alias and alias not in addresses(s["name"]):
+        if candidates is not None and s["code"] not in candidates:
+            continue
+        if alias and alias not in {s["name"], s["employee_no"], *addresses(s["name"])}:
             continue
         if args.code and s["code"] != args.code:
             continue
@@ -373,7 +392,7 @@ def proposal_status(ctx: ToolContext, args: ProposalStatus) -> list[dict[str, An
     ).fetchone()
     if row is None:
         raise ToolError("PROPOSAL_NOT_FOUND", "没有这个提议")
-    return [proposals.model_view(row, ctx.pseudo)]
+    return [proposals.model_view(row, ctx.pseudo, ctx.names)]
 
 
 # -- the one tool that proposes --------------------------------------------------------------
@@ -429,7 +448,7 @@ def propose_rule_change(ctx: ToolContext, args: ProposeChange) -> list[dict[str,
     except proposals.ProposalError as err:
         raise ToolError(err.code, err.message) from err
     return [
-        proposals.model_view(row, ctx.pseudo)
+        proposals.model_view(row, ctx.pseudo, ctx.names)
         | {"next": "提议已生成，等护士长在卡片上确认；确认前规则不会生效，请告诉护士长去确认。"}
     ]
 

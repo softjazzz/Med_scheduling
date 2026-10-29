@@ -1,48 +1,60 @@
-// Printable roster with a draft watermark (S08 AC-15). All rows, no virtualisation.
+// Printable roster (S08 AC-15). All rows, no virtualisation. Only a published version
+// without hard violations prints without the draft mark, as in the Excel export (S21D).
 
-import { Button, Spin } from "antd";
+import { Button, Result, Spin } from "antd";
 import { useEffect } from "react";
 
 import { api } from "../api/client";
 import type { Period, RosterVersion, ShiftType, Staff } from "../api/types";
-import { useSession, wardPath } from "../context";
+import { useSession } from "../context";
 import { dayLabel } from "../labels";
 import { useLoad } from "../useLoad";
 
-export function PrintView({ periodId, version }: { periodId: string; version: number }) {
+export function PrintView({ wardId, periodId, version }: { wardId?: string; periodId: string; version: number }) {
   const session = useSession();
-  const base = wardPath(session);
-  const periodQ = useLoad(() => api.get<Period>(`${base}/periods/${periodId}`), [base, periodId]);
-  const rosterQ = useLoad(
-    () => api.get<RosterVersion>(`${base}/periods/${periodId}/rosters/${version}`),
-    [base, periodId, version],
-  );
-  const staffQ = useLoad(() => api.get<Staff[]>(`${base}/staff?include_archived=true`), [base]);
-  const shiftsQ = useLoad(() => api.get<ShiftType[]>(`${base}/shift-types`), [base]);
-  const ready = periodQ.data && rosterQ.data && staffQ.data && shiftsQ.data;
+  // The link names its ward, so a new tab whose session defaults to another ward still
+  // reads the right data; the ward name comes from the server's ward list.
+  const ward = wardId ? session.me.wards.find((w) => w.id === wardId) : session.ward;
+  const base = `/wards/${ward?.id ?? ""}`;
+  // A ward outside the session's list is never requested.
+  const get = <T,>(path: string) => (ward ? api.get<T>(base + path) : new Promise<T>(() => undefined));
+  const periodQ = useLoad(() => get<Period>(`/periods/${periodId}`), [base, periodId]);
+  const rosterQ = useLoad(() => get<RosterVersion>(`/periods/${periodId}/rosters/${version}`), [base, periodId, version]);
+  const staffQ = useLoad(() => get<Staff[]>("/staff?include_archived=true"), [base]);
+  const shiftsQ = useLoad(() => get<ShiftType[]>("/shift-types"), [base]);
+  const ready = ward && periodQ.data && rosterQ.data && staffQ.data && shiftsQ.data;
+  const published = !!ready && periodQ.data!.published_version === version && rosterQ.data!.hard_violations === 0;
 
   useEffect(() => {
-    if (ready) document.title = `${session.ward.name} 排班表（草案）`;
-  }, [ready, session.ward.name]);
+    if (ready) document.title = `${ward.name} 排班表（${published ? "已发布" : "草案"}）`;
+  }, [ready, ward, published]);
 
+  if (!ward) return <Result status="403" title="没有这个科室的访问权限" />;
   if (!ready) return <Spin fullscreen />;
   const roster = rosterQ.data!;
+  const period = periodQ.data!;
   const names = new Map(staffQ.data!.map((s) => [s.code, s.name]));
   const colors = new Map(shiftsQ.data!.map((s) => [s.code, s.color]));
-  const holidays = new Set(periodQ.data!.holidays);
+  const holidays = new Set(period.holidays);
+  const reasons = [
+    period.published_version !== version ? "未发布" : null,
+    roster.hard_violations > 0 ? `有 ${roster.hard_violations} 处违规，不可发布` : null,
+  ].filter(Boolean);
   return (
     <div className="print-view">
-      <div className="watermark" aria-hidden>
-        草案
-      </div>
+      {!published && (
+        <div className="watermark" aria-hidden>
+          草案
+        </div>
+      )}
       <div className="print-actions">
         <Button type="primary" onClick={() => window.print()}>
           打印
         </Button>
       </div>
       <h2>
-        {session.ward.name} {periodQ.data!.start_date} 至 {periodQ.data!.end_date} 排班表
-        <span className="draft-note">（草案，未发布{roster.publishable ? "" : "；有违规，不可发布"}）</span>
+        {ward.name} {period.start_date} 至 {period.end_date} 排班表
+        <span className="draft-note">{published ? "（已发布）" : `（草案：${reasons.join("；")}）`}</span>
       </h2>
       <table className="print-table">
         <thead>

@@ -2,3 +2,29 @@
 *.ps1 text eol=crlf
 *.png binary
 *.csv text eol=crlf
+# This frozen batch binds SHA-256 to its original CRLF bytes, not parsed JSON.
+# Preserve those bytes through Git; future S18 writers emit explicit UTF-8/LF.
+/docs/results/s18-stage4-rescreen-20261013/** -text
+# Original legacy CRLF evidence; exact scope is frozen in legacy-artifact-bytes-2026-10-24.json.
+# New results continue to use the default LF policy above.
+/docs/results/s01-benchmark.json -text
+/docs/results/s02-benchmark-200.json -text
+/docs/results/s02-benchmark.json -text
+/docs/results/s18-balanced-30-witness.json -text
+/docs/results/s18-balanced-30.json -text
+/docs/results/s18-ci-pressure-30-witness.json -text
+/docs/results/s18-ci-pressure-30.json -text
+/docs/results/s18-observability-ci-pressure-30-search-0.json -text
+/docs/results/s18-pressure-200-seed-0-t13-combined.json -text
+/docs/results/s18-pressure-200-seed-0-t13-monthly.json -text
+/docs/results/s18-pressure-200-seed-0-t13-rolling.json -text
+/docs/results/s18-pressure-200-seed-0.json -text
+/docs/results/s18-pressure-200-seed-1.json -text
+/docs/results/s18-pressure-200-seed-2.json -text
+/docs/results/s18-pressure-200-seed-3.json -text
+/docs/results/s18-pressure-200-seed-4.json -text
+/docs/results/s18-stage4-build-recovery-200-seed-0.json -text
+/docs/results/s18-stage4-ci-mechanism.json -text
+/docs/results/s18-stage4-screening-manifest.json -text
+/docs/results/s18-supply-audit-200-seed-0.json -text
+/docs/results/s18-stage4-screening/** -text

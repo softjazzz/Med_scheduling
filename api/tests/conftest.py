@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import uuid
@@ -101,7 +102,17 @@ def world(owner: psycopg.Connection) -> World:
 
 @pytest.fixture
 def app(app_dsn: str) -> FastAPI:
-    return create_app(Settings(database_dsn=app_dsn))
+    return create_app(privacy_settings(app_dsn))
+
+
+def privacy_settings(dsn: str, **overrides: Any) -> Settings:
+    """Fresh synthetic keyring per test app; never consume host privacy secrets."""
+    return Settings(
+        database_dsn=dsn,
+        privacy_active_key_id="synthetic-test-key",
+        privacy_keys={"synthetic-test-key": os.urandom(32)},
+        **overrides,
+    )
 
 
 @pytest.fixture

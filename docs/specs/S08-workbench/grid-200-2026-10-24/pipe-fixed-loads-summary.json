@@ -1,0 +1,516 @@
+{
+  "source": "C:/Users/Coldplay/AppData/Local/Temp/nsched-s08-initial-load-final-20261024/initial-load-metrics.json",
+  "source_sha256": "dc011d4128a71ecf21a2f37097cf63ff0c4446a14c6c438f59a704dd2e26e0ff",
+  "planned": 100,
+  "completed": 100,
+  "passed": 100,
+  "failed": 0,
+  "fixture_staff": 200,
+  "viewports_alternated_by_script": [
+    1440,
+    390
+  ],
+  "trials": [
+    {
+      "trial": 1,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 2,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 3,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 4,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 5,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 6,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 7,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 8,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 9,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 10,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 11,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 12,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 13,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 14,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 15,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 16,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 17,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 18,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 19,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 20,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 21,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 22,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 23,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 24,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 25,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 26,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 27,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 28,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 29,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 30,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 31,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 32,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 33,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 34,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 35,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 36,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 37,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 38,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 39,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 40,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 41,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 42,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 43,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 44,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 45,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 46,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 47,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 48,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 49,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 50,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 51,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 52,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 53,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 54,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 55,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 56,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 57,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 58,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 59,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 60,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 61,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 62,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 63,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 64,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 65,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 66,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 67,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 68,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 69,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 70,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 71,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 72,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 73,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 74,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 75,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 76,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 77,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 78,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 79,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 80,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 81,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 82,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 83,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 84,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 85,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 86,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 87,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 88,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 89,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 90,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 91,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 92,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 93,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 94,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 95,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 96,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 97,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 98,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 99,
+      "status": "passed",
+      "validation_response_status": 200
+    },
+    {
+      "trial": 100,
+      "status": "passed",
+      "validation_response_status": 200
+    }
+  ],
+  "stage": "after output-pipe fix; before row memo; diagnostic only, not a substitute for S08 or the full gate"
+}

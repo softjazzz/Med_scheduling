@@ -7,11 +7,20 @@
 //   npm run build && npm run e2e
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { verifyShiftDayOffset } from "./shift-day-offset.mjs";
+import { confirmAssistantMessage, verifyAiPrivacyPreview } from "./ai-privacy-preview.mjs";
+import { verifyGrid200 } from "./grid-200.mjs";
+import { verifyFixtureOutput } from "./fixture-output.mjs";
+import { verifySelectorFidelity } from "./selector-fidelity.mjs";
+import { verifyHolidayStale } from "./holiday-stale.mjs";
+import { verifyUnsavedNavigation } from "./unsaved-navigation.mjs";
+import { verifyPrintExport } from "./print-export.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -26,6 +35,9 @@ const env = {
   ...process.env,
   UV_PROJECT_ENVIRONMENT: process.env.UV_PROJECT_ENVIRONMENT ?? path.join(localAppData, "nsched", "venv-api"),
   PYTHONUTF8: "1",
+  // Isolated synthetic test key, never a developer/production key.
+  NSCHED_PRIVACY_ACTIVE_KEY_ID: "browser-test",
+  NSCHED_PRIVACY_KEYS_JSON: JSON.stringify({ "browser-test": randomBytes(32).toString("base64") }),
 };
 
 const children = [];
@@ -51,11 +63,12 @@ function freePort() {
   });
 }
 
-function start(args, extraEnv = {}) {
+function start(args, extraEnv = {}, captureStdout = false) {
   const child = spawn(uv, ["run", "--project", "api", ...args], {
     cwd: repo,
     env: { ...env, ...extraEnv },
-    stdio: ["pipe", "pipe", "pipe"],
+    // Only the environment's first line is a protocol; API/worker output is not.
+    stdio: ["pipe", captureStdout ? "pipe" : "ignore", "pipe"],
   });
   children.push(child);
   child.stderr.on("data", (d) => process.env.E2E_VERBOSE && process.stderr.write(d));
@@ -97,9 +110,48 @@ function killTree(child) {
 const btn = (page, name) =>
   page.getByRole("button", { name: new RegExp(name.split("").join("\\s*")) });
 
+// Wait until an element has no running animations and keeps the same position for
+// consecutive frames, so a click lands where the element finally rests (as in
+// selector-fidelity.mjs).
+async function settle(locator, what) {
+  const still = await locator.evaluate(async (element) => {
+    await Promise.all(element.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)));
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    let last = JSON.stringify(element.getBoundingClientRect());
+    for (let i = 0; i < 30; i += 1) {
+      await frame();
+      const now = JSON.stringify(element.getBoundingClientRect());
+      if (now === last) return true;
+      last = now;
+    }
+    return false;
+  });
+  if (!still) throw new Error(`${what} kept moving and never settled`);
+}
+
 async function pickOption(page, combo, text) {
+  // Scrolling while the dropdown is still positioning can move the option away from a
+  // pending click; an ignored click then fails much later with a misleading message.
+  await combo.scrollIntoViewIfNeeded();
+  await settle(combo, "select field");
   await combo.click();
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: text }).first().click();
+  const dropdown = page.locator(".ant-select-dropdown:visible").last();
+  await dropdown.waitFor();
+  const option = dropdown.locator(".ant-select-item-option", { hasText: text }).first();
+  await option.scrollIntoViewIfNeeded();
+  await settle(dropdown, "select dropdown");
+  await settle(option, `select option “${text}”`);
+  const wasSelected = await option.evaluate((element) => element.classList.contains("ant-select-item-option-selected"));
+  await option.click();
+  // One click, no retry. A single select closes once the click registered; a multiple
+  // select stays open and must show the option toggled.
+  const state = wasSelected ? ":not(.ant-select-item-option-selected)" : ".ant-select-item-option-selected";
+  await Promise.any([
+    page.locator(`.ant-select-dropdown:visible .ant-select-item-option${state}`, { hasText: text }).first().waitFor({ timeout: 3000 }),
+    page.locator(".ant-select-dropdown:visible").first().waitFor({ state: "hidden", timeout: 3000 }),
+  ]).catch(() => {
+    throw new Error(`select option “${text}” was clicked but the choice did not take effect`);
+  });
   // Multiple selects keep their dropdown open. Tab would toggle the highlighted option,
   // so close it by clicking a neutral spot (the modal title, or the page header).
   if (await page.locator(".ant-select-dropdown:visible").count()) {
@@ -116,7 +168,7 @@ async function main() {
   mkdirSync(out, { recursive: true });
 
   step = "environment";
-  const envProc = start(["python", "tools/dev/e2e_env.py", out]);
+  const envProc = start(["python", "tools/dev/e2e_env.py", out], {}, true);
   const info = JSON.parse(await firstLine(envProc));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -128,6 +180,11 @@ async function main() {
   start(["python", "-m", "nsched_api.worker"], { NSCHED_DATABASE_DSN: info.dsn });
   await waitFor(`${baseUrl}/api/v1/me`, 60000);
   log(`API on ${baseUrl}`);
+
+  step = "fixture-output";
+  for (const description of await verifyFixtureOutput({ baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+    check(true, description);
+  }
 
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const consoleErrors = [];
@@ -328,7 +385,7 @@ async function main() {
     await page.getByText("导入乙").waitFor();
     check(true, "import commits after a clean preview");
     await page.goto(`${baseUrl}/#/workbench`);
-    await page.getByText("规则、人员或请假已变化").waitFor();
+    await page.getByText("规则、人员、请假或节假日已变化").waitFor();
     await page.locator(".grid-scroll").evaluate((el) => el.scrollTo(0, el.scrollHeight));
     const newRow = page.locator(".grid-row", { has: page.locator(".grid-name", { hasText: "导入乙" }) });
     await newRow.waitFor();
@@ -371,6 +428,10 @@ async function main() {
     await btn(page, "保存").click();
     await page.locator(".ant-table-row", { hasText: "两头班（上午下午）" }).waitFor();
     check(true, "shift renamed");
+
+    for (const description of await verifyShiftDayOffset({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+      check(true, description);
+    }
 
     expectedFailures.push("422 /api/v1/wards/");
     expectedConsole.push("422");
@@ -654,6 +715,8 @@ async function main() {
       })
     ).json();
     const weekend = restored.rules.find((r) => r.rule.business_label === "周末白班至少 2 人");
+    const privateMemoId = restored.rules.find((r) => r.rule.business_label === "合成护士05 暂不上夜班")?.rule.id;
+    check(typeof privateMemoId === "string", "restored private rule retains its public identity");
     check(
       weekend?.rule.params.min === 2 && restored.note.startsWith("恢复到第"),
       "restoring an old version brings back its rules as a new version",
@@ -749,7 +812,7 @@ async function main() {
     );
     await btn(page, "确认导入").click();
     await page.getByText(/已导入 30 人、6 个月的历史班表/).waitFor();
-    const imported = await api(`/statistics?from=2026-06-01&to=2026-11-30`);
+    const imported = await api(`/statistics?from=2025-06-01&to=2025-11-30`);
     check(imported.periods.length === 6 && imported.periods.every((p) => p.published), "six published history periods count in statistics");
 
     const patternItem = (kind) => page.locator(".patterns .ant-list-item", { has: page.locator(".ant-tag", { hasText: kind }) });
@@ -780,12 +843,12 @@ async function main() {
 
     // -- AI assistant with the fake bridge (S05 AC-21) ---------------------------------------------
     step = "assistant";
+    for (const description of await verifyAiPrivacyPreview({ page, baseUrl })) check(true, description);
     await page.goto(`${baseUrl}/#/assistant`);
-    const chat = page.getByRole("textbox", { name: "消息" });
-    const say = async (text) => {
-      await chat.fill(text);
-      await btn(page, "发送").click();
-    };
+    // The preview acceptance already created a conversation and a decided
+    // proposal. Exercise the older conversation flow in its own visible session.
+    await page.getByRole("button", { name: /新对话/ }).click();
+    const say = (text) => confirmAssistantMessage(page, text);
     const cardFor = (text) => page.locator(".proposal-card", { hasText: text });
     await say("合成护士05 下个月起不上夜班");
     await page.locator(".msg-user", { hasText: "合成护士05（S005）" }).waitFor();
@@ -815,7 +878,7 @@ async function main() {
     await modEditor.getByRole("textbox", { name: "规则名称" }).fill("合成护士06 暂不上夜班（护士长改过）");
     await page.getByRole("button", { name: "修改后确认" }).last().click();
     await page.getByText(/已确认，规则集更新到第 \d+ 版/).last().waitFor();
-    await aiSecond.getByText("修改后确认").first().waitFor();
+    await cardFor("合成护士06 暂不上夜班（护士长改过）").getByText("修改后确认").first().waitFor();
     const afterModify = await api("/rule-set");
     check(
       afterModify.rules.some((r) => r.rule.business_label === "合成护士06 暂不上夜班（护士长改过）"),
@@ -826,6 +889,8 @@ async function main() {
     const aiThird = cardFor("新增规则：合成护士07 不上夜班");
     await aiThird.waitFor();
     await aiThird.getByRole("button", { name: /^拒\s*绝$/ }).click();
+    check(await page.getByRole("textbox", { name: "拒绝理由" }).getAttribute("placeholder")
+      === "私密拒绝理由（可选，仅业务侧留存）", "rejection reason is clearly identified as private and not sent to the model");
     await page.getByRole("textbox", { name: "拒绝理由" }).fill("本人已调岗");
     await page.locator(".ant-modal").getByRole("button", { name: /^拒\s*绝$/ }).click();
     await aiThird.getByText("已拒绝").waitFor();
@@ -868,8 +933,7 @@ async function main() {
     }
     await mobile.goto(`${baseUrl}/#/assistant`);
     await mobile.getByRole("combobox", { name: "选择对话" }).waitFor();
-    await mobile.getByRole("textbox", { name: "消息" }).fill("你好");
-    await btn(mobile, "发送").click();
+    await confirmAssistantMessage(mobile, "你好");
     await mobile.locator(".msg-assistant", { hasText: "收到：你好" }).waitFor();
     const chatOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     check(chatOverflow <= 1, `assistant chat works on a 390px screen (${chatOverflow}px)`);
@@ -913,9 +977,12 @@ async function main() {
     await nursePage.goto(`${baseUrl}/#/rules`);
     await nursePage.getByText(/^安全覆盖（/).waitFor();
     check((await btn(nursePage, "新增规则").count()) === 0, "nurse sees no rule editing");
-    const nurseMemo = nursePage.locator(".ant-table-row", { hasText: "合成护士05 暂不上夜班" });
+    const nurseMemo = nursePage.locator(`.ant-table-row[data-row-key="${privateMemoId}"]`);
     await nurseMemo.getByText("个人原因").waitFor();
     check((await nurseMemo.getByText("本人申请").count()) === 0, "nurse sees a private reason as 个人原因");
+    const publicMemoText = await nurseMemo.innerText();
+    check(!publicMemoText.includes("合成护士05 暂不上夜班") && !publicMemoText.includes("05 这个月先别排夜班"),
+      "nurse sees neither the private rule label nor its original quote");
     await nursePage.goto(`${baseUrl}/#/shifts`);
     await nursePage.locator(".ant-table-row").first().waitFor();
     check((await btn(nursePage, "新增班种").count()) === 0, "nurse cannot edit shift types");
@@ -930,6 +997,39 @@ async function main() {
       "nurse can see proposals but cannot chat or decide",
     );
     await nurseCtx.close();
+
+    step = "selector-fidelity";
+    for (const description of await verifySelectorFidelity({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+      check(true, description);
+    }
+
+    // S08 AC-09: isolated API-imported 30/200-person manual grids, no solve job.
+    step = "grid-200";
+    for (const description of await verifyGrid200({ page, baseUrl, grid: info.grid, fixtures: info.fixtures })) {
+      check(true, description);
+    }
+
+    // S21C: a changed holiday set marks the saved roster as needing regeneration.
+    step = "holiday-stale";
+    for (const description of await verifyHolidayStale({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+      check(true, description);
+    }
+
+    // S21B: unsaved workbench edits survive every navigation path until confirmed.
+    step = "unsaved-navigation";
+    for (const description of await verifyUnsavedNavigation({
+      page, baseUrl, wardId: info.ward, token: info.head_nurse_token, multiward: info.multiward,
+    })) {
+      check(true, description);
+    }
+
+    // S21D: print status, ward-bound print links and Excel file names.
+    step = "print-export";
+    for (const description of await verifyPrintExport({
+      page, baseUrl, wardId: info.ward, token: info.head_nurse_token, grid: info.grid, multiward: info.multiward,
+    })) {
+      check(true, description);
+    }
 
     // -- global checks ---------------------------------------------------------------------------
     step = "global";
