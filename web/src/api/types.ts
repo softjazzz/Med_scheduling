@@ -221,6 +221,8 @@ export interface SolveResult {
 export interface Job {
   id: string;
   period_id: string;
+  kind: "generate" | "repair";
+  repair: RepairContext | null;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   attempts: number;
   cancel_requested: boolean;
@@ -228,6 +230,19 @@ export interface Job {
   elapsed_s: number | null;
   error: string | null;
   result: SolveResult | null;
+  diff?: RepairDiff | null;
+}
+
+export interface RepairContext {
+  staff: string;
+  start_date: string;
+  end_date: string;
+  base_version: number;
+}
+
+export interface RepairDiff extends Diff {
+  from: number;
+  to: number;
 }
 
 export interface VersionSummary {
@@ -276,6 +291,23 @@ export interface Diff {
   changed_cells: number;
   changed_people: number;
   changes: { staff: string; date: string; before: string | null; after: string | null }[];
+}
+
+export interface CoverCandidate {
+  staff: string;
+  current: string | null;
+  remaining_minutes: number | null;
+  nights: number;
+}
+
+export interface CoverCandidatesResponse {
+  version: number;
+  date: string;
+  shift_code: string;
+  absent: string;
+  candidates: CoverCandidate[];
+  unsuitable: number;
+  unsuitable_examples: { staff: string; reasons: string[] }[];
 }
 
 export interface StaffStats {

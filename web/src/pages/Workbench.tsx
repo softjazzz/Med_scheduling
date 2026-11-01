@@ -27,6 +27,7 @@ import type {
   VersionSummary,
 } from "../api/types";
 import { InsightTabs } from "../components/InsightTabs";
+import { AbsenceWorkbench } from "../components/AbsenceWorkbench";
 import { PeriodModal } from "../components/PeriodModal";
 import { JobProgress, JobResult } from "../components/ResultPanel";
 import { type GridRow, RosterGrid } from "../components/RosterGrid";
@@ -99,6 +100,7 @@ export function Workbench() {
   const [tab, setTab] = useState("violations");
   const [periodModal, setPeriodModal] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [absenceDirty, setAbsenceDirty] = useState(false);
 
   const shifts = useMemo(() => new Map((shiftsQ.data ?? []).map((s) => [s.code, s])), [shiftsQ.data]);
   // Active staff missing from a version (e.g. added after it was generated) get empty rows,
@@ -133,8 +135,10 @@ export function Workbench() {
     api
       .get<Job[]>(`${pbase}/solve-jobs`)
       .then((jobs) => {
-        const latest = jobs[0];
-        if (latest && (latest.status === "queued" || latest.status === "running")) setJob(latest);
+        const latest = jobs.find(
+          (item) => item.kind === "generate" && (item.status === "queued" || item.status === "running"),
+        );
+        if (latest) setJob(latest);
       })
       .catch(() => undefined);
     // reset only when the period itself changes
@@ -220,16 +224,16 @@ export function Workbench() {
     return () => clearInterval(timer);
   }, [active, job, base, reloadPeriods, loadVersions]);
 
+  const dirty = !!draft?.dirty || absenceDirty;
   useEffect(() => {
-    if (!draft?.dirty) return;
+    if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [draft?.dirty]);
+  }, [dirty]);
 
   // Menu, hash, history and ward changes ask through the session before discarding (S21B).
   const { setUnsaved, confirmLeave } = session;
-  const dirty = !!draft?.dirty;
   useEffect(() => {
     setUnsaved(dirty);
     return () => setUnsaved(false);
@@ -346,6 +350,20 @@ export function Workbench() {
       } else message.error(errorText(err));
     }
   };
+
+  const refreshAfterRepair = useCallback(async () => {
+    await reloadPeriods();
+    await loadVersions();
+  }, [reloadPeriods, loadVersions]);
+
+  const finishRepairPublication = useCallback(
+    async (version: number) => {
+      await reloadPeriods();
+      await loadVersions();
+      setViewing(version);
+    },
+    [reloadPeriods, loadVersions, setViewing],
+  );
 
   const adopt = async (version: number) => {
     if (!pbase || !period) return;
@@ -506,6 +524,19 @@ export function Workbench() {
               {period.roster_version ? "重新生成" : "生成班表"}
             </Button>
           </Tooltip>
+        )}
+        {canWrite && period && period.published_version !== null && rosterReady && (
+          <AbsenceWorkbench
+            key={period.id}
+            period={period}
+            base={base}
+            pbase={pbase!}
+            staff={staffQ.data ?? []}
+            shifts={shiftsQ.data ?? []}
+            onDirtyChange={setAbsenceDirty}
+            onRepairFinished={refreshAfterRepair}
+            onPublished={finishRepairPublication}
+          />
         )}
       </div>
 

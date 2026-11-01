@@ -1,10 +1,20 @@
 # 交接文档
 
+> **2026-10-29 B 与 main 对齐（优先于下方所有记录）：** PR 1（合并提交 `e9edfbb`，含 A 组）和 S23 的 PR 2（合并提交 `2120856`）都已合入 main。B 分支 `codex/absence-workbench-integration` 已把最新 main 合进来：只有本文件和规格索引两个文档冲突，双方内容都保留了。合并结果以受控提交说明里的完整门禁为准，之后对 main 开 PR，先不合并。下方"未合并""不推送"等字样是当时的状态。
+
 > **2026-10-28 S23 升级预检与合成恢复演练（优先于下方所有记录）：** 在本地分支 `codex/upgrade-preflight-recovery`（基于 A 分支 `ed75cec`）上，Codex 起草规格并完成前 5 项测试，Claude 接手完成其余部分，见 [S23 完成报告](specs/S23-upgrade-preflight-recovery/report.md) 和[运维说明](operations/upgrade-preflight.md)。
 > - **预检**：`python -m nsched_api.upgrade_preflight`。只读，拦截下列情况：其他连接、活动作业、未知 schema、待维护的旧明文、未分类副本、打不开的密文、未确认的发送。
 > - **演练**：`tools/dev/upgrade_rehearsal.py`。只在临时实例上用合成数据运行：升级、维护、备份恢复、四项降级拒绝、发送恢复。
 > - **结论边界**：这些只是合成数据下的证明，`production_ready` 永远是 false，不代表真实实例已经完成维护或演练。
 > - **提交**：完整门禁以受控提交说明为准。不推送、不合并。
+
+> **2026-10-28 A/B已获授权推送（优先于下方“不推送”记录）：** 用户明确要求推送两个分支、B保持独立且暂不合并。A的`codex/s21-consistency-remediation`已推送至`ed75cece0dd756b5249067199b7155425bd20d96`；B的`codex/absence-workbench-integration`已创建远程分支，首批推送`bf1de9a560f5eae3500222ef37fe9201b2f2ce33`，随后本次仅Markdown的推送状态补记也推到B（最新HEAD以本记录所在受控docs提交/远程分支为准）。两者已设跟踪；main仍`a98c874`，没有合并、改写历史或新建PR。当前目录保持B分支；评审B增量仍以A分支为基线。代码未变，不重跑全量；原完整验收及边界继续有效。见[推送记录与下一步建议](stage-reports/2026-10-28-ab-push.md)。
+
+> **2026-10-28 A/B最终交回（优先于下方过程状态）：** A代码`4614fd0`（默认完整门禁）及证据`ed75cec`（docs）在PR1分支；B代码`8e6c617187669ec2ccfdf76ccc5eafaec8ecb5b7`只在新本地分支`codex/absence-workbench-integration`。当前主目录在B分支，B完整门禁engine625/API517（另1项perf_200按配置排除）/Web8+447/harness8全部通过，S22为16场景63项，整轮1549.21秒。首次B门禁主动中止不计通过，补活动作业保护和预算文案后从头检查，完整记录见[S22报告](specs/S22-absence-workbench/report.md)。A/B原子树暂存交付保留且索引未变，API环境各已复位到对应目录，没有本轮后台测试或3000监听。PR1分支仍停ed75cec、不含B；B依赖未合并的PR1，增量评审以ed75cec/PR1为基线。最终事实补记只用docs模式，不重跑全量；没有推送、开新PR或合并。真实模型、旧数据维护、S06/S09/S11/S12边界不变。
+
+> **2026-10-28 S22最终冻结准备：** 首轮B全门禁主动中止以补“活动作业基线变化时不能隐藏作业”的交叉保护，未创建提交；中止日志/原因见[S22报告](specs/S22-absence-workbench/report.md)。该项独立红→绿4项、原AC-05预算文案独立红→绿3项及构建通过，最终注册16个隔离case。此前15case/58项是旧一轮专项，不冒充最终结果；现在从头重验最终全门禁，结束后补实际结果。PR1仍为ed75cec，A已完整通过；B仍只在独立功能分支，全部未推送、不合并。
+
+> **2026-10-27 B 组独立集成进行中：** 当前目录切到新本地分支 `codex/absence-workbench-integration`（基于A的证据提交`ed75cec`），仅此分支接入S22缺岗修复界面；**PR1分支仍停在ed75cec，不含S22**。B原补丁已核对归属/摘要并预检应用；集成中对当前头CAS、被拒候选重新开始、历史候选误恢复、晚到预览4项分别拿到公开入口红灯后修正。见[S22报告](specs/S22-absence-workbench/report.md)和[计划](plans/2026-10-27-s22-integration.md)。S22独立case套件已串行接入run.mjs，专项/最终全量状态以报告末节和后续受控提交为准，不预填通过；不推送、不开PR、不合并。A、B子树原暂存补丁保留，不删除或改写它们。
 
 > **2026-10-27 A 组完成收口：** `4614fd03ffc0300bb580ba49c940a0c370aa4ec2` 已通过默认受控完整门禁并提交：engine625、API517（perf_200另1项按配置排除）、Web单元8／浏览器384、harness8，整轮1680.02秒。两棵子树在门禁期间未变；主目录提交后干净，无本轮测试进程。详见[实际证据](specs/S19-audit-safety-repairs/ai-send-2026-10-27.md#最终执行结果)。下段“门禁待运行”是启动前记录。A 属于当前PR1；B已交回独立S22补丁，仍未混入PR1，后续必须在独立功能集成分支处理。第3/4/7项及真实模型／部署事项仍待办，不推送、不合并。事实补记用docs模式，完整代码依据是4614fd0的full门禁。
 
