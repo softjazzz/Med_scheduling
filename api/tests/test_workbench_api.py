@@ -73,6 +73,43 @@ def test_instant_validation(app: FastAPI, head: Api, world: World) -> None:
     )
 
 
+def test_validation_returns_server_totals(app: FastAPI, head: Api, world: World) -> None:
+    """S24 AC-01, AC-02: per-day head counts and per-person totals come from the server."""
+    ward, base, roster = generated(app, head, world)
+    shifts = head.get(f"{ward.base}/shift-types").json()
+    work = {s["code"] for s in shifts if s["state"] == "work"}
+    rest = {s["code"] for s in shifts if s["state"] != "work"}
+    assert work and rest
+
+    def expected_counts(cells: dict[str, list[str]]) -> dict[str, dict[str, int]]:
+        return {
+            day: {code: sum(1 for row in cells.values() if row[i] == code) for code in work}
+            for i, day in enumerate(roster["dates"])
+        }
+
+    body = head.post(base + "/rosters/validate", {"base_version": 1, "cells": roster["cells"]})
+    assert body.status_code == 200, body.text
+    totals = body.json()
+    assert totals["day_counts"] == expected_counts(roster["cells"])
+
+    quality = head.get(base + "/rosters/1/quality").json()["staff"]
+    assert totals["staff_totals"] == {
+        code: {"nights": s["nights"], "paid_minutes": s["paid_minutes"]}
+        for code, s in quality.items()
+    }
+
+    # an unsaved edit is reflected at once
+    i, nights = night_day(roster)
+    cells = without_nights(roster, i)
+    edited = head.post(base + "/rosters/validate", {"base_version": 1, "cells": cells}).json()
+    day = roster["dates"][i]
+    assert edited["day_counts"][day]["N"] == 0
+    assert edited["day_counts"] == expected_counts(cells)
+    who = nights[0]
+    assert edited["staff_totals"][who]["nights"] == totals["staff_totals"][who]["nights"] - 1
+    assert edited["staff_totals"][who]["paid_minutes"] < totals["staff_totals"][who]["paid_minutes"]
+
+
 def test_manual_versions_record_sources_and_locks(app: FastAPI, head: Api, world: World):
     """AC-02."""
     ward, base, roster = generated(app, head, world)

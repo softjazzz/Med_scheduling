@@ -7,13 +7,15 @@ from collections.abc import Mapping
 from datetime import date, timedelta
 
 from nsched_engine.check import evaluate
+from nsched_engine.index import ProblemIndex
 from nsched_engine.problem.validate import ValidatedProblem
+from nsched_engine.selectors import horizon_dates
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from nsched_api.domain.diagnosis import STRUCTURAL_REASONS
-from nsched_api.domain.quality import violation_out
+from nsched_api.domain.quality import staff_stats, violation_out
 
 MAX_VIOLATIONS = 500
 WEEKDAYS = "一二三四五六日"
@@ -32,7 +34,11 @@ def _span(dates: tuple[date, ...]) -> list[date]:
 
 
 def validation(problem: ValidatedProblem, roster: Mapping[tuple[str, date], str]) -> dict:
-    """Hard violations with per-cell and per-day marks; soft measures (S08 AC-01)."""
+    """Hard violations with per-cell and per-day marks; soft measures (S08 AC-01).
+
+    Also each work shift's head count per day and each person's nights and paid
+    minutes, taken from the quality report's own figures (S24 AC-01, AC-02).
+    """
     evaluation = evaluate(problem, roster)
     labels = rule_labels(problem)
     horizon = (problem.horizon.start, problem.horizon.end)
@@ -54,12 +60,29 @@ def validation(problem: ValidatedProblem, roster: Mapping[tuple[str, date], str]
             if label not in target:
                 target.append(label)
     soft = {r.id: evaluation.measures.get(r.id, 0) for r in problem.rules if r.priority != "hard"}
+    index = ProblemIndex.build(problem)
+    staff = [m.id for m in problem.staff]
+    work = sorted(index.work_codes)
+    day_counts = {
+        day.isoformat(): {
+            code: sum(1 for s in staff if roster.get((s, day)) == code) for code in work
+        }
+        for day in horizon_dates(problem.horizon)
+    }
+    # A draft may hold codes that are not shift types (flagged above); they add nothing.
+    known = {key: code for key, code in roster.items() if code in index.shifts}
+    totals = {
+        sid: {"nights": s["nights"], "paid_minutes": s["paid_minutes"]}
+        for sid, s in staff_stats(problem, known, index).items()
+    }
     return {
         "hard_violations": len(evaluation.violations),
         "violations": out[:MAX_VIOLATIONS],
         "cell_marks": cell_marks,
         "day_marks": day_marks,
         "soft_measures": soft,
+        "day_counts": day_counts,
+        "staff_totals": totals,
     }
 
 

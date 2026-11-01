@@ -154,11 +154,17 @@ export function RuleEditor(props: EditorProps) {
   const [check, setCheck] = useState<RuleCheck | null>(null);
   const [saving, setSaving] = useState(false);
   const seq = useRef(0);
+  // S24 AC-05: a rule started from scratch shows no errors until the head nurse
+  // changes something or tries to save. Edited or suggested rules show them at once.
+  const pristine = useRef<Draft | null>(null);
+  const [started, setStarted] = useState(true);
 
   // initialise on open
   useEffect(() => {
     if (!props.open) return;
     setCheck(null);
+    setStarted(true);
+    pristine.current = null;
     const source = props.editing ?? props.initial ?? null;
     if (source) {
       const type = typeOf(source, props.catalog);
@@ -205,9 +211,18 @@ export function RuleEditor(props: EditorProps) {
     return () => clearTimeout(timer);
   }, [draft, entries, props.base]);
 
+  // a new rule counts as started once its draft differs from where it began
+  useEffect(() => {
+    if (!started && draft && pristine.current && JSON.stringify(draft) !== JSON.stringify(pristine.current)) setStarted(true);
+  }, [draft, started]);
+
   const issues = (field: string, kind: "errors" | "warnings") =>
-    (check?.[kind] ?? []).filter((i) => issueField(i, index) === field && i.path.startsWith(`rules[${index}]`));
-  const general = (check?.errors ?? []).filter((i) => i.path.startsWith(`rules[${index}]`) && issueField(i, index) === "");
+    started
+      ? (check?.[kind] ?? []).filter((i) => issueField(i, index) === field && i.path.startsWith(`rules[${index}]`))
+      : [];
+  const general = started
+    ? (check?.errors ?? []).filter((i) => i.path.startsWith(`rules[${index}]`) && issueField(i, index) === "")
+    : [];
   const otherRules = (check?.errors ?? []).filter((i) => !i.path.startsWith(`rules[${index}]`));
   const description = check?.descriptions[index];
 
@@ -222,6 +237,7 @@ export function RuleEditor(props: EditorProps) {
 
   const save = async () => {
     if (!draft) return;
+    setStarted(true);
     if (!draft.label.trim()) {
       message.warning("请填写规则名称");
       return;
@@ -378,8 +394,8 @@ export function RuleEditor(props: EditorProps) {
     };
   };
 
-  const chooseType = (type: RuleType) =>
-    setDraft({
+  const chooseType = (type: RuleType) => {
+    const fresh: Draft = {
       id: newId(),
       type,
       label: "",
@@ -389,7 +405,11 @@ export function RuleEditor(props: EditorProps) {
       reason: "",
       params: structuredClone(type.defaults),
       ...memoOf(undefined),
-    });
+    };
+    pristine.current = fresh;
+    setStarted(false);
+    setDraft(fresh);
+  };
 
   return (
     <Modal
@@ -430,7 +450,7 @@ export function RuleEditor(props: EditorProps) {
       ) : (
         <Form layout="vertical">
           <Alert
-            type={check && !check.valid ? "error" : "info"}
+            type={check && !check.valid && started ? "error" : "info"}
             className="mb"
             showIcon
             title={description ?? "正在生成规则说明…"}

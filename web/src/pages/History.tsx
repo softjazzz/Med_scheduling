@@ -156,6 +156,7 @@ export function History() {
                   className="mb"
                   rowKey="value"
                   pagination={false}
+                  scroll={{ x: true }}
                   dataSource={preview.unknown_values}
                   columns={[
                     { title: "表中的写法", dataIndex: "value" },

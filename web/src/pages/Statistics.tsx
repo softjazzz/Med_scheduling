@@ -258,7 +258,7 @@ export function Statistics() {
               size="small"
               rowKey="code"
               pagination={false}
-              scroll={{ y: 360 }}
+              scroll={{ x: "max-content", y: 360 }}
               dataSource={(staffQ.data ?? []).filter((s) => !s.archived)}
               columns={[
                 { title: "姓名", render: (_, s) => `${s.name}（${s.code}）` },

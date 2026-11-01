@@ -22,6 +22,7 @@ import { verifyHolidayStale } from "./holiday-stale.mjs";
 import { verifyUnsavedNavigation } from "./unsaved-navigation.mjs";
 import { verifyPrintExport } from "./print-export.mjs";
 import { runAbsenceSuite } from "./absence-workbench.mjs";
+import { verifyS24Usability } from "./s24-usability.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1029,6 +1030,12 @@ async function main() {
     for (const description of await verifyPrintExport({
       page, baseUrl, wardId: info.ward, token: info.head_nurse_token, grid: info.grid, multiward: info.multiward,
     })) {
+      check(true, description);
+    }
+
+    // S24: server totals on the grid, readable tables at 390px, rule form opens clean.
+    step = "s24-usability";
+    for (const description of await verifyS24Usability({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
       check(true, description);
     }
 

@@ -75,7 +75,7 @@ def _targets(problem: ValidatedProblem, index: ProblemIndex) -> dict[str, int]:
     return targets
 
 
-def _staff_stats(
+def staff_stats(
     problem: ValidatedProblem, roster: Roster, index: ProblemIndex
 ) -> dict[str, dict[str, Any]]:
     days = horizon_dates(problem.horizon)
@@ -159,7 +159,7 @@ def quality_report(
 ) -> dict[str, Any]:
     index = ProblemIndex.build(problem)
     evaluation = evaluate(problem, roster)
-    stats = _staff_stats(problem, roster, index)
+    stats = staff_stats(problem, roster, index)
     group = sorted(
         s.id for s in problem.staff if "rotating" in s.pools and index.can_work_all_horizon(s.id)
     )

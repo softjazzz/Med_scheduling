@@ -195,6 +195,7 @@ export function Rules() {
                   columns={[
                     {
                       title: "规则",
+                      className: "wrap-cell",
                       render: (_, r) => (
                         <div>
                           <div>{r.rule.business_label}</div>
