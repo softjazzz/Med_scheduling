@@ -1,5 +1,10 @@
 # 交接文档
 
+> **2026-10-31 三个 PR 都已合入 main（优先于下方所有记录）：** main 现在是 `6297368`。
+> - 依次合入的是：PR 1（S18–S21、S19/S20、300 秒预算、A 组发送加固，合并提交 `e9edfbb`）、PR 2（S23，`2120856`）、PR 3（S22 缺岗修复工作台，`6297368`）。每个 PR 合并前都由 Claude 独立审查过，并由用户明确同意合并。
+> - PR 3 的审查发现 4 个低优先级小问题，记录在[审查记录](stage-reports/2026-10-31-pr3-review.md)，暂不修。
+> - 下方"未合并""不推送"等字样是当时的状态。
+
 > **2026-10-29 B 与 main 对齐（优先于下方所有记录）：** PR 1（合并提交 `e9edfbb`，含 A 组）和 S23 的 PR 2（合并提交 `2120856`）都已合入 main。B 分支 `codex/absence-workbench-integration` 已把最新 main 合进来：只有本文件和规格索引两个文档冲突，双方内容都保留了。合并结果以受控提交说明里的完整门禁为准，之后对 main 开 PR，先不合并。下方"未合并""不推送"等字样是当时的状态。
 
 > **2026-10-28 S23 升级预检与合成恢复演练（优先于下方所有记录）：** 在本地分支 `codex/upgrade-preflight-recovery`（基于 A 分支 `ed75cec`）上，Codex 起草规格并完成前 5 项测试，Claude 接手完成其余部分，见 [S23 完成报告](specs/S23-upgrade-preflight-recovery/report.md) 和[运维说明](operations/upgrade-preflight.md)。
