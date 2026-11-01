@@ -22,7 +22,7 @@ export function installPaintProbe({ apiRoot, periodId, count }) {
     const grid = document.querySelector(".grid-scroll");
     if (!grid) return;
     probe.maxRows = Math.max(probe.maxRows, grid.querySelectorAll(".grid-row").length);
-    if (probe.initial || scheduled || grid.getAttribute("aria-rowcount") !== String(count + 1)) return;
+    if (probe.initial || scheduled || grid.getAttribute("data-staff-rows") !== String(count)) return;
     const ends = expectedPaths.map((pathname) => {
       const entries = performance.getEntriesByType("resource").filter((entry) => new URL(entry.name).pathname === pathname);
       return Math.max(0, ...entries.map((entry) => entry.responseEnd));
@@ -192,7 +192,7 @@ export async function verifyGrid200({ page, baseUrl, grid, fixtures }) {
         await candidate.goto(baseUrl);
         await candidate.getByPlaceholder("nst_...").fill(grid.token);
         await candidate.getByRole("button", { name: /^登\s*录$/ }).click();
-        const pane = candidate.locator(`.grid-scroll[aria-rowcount="${count + 1}"]`);
+        const pane = candidate.locator(`.grid-scroll[data-staff-rows="${count}"]`);
         await pane.locator(".grid-row").first().waitFor();
         await candidate.waitForFunction(() => !!window.__gridPaint?.initial);
         const initial = await candidate.evaluate(() => window.__gridPaint.initial);

@@ -687,6 +687,8 @@ export function Workbench() {
             diff={diffKeys}
             manual={manual}
             selected={selected}
+            validation={validation}
+            pending={validating}
             onCellClick={onCellClick}
           />
           <div className="legend">

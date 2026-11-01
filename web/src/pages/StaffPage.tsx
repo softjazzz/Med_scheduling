@@ -88,11 +88,12 @@ export function StaffPage() {
                       size="small"
                       rowKey={(e) => `${e.row}-${e.column}-${e.message}`}
                       pagination={{ pageSize: 10, hideOnSinglePage: true }}
+                      scroll={{ x: true }}
                       dataSource={preview.errors}
                       columns={[
                         { title: "行", dataIndex: "row", width: 60 },
                         { title: "列", dataIndex: "column", width: 140 },
-                        { title: "问题", dataIndex: "message" },
+                        { title: "问题", dataIndex: "message", className: "wrap-cell" },
                       ]}
                     />
                   }

@@ -1,12 +1,13 @@
 // Staff x dates grid (S08 AC-09): sticky header and name column, virtualised rows.
-// Marks (violations), sources and diffs come from the server; nothing is computed here.
+// Marks (violations), sources, diffs and totals come from the server; nothing is computed here.
 
 import { LockFilled } from "@ant-design/icons";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useRef } from "react";
 
-import type { Cells, ShiftType } from "../api/types";
+import type { Cells, ShiftType, Validation } from "../api/types";
 import { dayLabel } from "../labels";
+import { dayCountRows, staffTotalText } from "./gridTotals";
 
 export interface GridRow {
   code: string;
@@ -27,12 +28,15 @@ export interface GridProps {
   diff: ReadonlySet<string>; // `${code}|${date}` different from the compared version
   manual: ReadonlySet<string>; // `${code}|${date}` manually edited in the saved version
   selected: { code: string; index: number } | null;
+  validation: Validation | null; // latest server check: totals (S24 AC-03)
+  pending: boolean; // a newer check is on its way; totals are not current
   onCellClick: (code: string, index: number, anchor: HTMLElement) => void;
 }
 
 const ROW_HEIGHT = 34;
 const NAME_WIDTH = 132;
 const CELL_WIDTH = 46;
+const TOTAL_WIDTH = 48;
 
 function textColor(hex: string | undefined): string {
   if (!hex || hex.length !== 7) return "#1f1f1f";
@@ -96,12 +100,28 @@ const VirtualRow = memo(function VirtualRow({ row, start, template, width, grid:
           </button>
         );
       })}
+      <StaffTotals code={row.code} name={row.name} validation={props.validation} pending={props.pending} />
     </div>
   );
 });
 
+function StaffTotals(p: { code: string; name: string; validation: Validation | null; pending: boolean }) {
+  const t = staffTotalText(p.validation, p.code, p.pending);
+  const cls = `grid-total ${p.pending ? "pending" : ""}`;
+  return (
+    <>
+      <div className={`${cls} total-nights`} role="gridcell" data-total={`${p.code}|nights`} aria-label={`${p.name} 夜班 ${t.nights}`}>
+        {t.nights}
+      </div>
+      <div className={`${cls} total-hours`} role="gridcell" data-total={`${p.code}|hours`} aria-label={`${p.name} 工时 ${t.hours}`}>
+        {t.hours}
+      </div>
+    </>
+  );
+}
+
 export const RosterGrid = memo(function RosterGrid(props: GridProps) {
-  const { rows, dates, holidays, dayMarks } = props;
+  const { rows, dates, holidays, dayMarks, shifts, validation, pending } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -109,11 +129,18 @@ export const RosterGrid = memo(function RosterGrid(props: GridProps) {
     estimateSize: () => ROW_HEIGHT,
     overscan: 8,
   });
-  const template = `${NAME_WIDTH}px repeat(${dates.length}, ${CELL_WIDTH}px)`;
-  const width = NAME_WIDTH + dates.length * CELL_WIDTH;
+  const template = `${NAME_WIDTH}px repeat(${dates.length}, ${CELL_WIDTH}px) repeat(2, ${TOTAL_WIDTH}px)`;
+  const width = NAME_WIDTH + dates.length * CELL_WIDTH + 2 * TOTAL_WIDTH;
+  const countRows = dayCountRows(shifts, dates, validation, pending);
 
   return (
-    <div className="grid-scroll" ref={scrollRef} role="grid" aria-rowcount={rows.length + 1}>
+    <div
+      className="grid-scroll"
+      ref={scrollRef}
+      role="grid"
+      aria-rowcount={rows.length + 1 + countRows.length}
+      data-staff-rows={rows.length}
+    >
       <div className="grid-header" style={{ gridTemplateColumns: template, width }} role="row">
         <div className="grid-corner" role="columnheader">
           人员
@@ -139,6 +166,8 @@ export const RosterGrid = memo(function RosterGrid(props: GridProps) {
             </div>
           );
         })}
+        <div className="grid-total-head total-nights" role="columnheader">夜班</div>
+        <div className="grid-total-head total-hours" role="columnheader" title="计入工时（小时）">工时</div>
       </div>
       <div style={{ height: virtualizer.getTotalSize(), width, position: "relative" }}>
         {virtualizer.getVirtualItems().map((item) => {
@@ -155,6 +184,28 @@ export const RosterGrid = memo(function RosterGrid(props: GridProps) {
             />
           );
         })}
+      </div>
+      <div className="grid-footer" style={{ width }} role="rowgroup" aria-label="每日人数">
+        {countRows.map((r) => (
+          <div key={r.code} className="grid-count-row" style={{ gridTemplateColumns: template }} role="row">
+            <div className="grid-count-name" role="rowheader">
+              {r.name} 人数
+            </div>
+            {r.cells.map((c) => (
+              <div
+                key={c.iso}
+                className={`grid-count ${c.violated ? "violated" : ""} ${pending ? "pending" : ""}`}
+                role="gridcell"
+                data-count={`${c.iso}|${r.code}`}
+                aria-label={`${dayLabel(c.iso).day} ${r.name} ${c.text} 人`}
+              >
+                {c.text}
+              </div>
+            ))}
+            <div className="grid-total-blank total-nights" />
+            <div className="grid-total-blank total-hours" />
+          </div>
+        ))}
       </div>
     </div>
   );

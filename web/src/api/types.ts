@@ -285,6 +285,10 @@ export interface Validation {
   cell_marks: Record<string, Record<string, string[]>>;
   day_marks: Record<string, string[]>;
   soft_measures: Record<string, number>;
+  /** Head count of every work shift per day (S24 AC-01). */
+  day_counts: Record<string, Record<string, number>>;
+  /** Same figures as the quality report's per-person stats (S24 AC-02). */
+  staff_totals: Record<string, { nights: number; paid_minutes: number }>;
 }
 
 export interface Diff {
