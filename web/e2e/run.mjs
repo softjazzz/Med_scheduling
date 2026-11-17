@@ -23,6 +23,7 @@ import { verifyUnsavedNavigation } from "./unsaved-navigation.mjs";
 import { verifyPrintExport } from "./print-export.mjs";
 import { runAbsenceSuite } from "./absence-workbench.mjs";
 import { verifyS24Usability } from "./s24-usability.mjs";
+import { verifyAuroraWorkbench } from "./aurora-workbench.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1036,6 +1037,11 @@ async function main() {
     // S24: server totals on the grid, readable tables at 390px, rule form opens clean.
     step = "s24-usability";
     for (const description of await verifyS24Usability({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+      check(true, description);
+    }
+
+    step = "s25-aurora-workbench";
+    for (const description of await verifyAuroraWorkbench({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
       check(true, description);
     }
 

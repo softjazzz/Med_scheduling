@@ -38,19 +38,11 @@ const NAME_WIDTH = 132;
 const CELL_WIDTH = 46;
 const TOTAL_WIDTH = 48;
 
-function textColor(hex: string | undefined): string {
-  if (!hex || hex.length !== 7) return "#1f1f1f";
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? "#1f1f1f" : "#ffffff";
-}
-
 interface VirtualRowProps {
   row: GridRow;
   start: number;
   template: string;
-  width: number;
+  width: string;
   grid: GridProps;
 }
 
@@ -92,10 +84,9 @@ const VirtualRow = memo(function VirtualRow({ row, start, template, width, grid:
             data-cell={`${row.code}|${iso}`}
             aria-label={label}
             title={marks?.length ? `违反：${marks.join("；")}` : label}
-            style={{ background: shift?.color, color: textColor(shift?.color) }}
             onClick={(e) => props.onCellClick(row.code, index, e.currentTarget)}
           >
-            {value || "·"}
+            <span className="shift-pill" style={{ background: `color-mix(in srgb, ${shift?.color ?? "#e4ebfb"} 18%, white)` }}>{value || "·"}</span>
             {locked && <LockFilled className="lock-icon" aria-label="已锁定" />}
           </button>
         );
@@ -129,8 +120,8 @@ export const RosterGrid = memo(function RosterGrid(props: GridProps) {
     estimateSize: () => ROW_HEIGHT,
     overscan: 8,
   });
-  const template = `${NAME_WIDTH}px repeat(${dates.length}, ${CELL_WIDTH}px) repeat(2, ${TOTAL_WIDTH}px)`;
-  const width = NAME_WIDTH + dates.length * CELL_WIDTH + 2 * TOTAL_WIDTH;
+  const template = `${NAME_WIDTH}px repeat(${dates.length}, minmax(${CELL_WIDTH}px, 1fr)) repeat(2, ${TOTAL_WIDTH}px)`;
+  const width = `max(100%, ${NAME_WIDTH + dates.length * CELL_WIDTH + 2 * TOTAL_WIDTH}px)`;
   const countRows = dayCountRows(shifts, dates, validation, pending);
 
   return (

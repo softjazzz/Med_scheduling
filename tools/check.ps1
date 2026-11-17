@@ -52,7 +52,8 @@ finally {
 }
 # Harness: bridge type check and unit tests, in WSL where DSH runs (S05-Q13).
 $wslRepo = '/mnt/' + $repo.Substring(0, 1).ToLower() + ($repo.Substring(2) -replace '\\', '/')
-Write-Host "==> [harness] wsl -d DSH-Ubuntu harness/check.sh"
-wsl -d DSH-Ubuntu -- bash -l "$wslRepo/harness/check.sh"
+$wslDistribution = if ($env:NSCHED_WSL_DISTRO) { $env:NSCHED_WSL_DISTRO } else { 'DSH-Ubuntu' }
+Write-Host "==> [harness] wsl -d $wslDistribution harness/check.sh"
+wsl -d $wslDistribution -- bash -l "$wslRepo/harness/check.sh"
 if ($LASTEXITCODE -ne 0) { throw 'Step failed in harness: check.sh' }
 Write-Host 'All checks passed.'

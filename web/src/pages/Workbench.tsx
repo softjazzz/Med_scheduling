@@ -484,7 +484,7 @@ export function Workbench() {
 
   return (
     <div className="workbench">
-      <div className="toolbar">
+      <div className="toolbar period-toolbar">
         <Select
           className="period-select"
           placeholder="选择排班周期"
@@ -572,8 +572,9 @@ export function Workbench() {
       )}
       {rosterReady && roster && draft && viewed && (
         <>
+          <section className="roster-surface" aria-label="班表编辑区">
           <div className="status-line">
-            <Tag color={viewed.source === "solve" ? "blue" : "purple"}>
+            <Tag color={viewed.source === "solve" ? "blue" : "cyan"}>
               {VERSION_SOURCE_TEXT[viewed.source] ?? viewed.source}
             </Tag>
             {viewed.publishable ? <Tag color="green">已保存版本无违规</Tag> : <Tag color="red">有违规，不可发布</Tag>}
@@ -703,6 +704,7 @@ export function Workbench() {
             <span className="legend-item"><i className="legend-manual" />手工修改</span>
           </div>
 
+          </section>
           <InsightTabs
             active={tab}
             onActive={setTab}

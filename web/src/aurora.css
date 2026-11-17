@@ -1,0 +1,125 @@
+/* S25 — Scribe UI4. Glass belongs to the shell, never to each roster cell. */
+:root {
+  --aurora-ink: #0e1630;
+  --aurora-secondary: #38426a;
+  --aurora-muted: #5c6689;
+  --aurora-blue: #2f6bff;
+  --aurora-primary: linear-gradient(140deg, #3d7bff, #2a8cf0);
+  --aurora-glass: linear-gradient(140deg, rgba(255,255,255,.66), rgba(255,255,255,.36));
+  --aurora-edge: rgba(255,255,255,.72);
+  --aurora-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 24px 60px -24px rgba(36,60,140,.22);
+  --aurora-background:
+    radial-gradient(720px 620px at 6% -12%, rgba(110,160,255,.65), transparent 70%),
+    radial-gradient(640px 540px at 92% -8%, rgba(140,225,255,.65), transparent 70%),
+    radial-gradient(720px 560px at 55% 112%, rgba(150,200,255,.55), transparent 70%),
+    radial-gradient(520px 440px at 104% 92%, rgba(255,205,185,.55), transparent 70%), #e4ebfb;
+  --muted: var(--aurora-muted);
+}
+
+html, body, #root { background: #e4ebfb; }
+body { font-family: 'Inter Variable', 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif; color: var(--aurora-ink); }
+button, input, select, textarea { font: inherit; }
+:focus-visible { outline: 2px solid var(--aurora-blue); outline-offset: 2px; }
+
+.app.ant-layout {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 16px;
+  padding: 18px;
+  background: var(--aurora-background);
+  min-height: 100vh;
+}
+.app-body.ant-layout { display: contents; }
+.app-header.ant-layout-header {
+  grid-column: 2; grid-row: 1;
+  height: auto; min-height: 70px; line-height: 1.5;
+  padding: 0 6px; background: transparent;
+}
+.app-heading { flex: 1; min-width: 0; }
+.app-title { margin: 0; color: var(--aurora-ink); font-size: 30px; font-weight: 600; letter-spacing: -.025em; line-height: 1.3; }
+.app-subtitle { display: block; margin-top: 4px; color: var(--aurora-secondary); font-size: 13px; }
+.header-spacer { display: none; }
+.header-user { color: var(--aurora-secondary); font-size: 12px; }
+.header-icon.ant-btn { color: var(--aurora-secondary); }
+.ward-select { max-width: 220px; }
+.app-sider.ant-layout-sider {
+  grid-column: 1; grid-row: 1 / span 2;
+  position: sticky; top: 18px; height: calc(100vh - 36px);
+  border: 1px solid var(--aurora-edge); border-radius: 26px;
+  background: var(--aurora-glass); backdrop-filter: blur(40px) saturate(170%);
+  box-shadow: var(--aurora-shadow);
+}
+.app-sider .ant-layout-sider-children { display: flex; flex-direction: column; padding: 20px 8px 16px; }
+.app-brand { display: flex; align-items: center; gap: 12px; padding: 2px 6px 30px; }
+.brand-icon { display: grid; place-items: center; flex: none; width: 42px; height: 46px; border-radius: 13px; background: var(--aurora-primary); color: white; font-size: 24px; box-shadow: inset 0 1px 0 #ffffff66, 0 8px 18px -8px #2f6bff99; }
+.app-brand strong { display: block; font-size: 19px; font-weight: 600; letter-spacing: -.02em; }
+.app-brand div > span { display: block; margin-top: 2px; font-size: 12px; color: var(--aurora-muted); }
+.app-sider .ant-menu { background: transparent; border-inline-end: 0 !important; }
+.app-sider .ant-menu-item { height: 46px; line-height: 46px; margin-bottom: 8px; font-size: 14px; padding-inline: 14px !important; }
+.app-sider .ant-menu-item .anticon { font-size: 19px; }
+.app-sider .ant-menu-item-selected { box-shadow: 0 10px 24px -14px rgba(36,60,140,.5); }
+.sider-footer { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 16px 8px 0; }
+.user-avatar { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; background: linear-gradient(145deg, #ffe3d3, #ffc7a8); color: #98401a; font-size: 14px; }
+.sider-footer strong { display: block; font-size: 13px; font-weight: 500; }
+.sider-footer div > span { display: block; font-size: 12px; color: var(--aurora-muted); }
+.app-content.ant-layout-content { grid-column: 2; grid-row: 2; padding: 0; min-width: 0; }
+/* Ant Layout's has-sider flex rule sets content width:0. CSS-grid needs auto. */
+.app.ant-layout .app-content.ant-layout-content { width: auto; }
+.app .ant-btn { box-shadow: none; }
+.app .ant-btn-primary { background: var(--aurora-primary); box-shadow: 0 10px 22px -14px rgba(47,107,255,.75); }
+.app .ant-btn-primary:disabled { background: rgba(14,22,48,.06); box-shadow: none; }
+.app .ant-select-selector { background: rgba(255,255,255,.85) !important; }
+
+/* Preserve actual shift colors and all warning/source markers; only the shell changes. */
+.workbench { --manual: #168f98; --weekend: #edf5ff; --holiday: #e8f4fa; }
+.period-toolbar { padding: 14px 16px; border: 1px solid var(--aurora-edge); border-radius: 20px; background: rgba(255,255,255,.62); }
+.roster-surface, .workbench > .insights {
+  min-width: 0; padding: 16px; border: 1px solid var(--aurora-edge);
+  border-radius: 26px; background: var(--aurora-glass); box-shadow: var(--aurora-shadow);
+}
+.roster-surface { margin-bottom: 16px; }
+.roster-surface .status-line { min-height: 32px; margin-bottom: 12px; }
+.roster-surface .status-line .ant-tag { border: 0; border-radius: 8px; font-size: 12px; }
+.roster-surface .toolbar { gap: 8px 12px; margin-bottom: 14px; }
+.roster-surface .ant-segmented { padding: 3px; background: rgba(14,22,48,.06); }
+.roster-surface .ant-segmented-item-selected { box-shadow: 0 4px 10px -6px rgba(36,60,140,.5); }
+.roster-surface .grid-scroll { border-radius: 16px; border-color: #dce4f0; background: #fff; }
+.roster-surface .grid-header, .roster-surface .grid-corner,
+.roster-surface .grid-total-head, .roster-surface .grid-total,
+.roster-surface .grid-footer, .roster-surface .grid-count-name,
+.roster-surface .grid-total-blank { background: #f7faff; }
+.roster-surface .grid-corner { font-size: 13px; }
+.roster-surface .grid-name .name { font-size: 13px; color: var(--aurora-ink); font-weight: 500; }
+.roster-surface .grid-name .meta { color: var(--aurora-muted); }
+.roster-surface .grid-cell { background: #fff; padding: 3px 4px; }
+.roster-surface .grid-cell:hover { filter: none; background: #f4f8ff; }
+.shift-pill { display: flex; align-items: center; justify-content: center; height: 26px; min-width: 0; border-radius: 7px; font-size: 12px; line-height: 1; color: var(--aurora-ink); }
+.roster-surface .grid-cell.selected { outline-color: var(--aurora-blue); z-index: 1; }
+.roster-surface .grid-cell:focus-visible { outline-offset: -2px; }
+.roster-surface .legend { margin: 12px 0 0; color: var(--aurora-secondary); }
+.workbench > .insights { padding: 0 16px 16px; }
+.workbench > .insights .ant-tabs-nav { margin-bottom: 12px; }
+.cell-editor { border-radius: 16px; border-color: #dce4f0; box-shadow: 0 12px 30px -10px rgba(36,60,140,.3); }
+.shift-option { border-radius: 9px; min-height: 32px; }
+
+@media (max-width: 767px) {
+  .app.ant-layout { display: block; padding: 8px; }
+  .app-header.ant-layout-header { min-height: 76px; padding: 4px 0 12px; flex-wrap: wrap; gap: 6px; }
+  .app-title { font-size: 21px; }
+  .app-heading { flex: 1; }
+  .app-subtitle { font-size: 11px; }
+  .ward-select { min-width: 108px; max-width: 130px; }
+  .app-content.ant-layout-content { padding: 0; }
+  .period-toolbar { padding: 12px; border-radius: 18px; }
+  .roster-surface { padding: 10px; border-radius: 20px; }
+  .roster-surface .toolbar { gap: 8px; }
+  .workbench > .insights { padding-inline: 10px; border-radius: 20px; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .app-sider.ant-layout-sider { backdrop-filter: none; background: #f6f9ff; }
+}
+@media print {
+  html, body, #root { background: #fff; }
+}

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +16,69 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "dev"))
 from commit_gate import scope_trailer, validate, verify_frozen, with_scope  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize(
+    "distribution, exit_code", [(None, 0), ("DSH-Ubuntu-D", 0), ("DSH-Ubuntu-D", 9)]
+)
+def test_full_check_preserves_steps_and_passes_the_selected_wsl_distribution(
+    tmp_path: Path, distribution: str | None, exit_code: int
+) -> None:
+    """S25 AC-07: exercise the public PS runner; substitute external commands only."""
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if shell is None:
+        pytest.skip("Windows PowerShell check runner requires PowerShell")
+    trace = tmp_path / "calls.jsonl"
+    script = tmp_path / "check-boundary.ps1"
+    quoted_trace = str(trace).replace("'", "''")
+    quoted_check = str(REPO / "tools" / "check.ps1").replace("'", "''")
+    script.write_text(
+        "$ErrorActionPreference='Stop'\n"
+        f"$global:TracePath='{quoted_trace}'\n"
+        "function Record-Call($Tool, $Values) {\n"
+        "  @{tool=$Tool; values=@($Values)} | ConvertTo-Json -Compress "
+        "| Add-Content -LiteralPath $global:TracePath\n"
+        "  $global:LASTEXITCODE=0\n}\n"
+        "function uv { Record-Call 'uv' $args }\n"
+        "function npx { Record-Call 'npx' $args }\n"
+        "function node { Record-Call 'node' $args }\n"
+        "function wsl { Record-Call 'wsl' $args; "
+        f"$global:LASTEXITCODE={exit_code} }}\n"
+        f"& '{quoted_check}'\n",
+        encoding="utf-8-sig",
+    )
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("NSCHED_", "PG"))}
+    if distribution is not None:
+        env["NSCHED_WSL_DISTRO"] = distribution
+    result = subprocess.run(
+        [shell, "-NoProfile", "-File", str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=30,
+    )
+    calls = [
+        json.loads(line.lstrip("\ufeff"))
+        for line in trace.read_text(encoding="utf-8-sig").splitlines()
+    ]
+    assert [call["tool"] for call in calls] == ["uv"] * 8 + ["npx"] * 3 + ["node", "wsl"]
+    assert [call["values"] for call in calls if call["tool"] == "uv"] == [
+        ["run", "ruff", "check", ".", "../tools"],
+        ["run", "ruff", "format", "--check", ".", "../tools"],
+        ["run", "pyright"],
+        ["run", "pytest"],
+        ["run", "ruff", "check", ".", "../tools/dev"],
+        ["run", "ruff", "format", "--check", ".", "../tools/dev"],
+        ["run", "pyright"],
+        ["run", "pytest"],
+    ]
+    # PowerShell consumes '--' when the external boundary is a shell function.
+    assert calls[-1]["values"][:4] == ["-d", distribution or "DSH-Ubuntu", "bash", "-l"]
+    assert calls[-1]["values"][-1].endswith("/harness/check.sh")
+    assert (result.returncode == 0) is (exit_code == 0), result.stdout + result.stderr
+    assert ("All checks passed." in result.stdout) is (exit_code == 0)
 
 
 def test_full_mode_accepts_any_change() -> None:

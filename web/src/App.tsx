@@ -270,7 +270,10 @@ export function App() {
               className="header-icon"
             />
           )}
-          <span className="app-title">护理排班</span>
+          <div className="app-heading">
+            <h1 className="app-title">{PAGES.find((p) => p.key === page)?.label}</h1>
+            <span className="app-subtitle">{session.ward.name} · {session.canWrite ? "护士长工作台" : "只读查班"}</span>
+          </div>
           <Select
             className="ward-select"
             value={session.ward.id}
@@ -298,10 +301,18 @@ export function App() {
             aria-label="退出登录"
           />
         </Layout.Header>
-        <Layout>
+        <Layout className="app-body">
           {!narrow && (
-            <Layout.Sider width={168} theme="light" className="app-sider">
+            <Layout.Sider width={204} theme="light" className="app-sider">
+              <div className="app-brand">
+                <span className="brand-icon"><CalendarOutlined aria-hidden /></span>
+                <div><strong>护理排班</strong><span>护士长工作台</span></div>
+              </div>
               {menu}
+              <div className="sider-footer">
+                <span className="user-avatar" aria-hidden>{me.user.display_name.slice(0, 1)}</span>
+                <div><strong>{me.user.display_name}</strong><span>{session.canWrite ? "护士长" : "护士 · 只读"}</span></div>
+              </div>
             </Layout.Sider>
           )}
           <Drawer
