@@ -1,6 +1,6 @@
 # S25 护理排班工作台 · UI4 极光玻璃
 
-日期：2026-11-16。状态：规格先行，实施中。基线 main `356d0be`，本地分支 `codex/s25-aurora-workbench`；用户已选定 [效果稿](assets/selected-workbench.png)，授权实现、受控提交，暂不推送。
+日期：2026-11-16开始，2026-11-17完成。状态：已实施并通过完整门禁（代码`ad4bb8f`，见[报告](report.md)）。基线 main `356d0be`，本地分支 `codex/s25-aurora-workbench`；用户已选定 [效果稿](assets/selected-workbench.png)，授权实现、受控提交，暂不推送。
 
 ## 目标和范围
 

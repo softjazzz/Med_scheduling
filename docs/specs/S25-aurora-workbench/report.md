@@ -1,6 +1,6 @@
 # S25 工作台极光玻璃改造 · 实施记录
 
-2026-11-16开始，2026-11-17收口准备。基线main `356d0be`，工作分支`codex/s25-aurora-workbench`。**实现、专项和视觉对照完成，最终完整门禁/受控提交待执行；未推送。**
+2026-11-16开始，2026-11-17完成。基线main `356d0be`，工作分支`codex/s25-aurora-workbench`。**代码`ad4bb8f`已通过默认完整门禁并受控提交；本次只补Markdown事实记录，未推送。**
 
 ## 改动
 
@@ -18,9 +18,9 @@
 | AC-02 工作台 | S25标签/短周期铺满/原按钮、真实校验状态；原S24服务端合计、S21打印导出验收在整合入口保留 |
 | AC-03 390px | S25页面无横向溢出、抽屉导航、编辑器及头部按钮；原grid-200/S21/S22/S24的手机验收保留 |
 | AC-04 交互 | S25公开API建草案→真实编辑/校验→撤销/重做→保存/API回读→未保存导航取消；原导航、只读、发布、修复、打印导出整合回归 |
-| AC-05 大表 | 原grid-200 40项通过，原首绘/DOM/p95/max断言不变；首轮全量电源限帧与接电对照见末节，最终全量会再次覆盖最终代码 |
-| AC-06 收口 | 下表红绿、33项最终专项和视觉对照已完成；最终完整检查/提交以末节实际记录为准 |
-| AC-07 检查环境 | 公开PowerShell检查脚本的外部命令边界测试先红后绿，32项通过；D盘harness真实8项通过，完整串行链仍待最终门禁 |
+| AC-05 大表 | 原grid-200 40项及最终整合覆盖通过，原首绘/DOM/p95/max断言不变；首轮电源限帧与接电对照、最终原始样本见末节 |
+| AC-06 收口 | 下表红绿、33项专项、视觉对照和`ad4bb8f`默认full通过；无本轮后台进程/临时API端口，文件清理边界见末节 |
+| AC-07 检查环境 | 公开PowerShell检查脚本的外部命令边界测试先红后绿，32项通过；最终串行完整门禁实际在D盘harness类型检查和8项通过 |
 
 ## 红绿和实际检查
 
@@ -82,6 +82,45 @@ Windows GetSystemPowerStatus实际读数：ACLineStatus=0（未接电）、Batte
 
 用户回复“已接电”后实际读数为ACLineStatus=1、BatteryLifePercent=7、SystemStatusFlag=0。同一探针（仅输出文件名不同）中的空白页/玻璃侧栏/空白页p95都恢复到16.80ms，见power-after-ac.json与frame-cadence-after-ac.json/log。随后原始grid-200验收40项通过：200人桌面首绘140.40ms、DOM33、p95 16.80ms/max16.90ms；390px首绘141.60ms、DOM30、页面溢出0，见grid-200-after-ac.log/metrics.json。没有改Chrome参数、产品源码、断言或采样规则。对照支持首轮均匀33ms由未接电/节电运行环境引起，而非本次玻璃界面的渲染开销；不宣称所有机器或节电模式都能达到同一帧率。
 
-最终仍须重新冻结后完整门禁、受控提交。成功后的实际数量、退出码、提交hash和清理结果另以纯Markdown证据补记，不预填通过。
+### 第二轮最终结果
+
+接电对照通过后补齐调查记录，再冻结全部文件。2026-11-17 UTC 08:22:18–08:56:46重新从头执行同一默认受控命令，退出0、耗时2067.88秒。检查后的tree与冻结tree一致，由脚本创建代码提交`ad4bb8f1515bd96f5c089139286e2cb80f5eaea7`，tree为`4dd983c22bc31f32ff30a5e57e47f59e07ca4cdf`；提交说明自动带`Check-Scope: full (tools/check.ps1)`。
+
+| 范围 | 最终实际结果 |
+|---|---|
+| engine | Ruff/格式/Pyright通过；625项通过，994.10秒 |
+| API | Ruff/格式/Pyright通过；556项通过，另1项perf_200按原配置排除，436.92秒 |
+| Web | 类型、12项单元、生产构建通过；真实浏览器532项通过，包括S25 33项、S22 63项/16隔离场景；无控制台错误、无意外失败请求，即时校验80次最慢185ms |
+| harness | `DSH-Ubuntu-D`中类型检查和8项通过；未调用真实模型 |
+
+最终网格样本（同一整合运行，无重试）：
+
+| 人数/宽度 | 首绘ms | DOM最多行 | 帧p95/max ms | 页面溢出px |
+|---|---:|---:|---|---:|
+| 30/1440 | 130.90 | 30 | 16.80/16.80 | 0 |
+| 30/390 | 122.80 | 29 | 16.70/16.70 | 0 |
+| 200/1440 | 142.90 | 33 | 17.00/17.30 | 0 |
+| 200/390 | 138.70 | 30 | 16.80/16.80 | 0 |
+
+仓库外证据根目录仍为`D:\LLM\nsched-agent-handoffs\2026-11-16\S25\`：
+
+| 文件 | SHA256 |
+|---|---|
+| full-gate-attempt2.log | `D943332AA15E992A3D75CC8AAD3296912E600AA43B709937FF393953FBA60A59` |
+| gate-result-attempt2.json | `AE84B596298E4BCF95EDA615421AD915B14CF8A05FBBC1A56E748925E4A63DE4` |
+| grid-200-final-full-metrics.json | `EB20E0BB496E5BB63937C449A4DBF43E6E325228DBAF8DE02997ACBE9872BC4F` |
+| s25-desktop.png | `DCF59DDDEB75459E1968A304528DCC780C46CC6EB3423FC051D7FBD859E75600` |
+| s25-mobile.png | `1D219A552A3ADF9482E52C14D4FE24D0D10EC3A8057F4D85CB0B6A24E64B823E` |
+
+### 清理与剩余边界
+
+代码提交后`git status --short --branch`仅有本地分支名、没有改动；没有本轮pytest/Vitest/浏览器入口、API、worker、harness或提交进程，临时API端口50195和53436无监听。最终补记仅修改Markdown，走`commit-checked.sh --mode docs`，不重复完整测试、不改变已验证代码。未触碰原A/B工作树和Scribe。
+
+发现两个早期失败遗留目录，仅含六个合成Excel/班种夹具文件：
+
+- `C:\Users\Coldplay\AppData\Local\Temp\nsched-browser-acceptance-LkVUqo`
+- `C:\Users\Coldplay\AppData\Local\Temp\nsched-browser-acceptance-Sxtimp`
+
+已核对目录时间/文件名与本轮早期夹具一致。带路径/内容/进程检查的清理被执行工具策略拒绝；改用逐文件、非递归清理再次被拒绝。两次均在命令创建进程前返回“blocked by policy”，没有提供细分理由；按停止规则不再尝试绕过，目录保留，不宣称临时文件全部删除。没有本轮残留运行任务或临时PostgreSQL进程（单独检查匹配项目/pytest路径的postgres进程数量为0）；D盘Node与harness依赖缓存按用途保留，供后续检查使用。
 
 没有运行真实模型、没有连接现有数据库或5432，没有修改Scribe或其他工作树。不推送、不合并；S06/S09/S11/S12及此前登记的业务功能缺口不在本轮范围。
