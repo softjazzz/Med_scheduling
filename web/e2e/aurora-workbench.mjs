@@ -72,6 +72,12 @@ export async function verifyAuroraWorkbench(args, onlyCase = "all") {
     const textSizes = (selectors) => page.evaluate((items) => items.map((item) =>
       getComputedStyle(document.querySelector(item)).fontSize), selectors);
     const mainText = [".grid-name .name", ".shift-pill", ".grid-day"];
+    assert.deepEqual(await textSizes([".app-title", ".app-brand strong", ".app-sider .ant-menu-item",
+      ".period-toolbar .ant-btn", ".insights .ant-tabs-tab", ".app-subtitle", ".version-stamp", ".legend"]),
+    ["26px", "18px", "14px", "14px", "14px", "13px", "13px", "13px"], "S25 AC-10: desktop dashboard text");
+    check((await page.locator(".app-sider .ant-menu-item").first().boundingBox()).height >= 47 &&
+      (await page.locator(".period-toolbar .ant-btn").first().boundingBox()).height >= 40,
+    "S25 AC-10: navigation and main controls retain their hit targets");
     await page.getByText(/^当前违规 \d+ 处$/).waitFor();
     assert.deepEqual(await textSizes([...mainText, ".grid-corner", ".grid-total-head",
       ".grid-name .meta", ".staff-emblem", ".grid-count", ".grid-total"]),
@@ -142,6 +148,7 @@ export async function verifyAuroraWorkbench(args, onlyCase = "all") {
     await page.screenshot({ path: path.join(output, "s25-desktop-viewport.png") });
 
     await page.setViewportSize({ width: 390, height: 844 });
+    assert.deepEqual(await textSizes([".app-title", ".app-subtitle"]), ["20px", "12px"], "S25 AC-10: mobile heading");
     assert.deepEqual(await textSizes(mainText), ["12px", "12px", "12px"], "S25 AC-09: mobile roster typography");
     await page.getByRole("button", { name: "打开导航" }).waitFor();
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "S25 AC-03: 390px page does not overflow horizontally");

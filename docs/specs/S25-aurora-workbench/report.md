@@ -134,3 +134,7 @@ Windows GetSystemPowerStatus实际读数：ACLineStatus=0（未接电）、Batte
 ## 2026-11-18 班表字号（AC-09）
 
 真实浏览器桌面断言首先测到姓名和班次为 16px、日期为 15px。桌面样式调整后，姓名、班次、日期和列标题为 13px，次要信息为 12px。未改行高或按钮尺寸。`npm --prefix web run build` 和 `node web/e2e/aurora-workbench.mjs` 通过，覆盖 390px、单元格编辑和保存，未观察到浏览器或网络错误。按用户要求保留本地合成预览。此轮检查范围为 S25 前端专项。
+
+## 工作台外壳字号（AC-10）
+
+在原构建运行 `node web/e2e/aurora-workbench.mjs workspace`，浏览器实测桌面标题 34px、导航 17px、主按钮 16px，触发新断言。更新共享外壳与工作台样式后，`npm --prefix web run build` 和 `node web/e2e/aurora-workbench.mjs` 通过。标题 26px，导航及操作 14px，菜单项和主按钮仍分别至少高 47px 和 40px。390px 标题 20px，班表字号、编辑及保存回归通过，无浏览器或网络错误。本次为前端专项，保留正在运行的本地预览。

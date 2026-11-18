@@ -37,7 +37,7 @@ button, input, select, textarea { font: inherit; }
   padding: 0 6px; background: transparent;
 }
 .app-heading { flex: 1; min-width: 0; }
-.app-title { margin: 0; color: var(--aurora-ink); font-size: 30px; font-weight: 600; letter-spacing: -.025em; line-height: 1.3; }
+.app-title { margin: 0; color: var(--aurora-ink); font-size: 26px; font-weight: 650; letter-spacing: -.025em; line-height: 1.3; }
 .app-subtitle { display: block; margin-top: 4px; color: var(--aurora-secondary); font-size: 13px; }
 .header-spacer { display: none; }
 .header-user { color: var(--aurora-secondary); font-size: 12px; }
@@ -53,7 +53,7 @@ button, input, select, textarea { font: inherit; }
 .app-sider .ant-layout-sider-children { display: flex; flex-direction: column; padding: 20px 8px 16px; }
 .app-brand { display: flex; align-items: center; gap: 12px; padding: 2px 6px 30px; }
 .brand-icon { display: grid; place-items: center; flex: none; width: 42px; height: 46px; border-radius: 13px; background: var(--aurora-primary); color: white; font-size: 24px; box-shadow: inset 0 1px 0 #ffffff66, 0 8px 18px -8px #2f6bff99; }
-.app-brand strong { display: block; font-size: 19px; font-weight: 600; letter-spacing: -.02em; }
+.app-brand strong { display: block; font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
 .app-brand div > span { display: block; margin-top: 2px; font-size: 12px; color: var(--aurora-muted); }
 .app-sider .ant-menu { background: transparent; border-inline-end: 0 !important; }
 .app-sider .ant-menu-item { height: 46px; line-height: 46px; margin-bottom: 8px; font-size: 14px; padding-inline: 14px !important; }
@@ -106,9 +106,9 @@ button, input, select, textarea { font: inherit; }
 @media (max-width: 767px) {
   .app.ant-layout { display: block; padding: 8px; }
   .app-header.ant-layout-header { min-height: 76px; padding: 4px 0 12px; flex-wrap: wrap; gap: 6px; }
-  .app-title { font-size: 21px; }
+  .app-title { font-size: 20px; }
   .app-heading { flex: 1; }
-  .app-subtitle { font-size: 11px; }
+  .app-subtitle { font-size: 12px; }
   .ward-select { min-width: 108px; max-width: 130px; }
   .app-content.ant-layout-content { padding: 0; }
   .period-toolbar { padding: 12px; border-radius: 18px; }
@@ -134,26 +134,22 @@ button, input, select, textarea { font: inherit; }
     radial-gradient(ellipse at 6% 85%, #bee9ff 0, transparent 58%),
     radial-gradient(ellipse at 98% 92%, #f5e6ec 0, transparent 46%), #deedff;
 }
-.app-title { font-weight: 710; font-size: 34px; }
-.app-subtitle {font-size:16px}
-.app-sider .ant-menu-item { font-size: 17px; height: 47px; line-height: 47px; }
-.app-sider .ant-menu-item .anticon { font-size: 22px; }
-.app-brand strong { font-size: 22px; }
+.app-sider .ant-menu-item { height: 47px; line-height: 47px; }
 .app-brand { padding-bottom: 32px; }
 .app .ward-select { min-width: 160px; }
 .workbench > .status-line {
-  padding: 8px 14px; gap: 5px 12px; margin: 0 0 16px; min-height: 44px;
+  padding: 8px 14px; gap: 5px 12px; margin: 0 0 16px; min-height: 44px; font-size: 13px;
   border: 1px solid var(--aurora-edge); border-radius: 17px;
   background: linear-gradient(110deg,#ffffffc9,#ffffff6b);
 }
-.version-stamp { background:#657da4; color:white; padding:3px 12px; border-radius:20px; font-size:14px; }
-.status-line .ant-tag { font-size:14px; margin:0; border:0; }
+.version-stamp { background:#657da4; color:white; padding:3px 12px; border-radius:20px; }
+.status-line .ant-tag { font-size:inherit; margin:0; border:0; }
 .roster-surface { background:linear-gradient(125deg,#ffffffe0,#ffffff9e); }
 .roster-surface .period-toolbar { border:0; padding:0; background:transparent; gap:8px; }
 .command-spacer { flex:1; }
 .period-toolbar .ant-btn { height:40px; font-weight:600; }
 .period-toolbar .ant-select { height:40px; }
-.roster-surface .legend { margin: 12px 2px 16px; font-size:14px; color:var(--aurora-ink); }
+.roster-surface .legend { margin: 12px 2px 16px; font-size:13px; color:var(--aurora-ink); }
 .legend-item i:not(.legend-manual) { width:17px; height:17px; border-radius:5px; }
 .roster-surface .grid-scroll { --roster-name-width:192px; height:min(53vh,555px); border-radius:12px; }
 .roster-surface .grid-name { flex-direction:row; align-items:center; justify-content:flex-start; gap:9px; }
@@ -172,8 +168,6 @@ button, input, select, textarea { font: inherit; }
 .workbench > .insights { background:linear-gradient(115deg,#ffffffe6,#ffffff8f); }
 @media (max-width:767px) {
   .app.ant-layout { padding:8px; }
-  .app-title {font-size:22px;}
-  .app-subtitle {font-size:12px;}
   .app .ward-select {min-width:108px;}
   .command-spacer {display:none;}
   .workbench > .status-line {gap:4px 6px; padding:8px;}
@@ -184,16 +178,16 @@ button, input, select, textarea { font: inherit; }
   .roster-surface .grid-name .name,.roster-surface .grid-day,.roster-surface .shift-pill { font-size:12px; }
   .roster-surface .grid-day { flex-direction:column; gap:0; }
 }
-.validation-success { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:6px 4px; font-size:16px; }
+.validation-success { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:6px 4px; font-size:14px; }
 .validation-success .anticon { color:#259a4f; font-size:24px; }
-.validation-success span:last-child, .roster-count { color:var(--aurora-muted); font-size:14px; }
+.validation-success span:last-child, .roster-count { color:var(--aurora-muted); font-size:13px; }
 .roster-count { margin-right:auto; }
 @media (min-width: 768px) {
-  .period-toolbar .ant-btn,.period-toolbar .ant-select { font-size:16px; }
+  .period-toolbar .ant-btn,.period-toolbar .ant-select { font-size:14px; }
   .app-header .header-user { display:none; }
   .app-header .header-icon { color:#a6532d; background:#ffe1c8; width:40px; height:40px; border-radius:50%; }
-  .app-header .ward-select { height:38px; font-size:16px; }
-  .workbench > .insights .ant-tabs-tab { font-size:16px; }
+  .app-header .ward-select { height:38px; font-size:14px; }
+  .workbench > .insights .ant-tabs-tab { font-size:14px; }
   .roster-surface :is(.grid-name .name, .shift-pill, .grid-day, .grid-corner, .grid-total-head) { font-size:13px; }
   .roster-surface :is(.grid-name .meta, .staff-emblem, .grid-count-name, .grid-count, .grid-total) { font-size:12px; }
 }
