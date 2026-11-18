@@ -33,8 +33,8 @@ export interface GridProps {
   onCellClick: (code: string, index: number, anchor: HTMLElement) => void;
 }
 
-const ROW_HEIGHT = 34;
-const NAME_WIDTH = 132;
+const ROW_HEIGHT = 41;
+const NAME_WIDTH = "var(--roster-name-width, 132px)";
 const CELL_WIDTH = 46;
 const TOTAL_WIDTH = 48;
 
@@ -58,8 +58,9 @@ const VirtualRow = memo(function VirtualRow({ row, start, template, width, grid:
       style={{ gridTemplateColumns: template, transform: `translateY(${start}px)`, height: ROW_HEIGHT, width }}
     >
       <div className="grid-name" role="rowheader" title={`${row.name}（${row.code}）`}>
+        <span className="staff-emblem" data-tone={row.code.charCodeAt(row.code.length - 1) % 3} aria-hidden="true">护</span>
         <span className="name">{row.name}</span>
-        <span className="meta">{row.code} {row.level}</span>
+        <span className="meta">{row.level}</span>
       </div>
       {dates.map((iso, index) => {
         const value = codes[index] ?? "";
@@ -86,7 +87,13 @@ const VirtualRow = memo(function VirtualRow({ row, start, template, width, grid:
             title={marks?.length ? `违反：${marks.join("；")}` : label}
             onClick={(e) => props.onCellClick(row.code, index, e.currentTarget)}
           >
-            <span className="shift-pill" style={{ background: `color-mix(in srgb, ${shift?.color ?? "#e4ebfb"} 18%, white)` }}>{value || "·"}</span>
+            <span
+              className="shift-pill"
+              data-caption={dates.length <= 7 && shift?.state === "work" ? shift.display_name.replace(/班$/, "") : undefined}
+              style={{ background: `color-mix(in srgb, ${shift?.color ?? "#e4ebfb"} 18%, white)` }}
+            >
+              {value || "·"}
+            </span>
             {locked && <LockFilled className="lock-icon" aria-label="已锁定" />}
           </button>
         );
@@ -120,8 +127,8 @@ export const RosterGrid = memo(function RosterGrid(props: GridProps) {
     estimateSize: () => ROW_HEIGHT,
     overscan: 8,
   });
-  const template = `${NAME_WIDTH}px repeat(${dates.length}, minmax(${CELL_WIDTH}px, 1fr)) repeat(2, ${TOTAL_WIDTH}px)`;
-  const width = `max(100%, ${NAME_WIDTH + dates.length * CELL_WIDTH + 2 * TOTAL_WIDTH}px)`;
+  const template = `${NAME_WIDTH} repeat(${dates.length}, minmax(${CELL_WIDTH}px, 1fr)) repeat(2, ${TOTAL_WIDTH}px)`;
+  const width = `max(100%, calc(${NAME_WIDTH} + ${dates.length * CELL_WIDTH + 2 * TOTAL_WIDTH}px))`;
   const countRows = dayCountRows(shifts, dates, validation, pending);
 
   return (
@@ -134,7 +141,7 @@ export const RosterGrid = memo(function RosterGrid(props: GridProps) {
     >
       <div className="grid-header" style={{ gridTemplateColumns: template, width }} role="row">
         <div className="grid-corner" role="columnheader">
-          人员
+          护士（职级）
         </div>
         {dates.map((iso) => {
           const label = dayLabel(iso);
@@ -152,8 +159,8 @@ export const RosterGrid = memo(function RosterGrid(props: GridProps) {
               role="columnheader"
               title={marks?.length ? `当天违反：${marks.join("；")}` : undefined}
             >
-              <span>{label.day}</span>
-              <span className="weekday">{holidays.has(iso) ? "节" : label.weekday}</span>
+              <span title={iso}>{dates.length <= 7 ? Number(iso.slice(-2)) : label.day}</span>
+              <span className="weekday">{holidays.has(iso) ? "节" : `周${label.weekday}`}</span>
             </div>
           );
         })}

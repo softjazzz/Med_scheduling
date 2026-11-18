@@ -1,7 +1,8 @@
 // Violations, statistics, quality, explanation and versions (S08 AC-10, AC-12 .. AC-14).
 // Every number shown here comes from the server.
 
-import { Badge, Descriptions, Empty, List, Select, Spin, Table, Tabs, Tag, Typography } from "antd";
+import { CheckCircleFilled } from "@ant-design/icons";
+import { Badge, Descriptions, List, Select, Spin, Table, Tabs, Tag, Typography } from "antd";
 
 import type { Diff, Explanation, Quality, Validation, VersionSummary } from "../api/types";
 import { CELL_SOURCE_TEXT, dayLabel, hours, PRIORITY_TEXT, stageText, VERSION_SOURCE_TEXT } from "../labels";
@@ -36,13 +37,17 @@ export function InsightTabs(p: InsightProps) {
           key: "violations",
           label: (
             <span>
-              违规 <Badge count={p.validation?.hard_violations ?? 0} overflowCount={999} showZero color={violations.length ? "#cf1322" : "#52c41a"} />
+              校验结果 <Badge count={p.validation?.hard_violations ?? 0} overflowCount={999} showZero color={violations.length ? "#cf1322" : "#52c41a"} />
             </span>
           ),
-          children: p.validating && !p.validation ? (
+          children: !p.validation || p.validating ? (
             <Spin />
           ) : violations.length === 0 ? (
-            <Empty description="没有违反必须遵守的规则" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <div className="validation-success">
+              <CheckCircleFilled aria-hidden="true" />
+              <strong>没有违反必须遵守的规则</strong>
+              <span>发布前将再次校验</span>
+            </div>
           ) : (
             <List
               size="small"

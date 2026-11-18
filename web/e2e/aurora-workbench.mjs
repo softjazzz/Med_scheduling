@@ -36,6 +36,7 @@ export async function verifyAuroraWorkbench(args, onlyCase = "all") {
   check(await page.getByRole("button", { name: "退出登录" }).isVisible(), "S25 AC-01: identity and sign-out stay reachable");
   }
   if (onlyCase !== "shell") {
+    await page.setViewportSize({ width: 1487, height: 1058 });
     const request = async (method, suffix, body) => {
       const response = await fetch(`${baseUrl}/api/v1/wards/${wardId}${suffix}`, {
         method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
@@ -68,6 +69,19 @@ export async function verifyAuroraWorkbench(args, onlyCase = "all") {
     await page.locator(".period-select").click();
     await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "2044-11-14 至 2044-11-20" }).click();
     await page.locator(".grid-scroll").waitFor();
+    const composition = await page.evaluate(() => {
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+      return {
+        statusAboveTools: box(".status-line").bottom <= box(".period-toolbar").top,
+        legendAboveGrid: box(".legend").bottom <= box(".grid-scroll").top,
+        panelContainsPeriod: document.querySelector(".roster-surface").contains(document.querySelector(".period-select")),
+        chipInset: box(".grid-cell").width - box(".shift-pill").width,
+        rowHeight: box(".grid-row").height,
+      };
+    });
+    check(composition.statusAboveTools, "S25 AC-08: version status precedes the main controls");
+    check(composition.legendAboveGrid && composition.panelContainsPeriod, "S25 AC-08: period and shift key precede the grid inside the roster panel");
+    check(composition.rowHeight >= 40 && composition.chipInset >= 18, "S25 AC-08: roster uses readable rows with inset shift labels");
     check(await page.getByRole("region", { name: "班表编辑区" }).isVisible(), "S25 AC-02: editing tools and table share a readable roster surface");
     const surface = await page.getByRole("region", { name: "班表编辑区" }).evaluate((e) => ({
       radius: parseFloat(getComputedStyle(e).borderRadius),
@@ -117,6 +131,7 @@ export async function verifyAuroraWorkbench(args, onlyCase = "all") {
     mkdirSync(output, { recursive: true });
     await page.waitForFunction(() => !document.querySelector(".ant-message-notice"));
     await page.screenshot({ path: path.join(output, "s25-desktop.png"), fullPage: true });
+    await page.screenshot({ path: path.join(output, "s25-desktop-viewport.png") });
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "打开导航" }).waitFor();

@@ -35,3 +35,5 @@
 final result: passed
 
 代码`ad4bb8f`最终完整门禁已通过：engine625/API556/Web12+532/harness8，见S25完成报告。最终200人桌面p95 17ms/max17.30ms、390px页面溢出0。设计对照、专项与full的证据分别保留；节电模式引起的首轮失败未删除，不将设计对照通过冒充门禁通过。
+
+2026-11-17 用户指出首版与指定稿的布局偏差。首版 passed 结论未覆盖布局保真度，已按 AC-08 修订。桌面同视口对照见 [指定稿](docs/specs/S25-aurora-workbench/assets/approved-layout.png) 与 [真实周班表](docs/specs/S25-aurora-workbench/assets/verified-week.png)。

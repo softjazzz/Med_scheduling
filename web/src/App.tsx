@@ -303,7 +303,7 @@ export function App() {
         </Layout.Header>
         <Layout className="app-body">
           {!narrow && (
-            <Layout.Sider width={204} theme="light" className="app-sider">
+            <Layout.Sider width={220} theme="light" className="app-sider">
               <div className="app-brand">
                 <span className="brand-icon"><CalendarOutlined aria-hidden /></span>
                 <div><strong>护理排班</strong><span>护士长工作台</span></div>

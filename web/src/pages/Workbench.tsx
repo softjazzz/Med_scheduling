@@ -484,175 +484,109 @@ export function Workbench() {
 
   return (
     <div className="workbench">
-      <div className="toolbar period-toolbar">
-        <Select
-          className="period-select"
-          placeholder="选择排班周期"
-          value={period?.id}
-          onChange={(id: string) => void confirmLeave().then((leave) => leave && setPeriodId(id))}
-          options={periods.map((p) => ({ value: p.id, label: `${p.start_date} 至 ${p.end_date}` }))}
-          aria-label="排班周期"
-        />
-        {canWrite && (
-          <Button
-            icon={<PlusOutlined />}
-            onClick={() => void confirmLeave().then((leave) => leave && setPeriodModal(true))}
-          >
-            新建周期
-          </Button>
-        )}
-        {versions.length > 0 && (
-          <Select
-            className="version-select"
-            value={viewing ?? undefined}
-            onChange={switchVersion}
-            options={versions.map((v) => ({
-              value: v.version,
-              label: `第 ${v.version} 版${v.is_head ? "（当前）" : ""}`,
-            }))}
-            aria-label="班表版本"
-          />
-        )}
-        {canWrite && period && (
-          <Tooltip title={period.published_version ? "已发布的周期不能重新生成；请使用缺岗修复、换班或手动解锁" : undefined}>
-            <Button
-              type="primary"
-              icon={<ThunderboltOutlined />}
-              onClick={generate}
-              disabled={!!active || period.published_version !== null}
-            >
-              {period.roster_version ? "重新生成" : "生成班表"}
-            </Button>
-          </Tooltip>
-        )}
-        {canWrite && period && period.published_version !== null && rosterReady && (
-          <AbsenceWorkbench
-            key={period.id}
-            period={period}
-            base={base}
-            pbase={pbase!}
-            staff={staffQ.data ?? []}
-            shifts={shiftsQ.data ?? []}
-            onDirtyChange={setAbsenceDirty}
-            onRepairFinished={refreshAfterRepair}
-            onPublished={finishRepairPublication}
-          />
-        )}
-      </div>
-
-      <PeriodModal open={periodModal} onCancel={() => setPeriodModal(false)} onCreate={createPeriod} />
-
-      {!period && (
-        <Empty description={canWrite ? "还没有排班周期，请先新建周期" : "还没有排班周期"} />
-      )}
-      {job && active && (
-        <JobProgress
-          job={job}
-          onCancel={canWrite ? () => void api.post<Job>(`${base}/solve-jobs/${job.id}/cancel`, {}).then(setJob) : undefined}
-        />
-      )}
-      {job && !active && (
-        <JobResult
-          job={job}
-          names={names}
-          onClose={() => setJob(null)}
-          onAdopt={
-            canWrite && job.result?.roster_version && !job.result.adopted
-              ? () => void adopt(job.result!.roster_version!)
-              : undefined
-          }
-        />
-      )}
-      {period && viewing === null && !active && (
-        <Empty description={canWrite ? "这个周期还没有班表，点击“生成班表”" : "这个周期还没有班表"} />
-      )}
-
-      {period && viewing !== null && !rosterReady && (
-        <div role="status" className="mb"><Spin size="small" /> 正在加载第 {viewing} 版班表…</div>
-      )}
       {rosterReady && roster && draft && viewed && (
-        <>
-          <section className="roster-surface" aria-label="班表编辑区">
-          <div className="status-line">
-            <Tag color={viewed.source === "solve" ? "blue" : "cyan"}>
-              {VERSION_SOURCE_TEXT[viewed.source] ?? viewed.source}
+        <div className="status-line">
+          <strong className="version-stamp">{viewed.published ? "发布版" : "草案"} v{roster.version}</strong>
+          <Tag color={viewed.source === "solve" ? "blue" : "cyan"}>
+            {VERSION_SOURCE_TEXT[viewed.source] ?? viewed.source}
+          </Tag>
+          {viewed.publishable ? <Tag color="green">已保存版本无违规</Tag> : <Tag color="red">有违规，不可发布</Tag>}
+          {viewed.published ? <Tag color="blue">已发布</Tag> : <Tag>草案（未发布）</Tag>}
+          {period && period.published_version !== null && !viewed.published && (
+            <Tag color="orange">已发布的是第 {period.published_version} 版</Tag>
+          )}
+          {draft.dirty && <Tag color="gold">有 {changedCells(draft).length} 格未保存</Tag>}
+          {validation && (
+            <Tag color={validation.hard_violations ? "red" : "green"}>
+              {validating ? "校验中…" : `当前违规 ${validation.hard_violations} 处`}
             </Tag>
-            {viewed.publishable ? <Tag color="green">已保存版本无违规</Tag> : <Tag color="red">有违规，不可发布</Tag>}
-            {viewed.published ? <Tag color="blue">已发布</Tag> : <Tag>草案（未发布）</Tag>}
-            {period && period.published_version !== null && !viewed.published && (
-              <Tag color="orange">已发布的是第 {period.published_version} 版</Tag>
-            )}
-            {draft.dirty && <Tag color="gold">有 {changedCells(draft).length} 格未保存</Tag>}
-            {validation && (
-              <Tag color={validation.hard_violations ? "red" : "green"}>
-                {validating ? "校验中…" : `当前违规 ${validation.hard_violations} 处`}
-              </Tag>
-            )}
-            {!isHead && head && (
-              <span>
-                正在查看历史版本（当前为第 {head.version} 版）
-                {canWrite && (
-                  <Button size="small" type="link" onClick={() => void adopt(roster.version)}>
-                    设为当前版本
-                  </Button>
-                )}
-              </span>
-            )}
-          </div>
-          {viewed.stale && (
-            <Alert
-              type="warning"
-              showIcon
-              className="mb"
-              title="规则、人员、请假或节假日已变化，这个版本需要重新生成"
-              description="违规标记已按最新规则计算。"
+          )}
+          {!isHead && head && (
+            <span>
+              正在查看历史版本（当前为第 {head.version} 版）
+              {canWrite && (
+                <Button size="small" type="link" onClick={() => void adopt(roster.version)}>
+                  设为当前版本
+                </Button>
+              )}
+            </span>
+          )}
+        </div>
+      )}
+      <section className="roster-surface" aria-label="班表编辑区">
+        <div className="toolbar period-toolbar">
+          <Select
+            className="period-select"
+            placeholder="选择排班周期"
+            value={period?.id}
+            onChange={(id: string) => void confirmLeave().then((leave) => leave && setPeriodId(id))}
+            options={periods.map((p) => ({ value: p.id, label: `${p.start_date} 至 ${p.end_date}` }))}
+            aria-label="排班周期"
+          />
+          {canWrite && (
+            <Button
+              icon={<PlusOutlined />}
+              onClick={() => void confirmLeave().then((leave) => leave && setPeriodModal(true))}
+            >
+              新建周期
+            </Button>
+          )}
+          {versions.length > 0 && (
+            <Select
+              className="version-select"
+              value={viewing ?? undefined}
+              onChange={switchVersion}
+              options={versions.map((v) => ({
+                value: v.version,
+                label: `第 ${v.version} 版${v.is_head ? "（当前）" : ""}`,
+              }))}
+              aria-label="班表版本"
             />
           )}
-          <div className="toolbar">
-            <Segmented
-              value={mode}
-              onChange={(v) => {
-                setMode(v as Mode);
-                setEditor(null);
-              }}
-              options={[
-                { value: "edit", label: "修改", disabled: !editable },
-                { value: "lock", label: "锁定", disabled: !editable },
-                { value: "inspect", label: "查看依据" },
-              ]}
-              aria-label="点击格子时"
+          <span className="command-spacer" />
+          {canWrite && period && (
+            <Tooltip title={period.published_version ? "已发布的周期不能重新生成；请使用缺岗修复、换班或手动解锁" : undefined}>
+              <Button
+                type="primary"
+                icon={<ThunderboltOutlined />}
+                onClick={generate}
+                disabled={!!active || period.published_version !== null}
+              >
+                {period.roster_version ? "重新生成" : "生成班表"}
+              </Button>
+            </Tooltip>
+          )}
+          {canWrite && period && period.published_version !== null && rosterReady && (
+            <AbsenceWorkbench
+              key={period.id}
+              period={period}
+              base={base}
+              pbase={pbase!}
+              staff={staffQ.data ?? []}
+              shifts={shiftsQ.data ?? []}
+              onDirtyChange={setAbsenceDirty}
+              onRepairFinished={refreshAfterRepair}
+              onPublished={finishRepairPublication}
             />
-            {editable && (
-              <Space wrap>
-                <Tooltip title="撤销">
-                  <Button aria-label="撤销" icon={<UndoOutlined />} disabled={!canUndo(draft)} onClick={() => setDraft(undo(draft))} />
-                </Tooltip>
-                <Tooltip title="重做">
-                  <Button aria-label="重做" icon={<RedoOutlined />} disabled={!canRedo(draft)} onClick={() => setDraft(redo(draft))} />
-                </Tooltip>
-                <Button type="primary" icon={<SaveOutlined />} disabled={!draft.dirty} loading={saving} onClick={() => void save()}>
-                  保存
-                </Button>
-                <Button
-                  icon={<SendOutlined />}
-                  disabled={draft.dirty || viewed.published || !viewed.publishable}
-                  onClick={() =>
-                    modal.confirm({
-                      title: `发布第 ${roster.version} 版？`,
-                      content: "发布后班次视为确定；之后的改动需要通过缺岗修复、换班或解锁，并重新发布。",
-                      okText: "发布",
-                      cancelText: "取消",
-                      onOk: publish,
-                    })
-                  }
-                >
-                  发布
-                </Button>
-                <Button disabled={!draft.dirty} onClick={() => setDraft(load(draft.saved.cells, roster.locks, roster.dates))}>
-                  放弃修改
-                </Button>
-              </Space>
-            )}
+          )}
+          {editable && draft && roster && viewed && (
+            <Button
+              icon={<SendOutlined />}
+              disabled={draft.dirty || viewed.published || !viewed.publishable}
+              onClick={() =>
+                modal.confirm({
+                  title: `发布第 ${roster.version} 版？`,
+                  content: "发布后班次视为确定；之后的改动需要通过缺岗修复、换班或解锁，并重新发布。",
+                  okText: "发布",
+                  cancelText: "取消",
+                  onOk: publish,
+                })
+              }
+            >
+              发布
+            </Button>
+          )}
+          {rosterReady && roster && viewed && (
             <Space wrap>
               <Button
                 icon={<DownloadOutlined />}
@@ -673,38 +607,115 @@ export function Workbench() {
                 打印
               </Button>
             </Space>
-          </div>
+          )}
+        </div>
 
-          <RosterGrid
-            rows={rows}
-            dates={roster.dates}
-            holidays={holidays}
-            cells={draft.cells}
-            shifts={shifts}
-            cellMarks={validation?.cell_marks ?? {}}
-            dayMarks={validation?.day_marks ?? {}}
-            isLocked={lockedFn}
-            changed={changed}
-            diff={diffKeys}
-            manual={manual}
-            selected={selected}
-            validation={validation}
-            pending={validating}
-            onCellClick={onCellClick}
+        <PeriodModal open={periodModal} onCancel={() => setPeriodModal(false)} onCreate={createPeriod} />
+
+        {!period && (
+          <Empty description={canWrite ? "还没有排班周期，请先新建周期" : "还没有排班周期"} />
+        )}
+        {job && active && (
+          <JobProgress
+            job={job}
+            onCancel={canWrite ? () => void api.post<Job>(`${base}/solve-jobs/${job.id}/cancel`, {}).then(setJob) : undefined}
           />
-          <div className="legend">
-            {[...shifts.values()].map((s) => (
-              <span key={s.code} className="legend-item">
-                <i style={{ background: s.color }} />
-                {s.code} {s.display_name}
-              </span>
-            ))}
-            <span className="legend-item"><i className="legend-violated" />违规</span>
-            <span className="legend-item"><i className="legend-changed" />未保存</span>
-            <span className="legend-item"><i className="legend-manual" />手工修改</span>
-          </div>
+        )}
+        {job && !active && (
+          <JobResult
+            job={job}
+            names={names}
+            onClose={() => setJob(null)}
+            onAdopt={
+              canWrite && job.result?.roster_version && !job.result.adopted
+                ? () => void adopt(job.result!.roster_version!)
+                : undefined
+            }
+          />
+        )}
+        {period && viewing === null && !active && (
+          <Empty description={canWrite ? "这个周期还没有班表，点击“生成班表”" : "这个周期还没有班表"} />
+        )}
 
-          </section>
+        {period && viewing !== null && !rosterReady && (
+          <div role="status" className="mb"><Spin size="small" /> 正在加载第 {viewing} 版班表…</div>
+        )}
+        {rosterReady && roster && draft && viewed && (
+          <>
+            {viewed.stale && (
+              <Alert
+                type="warning"
+                showIcon
+                className="mb"
+                title="规则、人员、请假或节假日已变化，这个版本需要重新生成"
+                description="违规标记已按最新规则计算。"
+              />
+            )}
+            <div className="legend">
+              {[...shifts.values()].map((s) => (
+                <span key={s.code} className="legend-item">
+                  <i style={{ background: s.color }} />
+                  {s.code} {s.display_name}
+                </span>
+              ))}
+              <span className="legend-item"><i className="legend-violated" />违规</span>
+              <span className="legend-item"><i className="legend-changed" />未保存</span>
+              <span className="legend-item"><i className="legend-manual" />手工修改</span>
+            </div>
+            <RosterGrid
+              rows={rows}
+              dates={roster.dates}
+              holidays={holidays}
+              cells={draft.cells}
+              shifts={shifts}
+              cellMarks={validation?.cell_marks ?? {}}
+              dayMarks={validation?.day_marks ?? {}}
+              isLocked={lockedFn}
+              changed={changed}
+              diff={diffKeys}
+              manual={manual}
+              selected={selected}
+              validation={validation}
+              pending={validating}
+              onCellClick={onCellClick}
+            />
+            <div className="toolbar grid-tools">
+              <span className="roster-count">{rows.length} 名护士</span>
+              <Segmented
+                value={mode}
+                onChange={(v) => {
+                  setMode(v as Mode);
+                  setEditor(null);
+                }}
+                options={[
+                  { value: "edit", label: "修改", disabled: !editable },
+                  { value: "lock", label: "锁定", disabled: !editable },
+                  { value: "inspect", label: "查看依据" },
+                ]}
+                aria-label="点击格子时"
+              />
+              {editable && (
+                <Space wrap>
+                  <Tooltip title="撤销">
+                    <Button aria-label="撤销" icon={<UndoOutlined />} disabled={!canUndo(draft)} onClick={() => setDraft(undo(draft))} />
+                  </Tooltip>
+                  <Tooltip title="重做">
+                    <Button aria-label="重做" icon={<RedoOutlined />} disabled={!canRedo(draft)} onClick={() => setDraft(redo(draft))} />
+                  </Tooltip>
+                  <Button type="primary" icon={<SaveOutlined />} disabled={!draft.dirty} loading={saving} onClick={() => void save()}>
+                    保存
+                  </Button>
+                  <Button disabled={!draft.dirty} onClick={() => setDraft(load(draft.saved.cells, roster.locks, roster.dates))}>
+                    放弃修改
+                  </Button>
+                </Space>
+              )}
+            </div>
+          </>
+        )}
+      </section>
+      {rosterReady && roster && draft && viewed && (
+        <>
           <InsightTabs
             active={tab}
             onActive={setTab}
