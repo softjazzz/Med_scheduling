@@ -69,6 +69,14 @@ export async function verifyAuroraWorkbench(args, onlyCase = "all") {
     await page.locator(".period-select").click();
     await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "2044-11-14 至 2044-11-20" }).click();
     await page.locator(".grid-scroll").waitFor();
+    const textSizes = (selectors) => page.evaluate((items) => items.map((item) =>
+      getComputedStyle(document.querySelector(item)).fontSize), selectors);
+    const mainText = [".grid-name .name", ".shift-pill", ".grid-day"];
+    await page.getByText(/^当前违规 \d+ 处$/).waitFor();
+    assert.deepEqual(await textSizes([...mainText, ".grid-corner", ".grid-total-head",
+      ".grid-name .meta", ".staff-emblem", ".grid-count", ".grid-total"]),
+    ["13px", "13px", "13px", "13px", "13px", "12px", "12px", "12px", "12px"],
+    "S25 AC-09: desktop roster typography");
     const composition = await page.evaluate(() => {
       const box = (selector) => document.querySelector(selector).getBoundingClientRect();
       return {
@@ -134,6 +142,7 @@ export async function verifyAuroraWorkbench(args, onlyCase = "all") {
     await page.screenshot({ path: path.join(output, "s25-desktop-viewport.png") });
 
     await page.setViewportSize({ width: 390, height: 844 });
+    assert.deepEqual(await textSizes(mainText), ["12px", "12px", "12px"], "S25 AC-09: mobile roster typography");
     await page.getByRole("button", { name: "打开导航" }).waitFor();
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "S25 AC-03: 390px page does not overflow horizontally");
     for (const label of ["打开导航", "退出登录"]) {

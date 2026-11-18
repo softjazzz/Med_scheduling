@@ -194,7 +194,8 @@ button, input, select, textarea { font: inherit; }
   .app-header .header-icon { color:#a6532d; background:#ffe1c8; width:40px; height:40px; border-radius:50%; }
   .app-header .ward-select { height:38px; font-size:16px; }
   .workbench > .insights .ant-tabs-tab { font-size:16px; }
-  .roster-surface .grid-name .name,.roster-surface .shift-pill { font-size:16px; }
+  .roster-surface :is(.grid-name .name, .shift-pill, .grid-day, .grid-corner, .grid-total-head) { font-size:13px; }
+  .roster-surface :is(.grid-name .meta, .staff-emblem, .grid-count-name, .grid-count, .grid-total) { font-size:12px; }
 }
 @media (min-width: 1050px) {
   .shift-pill[data-caption]::before { content: attr(data-caption); margin-right:4px; color:var(--aurora-secondary); font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
