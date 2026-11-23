@@ -21,13 +21,13 @@
 
 ## 2. 五角色授权、排班专员选取与 S26 `service_scope` 真实鉴权
 
-- [ ] T2.1 新建 `api/tests/test_org_authorization.py`，基于主合成拓扑夹具先写**公开 API 红灯测试**：
+- [x] T2.1 新建 `api/tests/test_org_authorization.py`，基于主合成拓扑夹具先写**公开 API 红灯测试**：
   - 同大科读取与越权写阻断：默认只读 `dept_head_nurse`（仅持 `department` `read`）可读 `A1`/`A2` 及对应 `/org/tree`，访问 `B1`/`C1`/`X1`/不存在 UUID 统一 `403 WARD_FORBIDDEN`；默认只读 `dept_head_nurse` 与默认未获写权的 `nursing_dept` 尝试写 `A1` 人员或班表返回 `403 ROLE_FORBIDDEN`（AC-03）；
   - **P1 失败与正例（S26 `service_scope` 真实鉴权）**：
     - 获授 `DEPT_ICU` `write` 的 `scheduler_specialist`（及同样获显式 `write` 的管理者）在 `A1` 提交 `oncall_tier2` + `service_scope=(department, DEPT_ICU)` 保存成功且回读保留 `department` 归属（验证不再静默覆写为 `ward`）；获授 `CAMPUS_A` `write` 的专员/管理者提交 `oncall_tier3` + `service_scope=(campus, CAMPUS_A)` 保存回读成功（AC-04）；
     - `head_nurse`（`A1`）提交 `department`/`campus`/`A2` 仍返回 `403 FORBIDDEN_SERVICE_SCOPE`；专员提交异大科 `DEPT_SURG`、异院区 `CAMPUS_B`、异租户 `DEPT_X` 或仅读未授写的 `CAMPUS_A` 均返回 `403 FORBIDDEN_SERVICE_SCOPE` 且不建新版本；`primary` 指定 `department` 返回 `422 ASSIGNMENT_INVALID`；`POST .../rosters/validate` 同等拦截越权归属且拒绝 `nurse`（AC-04）；
   - 排班专员全流程与撤销无残余权限：护理部按 `job_title` + `employee_no` 检索候选 → 将病区 `A1` 的 `nurse` 授予 `DEPT_ICU` 写权（`allow_cross_ward_copy=false`）→ 其可写 `A1`/`A2`、被拒 `B1` → 撤销最后一条授权后自动降回 `nurse`，再访 `A2` 返回 `403`，访 `A1` `/staff` 立即恢复普通护士脱敏视图且 `solve-jobs/input` 返回 `403`（零残余专员权限）；非护理部调用候选/授权/撤销返回 `403 ROLE_FORBIDDEN`；跨租户 `scope_id` 返回 `403 ORG_SCOPE_FORBIDDEN`；对 `nursing_dept` 授权返回 `422 INVALID_GRANT_TARGET`（AC-05）。
-- [ ] T2.2 实现 `auth.py` 统一 `load_principal` 与细粒度能力拆分（解耦写权与隐私读权）、`ai/gateway.py` 复用 `load_principal`、`idempotency.py`/`audit.py` 适配 `TenantScope`、`routes/org.py`、`routes/me.py`、`domain/wards.py`、`cli.py`、`ai/tools.py`，以及 `domain/rosters.py::resolve_assignments` + `routes/rosters.py` 的 S26 真实鉴权接线，使 T2.1、`test_multi_assignment_roundtrip.py`、`test_auth_errors.py`、`test_ai.py`、`test_cli.py` 全绿（AC-03–AC-05、AC-09）。
+- [x] T2.2 实现 `auth.py` 统一 `load_principal` 与细粒度能力拆分（解耦写权与隐私读权）、`ai/gateway.py` 复用 `load_principal`、`idempotency.py`/`audit.py` 适配 `TenantScope`、`routes/org.py`、`routes/me.py`、`domain/wards.py`、`cli.py`、`ai/tools.py`，以及 `domain/rosters.py::resolve_assignments` + `routes/rosters.py` 的 S26 真实鉴权接线，使 T2.1、`test_multi_assignment_roundtrip.py`、`test_auth_errors.py`、`test_ai.py`、`test_cli.py` 全绿（AC-03–AC-05、AC-09）。
 
 ## 3. 人员单条编辑、孕哺生命周期与护士敏感字段剥离
 

@@ -109,16 +109,29 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("tenant", type=uuid.UUID)
     p.add_argument("code")
     p.add_argument("name")
+    p = sub.add_parser("create-department")
+    p.add_argument("tenant", type=uuid.UUID)
+    p.add_argument("code")
+    p.add_argument("name")
+    p.add_argument("--campus", default=None)
     p = sub.add_parser("create-ward")
     p.add_argument("tenant", type=uuid.UUID)
     p.add_argument("code")
     p.add_argument("name")
     p.add_argument("--sites", default="")
+    p.add_argument("--department", default=None)
     p = sub.add_parser("create-user")
     p.add_argument("tenant", type=uuid.UUID)
     p.add_argument("display_name")
-    p.add_argument("role", choices=["head_nurse", "nurse"])
+    p.add_argument(
+        "role",
+        choices=["nursing_dept", "dept_head_nurse", "head_nurse", "scheduler_specialist", "nurse"],
+    )
     p.add_argument("--wards", default="")
+    p.add_argument("--staff-id", type=uuid.UUID, default=None)
+    p.add_argument("--employee-no", default=None)
+    p.add_argument("--job-title", default=None)
+    p.add_argument("--department", default=None)
     p = sub.add_parser("issue-token")
     p.add_argument("user", type=uuid.UUID)
     p.add_argument("--days", type=int, default=30)
@@ -138,6 +151,17 @@ def main(argv: list[str] | None = None) -> None:
             print(admin.create_tenant(conn, args.name))
         elif args.command == "create-site":
             print(admin.create_site(conn, args.tenant, args.code, args.name))
+        elif args.command == "create-department":
+            campus_id: uuid.UUID | None = None
+            if args.campus:
+                campus_row = conn.execute(
+                    "SELECT id FROM site WHERE tenant_id = %s AND (code = %s OR id::text = %s)",
+                    (args.tenant, args.campus, args.campus),
+                ).fetchone()
+                if campus_row is None:
+                    raise SystemExit("unknown campus")
+                campus_id = campus_row["id"]
+            print(admin.create_department(conn, args.tenant, args.code, args.name, campus_id))
         elif args.command == "create-ward":
             codes = [c for c in args.sites.split(",") if c]
             rows = conn.execute(
@@ -145,12 +169,50 @@ def main(argv: list[str] | None = None) -> None:
             ).fetchall()
             if len(rows) != len(codes):
                 raise SystemExit("unknown site code")
+            dept_id: uuid.UUID | None = None
+            if args.department:
+                dept_row = conn.execute(
+                    "SELECT id FROM department "
+                    "WHERE tenant_id = %s AND (code = %s OR id::text = %s)",
+                    (args.tenant, args.department, args.department),
+                ).fetchone()
+                if dept_row is None:
+                    raise SystemExit("unknown department")
+                dept_id = dept_row["id"]
             print(
-                admin.create_ward(conn, args.tenant, args.code, args.name, [r["id"] for r in rows])
+                admin.create_ward(
+                    conn,
+                    args.tenant,
+                    args.code,
+                    args.name,
+                    [r["id"] for r in rows],
+                    department_id=dept_id,
+                )
             )
         elif args.command == "create-user":
             wards = [uuid.UUID(w) for w in args.wards.split(",") if w]
-            print(admin.create_user(conn, args.tenant, args.display_name, args.role, wards))
+            user_id = admin.create_user(
+                conn,
+                args.tenant,
+                args.display_name,
+                args.role,
+                wards,
+                staff_id=args.staff_id,
+                employee_no=args.employee_no,
+                job_title=args.job_title,
+            )
+            if args.department:
+                dept_row = conn.execute(
+                    "SELECT id FROM department "
+                    "WHERE tenant_id = %s AND (code = %s OR id::text = %s)",
+                    (args.tenant, args.department, args.department),
+                ).fetchone()
+                if dept_row is None:
+                    raise SystemExit("unknown department")
+                admin.grant_org_scope(
+                    conn, args.tenant, user_id, "department", dept_row["id"], "read"
+                )
+            print(user_id)
         elif args.command == "issue-token":
             expires = datetime.now(UTC) + timedelta(days=args.days)
             print(admin.issue_token(conn, args.user, expires))

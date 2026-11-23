@@ -31,7 +31,13 @@ RESULT_SCHEMA = "nsched-tool-result/v1"
 IDENTITY_FIELDS = frozenset(
     {"tenant", "tenant_id", "hospital", "ward", "ward_id", "user", "user_id", "role"}
 )
-ROLE_TEXT = {"head_nurse": "护士长", "nurse": "护士"}
+ROLE_TEXT = {
+    "nursing_dept": "护理部",
+    "dept_head_nurse": "科护士长",
+    "head_nurse": "护士长",
+    "scheduler_specialist": "排班专员",
+    "nurse": "护士",
+}
 
 
 class ToolError(Exception):
@@ -485,7 +491,7 @@ def run(ctx: ToolContext, name: str, raw_input: Any) -> dict[str, Any]:
             f"工具参数不能包含身份字段：{', '.join(identity)}；身份由会话确定",
             ctx.trace_id,
         )
-    if t.write and not ctx.scope.principal.can_write:
+    if t.write and not ctx.scope.principal.can_write_ward(ctx.scope.ward_id):
         return error_result("ROLE_FORBIDDEN", "当前用户只能查看，不能提出规则修改", ctx.trace_id)
     try:
         args = t.model.model_validate(raw_input)

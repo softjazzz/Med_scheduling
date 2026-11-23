@@ -15,7 +15,9 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from nsched_api.auth import Principal
 from nsched_api.db import Conn
+from nsched_api.domain.org import WardTopology
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 
@@ -30,6 +32,12 @@ SLOT_ORDER = {
     "oncall_tier3": 3,
 }
 VALID_SLOTS = frozenset(SLOT_ORDER)
+ALLOWED_SCOPE_LEVELS_BY_SLOT: dict[str, frozenset[str]] = {
+    "primary": frozenset({"ward"}),
+    "standby": frozenset({"ward"}),
+    "oncall_tier2": frozenset({"department", "ward"}),
+    "oncall_tier3": frozenset({"campus", "ward"}),
+}
 
 VERSION_COLUMNS = (
     "id, period_id, version, source, parent_version, cells, cell_sources, locks, input_id, "
@@ -200,10 +208,13 @@ def resolve_assignments(
     dates: list[date],
     staff_codes: set[str],
     shift_by_code: Mapping[str, Mapping[str, Any]],
+    principal: Principal | None = None,
+    topology: WardTopology | None = None,
+    ward_departments: Mapping[uuid.UUID, uuid.UUID | None] | None = None,
     parent_assignments: Sequence[Mapping[str, Any]] | None = None,
     source: str = "manual",
 ) -> list[Assignment]:
-    """Validate and enrich client assignments from trusted server templates and scope."""
+    """Validate and enrich client assignments from trusted server templates and org scopes."""
     allowed_dates = {d.isoformat() for d in dates}
     ward_scope = {"level": "ward", "id": str(ward_id)}
     reused = _parent_index(parent_assignments)
@@ -213,24 +224,86 @@ def resolve_assignments(
     resolved: list[Assignment] = []
 
     for idx, raw in enumerate(raw_assignments):
-        scope_in = raw.get("service_scope")
-        if scope_in is not None:
-            level = scope_in.get("level")
-            scope_id = scope_in.get("id")
-            if level != "ward" or scope_id != str(ward_id):
-                raise ApiError(
-                    403,
-                    "FORBIDDEN_SERVICE_SCOPE",
-                    "没有权限为该组织范围排班",
-                    "当前账号仅获授权为本病区排班，不能指定无权的大科、院区或其他病区",
-                )
-        scope_out = dict(ward_scope)
-
         slot = str(raw["slot"])
         staff = str(raw["staff"])
         day_raw = raw["date"]
         day_iso = day_raw.isoformat() if isinstance(day_raw, date) else str(day_raw)
         code = str(raw["shift_code"])
+
+        scope_in = raw.get("service_scope")
+        if scope_in is None:
+            if principal is not None and not principal.can_write_ward(ward_id):
+                raise ApiError(
+                    403,
+                    "FORBIDDEN_SERVICE_SCOPE",
+                    "没有权限为该组织范围排班",
+                    "当前账号没有该病区的排班写权",
+                )
+            scope_out = dict(ward_scope)
+        else:
+            level = str(scope_in.get("level") or "")
+            raw_scope_id = str(scope_in.get("id") or "")
+            if principal is None:
+                if level != "ward" or raw_scope_id != str(ward_id):
+                    raise ApiError(
+                        403,
+                        "FORBIDDEN_SERVICE_SCOPE",
+                        "没有权限为该组织范围排班",
+                        "当前账号仅获授权为本病区排班，不能指定无权的大科、院区或其他病区",
+                    )
+                scope_out = dict(ward_scope)
+            else:
+                if (
+                    level not in ("ward", "department", "campus")
+                    or (level == "department" and not principal.write_department_ids)
+                    or (level == "campus" and not principal.write_campus_ids)
+                    or (level == "ward" and not principal.write_ward_ids)
+                ):
+                    raise ApiError(
+                        403,
+                        "FORBIDDEN_SERVICE_SCOPE",
+                        "没有权限为该组织范围排班",
+                        "当前账号未获该层级组织范围的排班写权",
+                    )
+                try:
+                    scope_uuid = uuid.UUID(raw_scope_id)
+                except (ValueError, AttributeError):
+                    errors.append(
+                        {
+                            "path": f"assignments[{idx}].service_scope.id",
+                            "message": f"组织范围 ID 格式不合法：{raw_scope_id}",
+                        }
+                    )
+                    continue
+                topo_dept = topology.department_id if topology is not None else None
+                topo_campuses = topology.campus_ids if topology is not None else frozenset()
+                scope_ward_dept = (
+                    (ward_departments or {}).get(scope_uuid) if level == "ward" else None
+                )
+                if not principal.can_use_service_scope(
+                    ward_id,
+                    level,
+                    scope_uuid,
+                    ward_department_id=topo_dept,
+                    ward_campus_ids=topo_campuses,
+                    scope_ward_department_id=scope_ward_dept,
+                ):
+                    raise ApiError(
+                        403,
+                        "FORBIDDEN_SERVICE_SCOPE",
+                        "没有权限为该组织范围排班",
+                        "当前账号未获该病区、大科或院区的排班写权，或目标不属于当前病区组织树",
+                    )
+                allowed_levels = ALLOWED_SCOPE_LEVELS_BY_SLOT.get(slot)
+                if allowed_levels is not None and level not in allowed_levels:
+                    errors.append(
+                        {
+                            "path": f"assignments[{idx}].service_scope.level",
+                            "message": f"岗位 {slot} 不允许使用 {level} 级别服务范围",
+                        }
+                    )
+                    continue
+                scope_out = {"level": level, "id": str(scope_uuid)}
 
         if slot not in VALID_SLOTS:
             errors.append({"path": f"assignments[{idx}].slot", "message": f"未知岗位 {slot}"})

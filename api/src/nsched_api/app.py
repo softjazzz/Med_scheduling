@@ -26,6 +26,7 @@ from nsched_api.routes import (
     jobs,
     ledgers,
     me,
+    org,
     periods,
     publishing,
     rosters,
@@ -95,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     errors.install(app)
     for module in (
         me,
+        org,
         wards,
         staff,
         shift_types,

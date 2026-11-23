@@ -19,7 +19,7 @@ from fastapi import Depends, Header, Request
 from fastapi.responses import JSONResponse
 from psycopg.types.json import Jsonb
 
-from nsched_api.auth import WardScope
+from nsched_api.auth import TenantScope, WardScope
 from nsched_api.db import Conn, Database
 from nsched_api.errors import ApiError, trace_id
 from nsched_api.privacy_crypto import PrivacyContext
@@ -60,7 +60,7 @@ def request_hash(request: Request, payload: Any) -> str:
 
 def run_write(
     request: Request,
-    scope: WardScope,
+    scope: WardScope | TenantScope,
     key: str,
     payload: Any,
     operation: Operation,
@@ -80,7 +80,7 @@ def run_write(
     user = scope.principal.user_id
     private_context = PrivacyContext(
         tenant_id=scope.tenant_id,
-        ward_id=scope.ward_id,
+        ward_id=scope.ward_id if scope.ward_id is not None else "tenant",
         entity_type="idempotency_record",
         entity_id=f"{user}:{key}",
         field="body",

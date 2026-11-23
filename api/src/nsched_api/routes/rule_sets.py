@@ -194,6 +194,7 @@ def save_rule_set(
 
 @router.get("/wards/{ward_id}/rule-set")
 def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> dict[str, Any]:
+    can_view_private = scope.principal.can_view_private_rules(scope.ward_id)
     with db.tx_for_scope(scope) as conn:
         row = conn.execute(
             _SELECT + " JOIN ward w ON w.id = r.ward_id AND w.rule_set_version = r.version "
@@ -201,7 +202,7 @@ def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> di
             (scope.ward_id,),
         ).fetchone()
         if row is not None:
-            row = hydrate_version(conn, row, private=scope.principal.can_write)
+            row = hydrate_version(conn, row, private=can_view_private)
         names = shift_names(conn, scope.ward_id)
         users = user_names(conn, row["rules"]) if row else {}
     if row is None:
@@ -214,7 +215,7 @@ def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> di
             "rule_count": 0,
         }
     out = version_out(row)
-    out["rules"] = with_descriptions(out["rules"], names, users, scope.principal.can_write)
+    out["rules"] = with_descriptions(out["rules"], names, users, can_view_private)
     return out
 
 
@@ -257,11 +258,12 @@ def get_rule_notes(
 def list_versions(
     scope: ReadScope, db: Annotated[Database, Depends(database)]
 ) -> list[dict[str, Any]]:
+    can_view_private = scope.principal.can_view_private_rules(scope.ward_id)
     with db.tx_for_scope(scope) as conn:
         rows = conn.execute(
             _SELECT + " WHERE r.ward_id = %s ORDER BY r.version DESC", (scope.ward_id,)
         ).fetchall()
-        rows = [hydrate_version(conn, r, private=scope.principal.can_write) for r in rows]
+        rows = [hydrate_version(conn, r, private=can_view_private) for r in rows]
     return [version_out(r, with_rules=False) for r in rows]
 
 
@@ -269,18 +271,19 @@ def list_versions(
 def get_version(
     scope: ReadScope, version: int, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
+    can_view_private = scope.principal.can_view_private_rules(scope.ward_id)
     with db.tx_for_scope(scope) as conn:
         row = conn.execute(
             _SELECT + " WHERE r.ward_id = %s AND r.version = %s", (scope.ward_id, version)
         ).fetchone()
         if row is not None:
-            row = hydrate_version(conn, row, private=scope.principal.can_write)
+            row = hydrate_version(conn, row, private=can_view_private)
         names = shift_names(conn, scope.ward_id)
         users = user_names(conn, row["rules"]) if row else {}
     if row is None:
         raise ApiError(404, "RULE_SET_VERSION_NOT_FOUND", "没有这个规则集版本")
     out = version_out(row)
-    out["rules"] = with_descriptions(out["rules"], names, users, scope.principal.can_write)
+    out["rules"] = with_descriptions(out["rules"], names, users, can_view_private)
     return out
 
 

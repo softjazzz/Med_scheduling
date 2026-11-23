@@ -18,6 +18,7 @@ from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.explain import explain
+from nsched_api.domain.org import ward_topology, writable_ward_departments
 from nsched_api.domain.publishing import (
     changes_between_assignments,
     unlock_errors,
@@ -282,7 +283,7 @@ def _check_cells(cells: dict[str, list[str]], days: int) -> None:
 
 @router.post("/wards/{ward_id}/periods/{period_id}/rosters/validate")
 def validate_cells(
-    scope: ReadScope,
+    scope: WriteScope,
     period_id: uuid.UUID,
     body: Validate,
     db: Annotated[Database, Depends(database)],
@@ -298,12 +299,17 @@ def validate_cells(
         if body.assignments is not None:
             staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
             shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
+            topology = ward_topology(conn, scope.ward_id)
+            ward_depts = writable_ward_departments(conn, scope.principal)
             resolved = resolve_assignments(
                 [a.model_dump(mode="python") for a in body.assignments],
                 ward_id=scope.ward_id,
                 dates=dates,
                 staff_codes=staff_codes,
                 shift_by_code=shift_by_code,
+                principal=scope.principal,
+                topology=topology,
+                ward_departments=ward_depts,
             )
             cells = project_primary_cells(resolved, dates, sorted(staff_codes))
             if body.cells is not None:
@@ -373,12 +379,17 @@ def save_manual_version(
             )
             has_multi = False
         else:
+            topology = ward_topology(conn, scope.ward_id)
+            ward_depts = writable_ward_departments(conn, scope.principal)
             assignments = resolve_assignments(
                 [a.model_dump(mode="python") for a in body.assignments],
                 ward_id=scope.ward_id,
                 dates=dates,
                 staff_codes=staff_codes,
                 shift_by_code=shift_by_code,
+                principal=scope.principal,
+                topology=topology,
+                ward_departments=ward_depts,
                 parent_assignments=parent.get("assignments") if parent else None,
             )
             cells = project_primary_cells(assignments, dates, sorted(staff_codes))

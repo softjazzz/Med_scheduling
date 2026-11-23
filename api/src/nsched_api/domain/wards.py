@@ -16,14 +16,19 @@ def ward_summaries(conn: Conn, ward_ids: Sequence[uuid.UUID]) -> list[dict[str, 
     rows = conn.execute(
         """
         SELECT w.id, w.code, w.name, w.timezone, w.config_version, w.rule_set_version,
+               w.department_id,
+               d.code AS department_code,
+               d.name AS department_name,
+               d.campus_id,
                coalesce(
                    jsonb_agg(jsonb_build_object('code', s.code, 'name', s.name) ORDER BY s.code)
                    FILTER (WHERE s.id IS NOT NULL), '[]') AS sites
         FROM ward w
+        LEFT JOIN department d ON d.id = w.department_id
         LEFT JOIN ward_site ws ON ws.ward_id = w.id
         LEFT JOIN site s ON s.id = ws.site_id
         WHERE w.id = ANY(%s)
-        GROUP BY w.id ORDER BY w.code
+        GROUP BY w.id, d.code, d.name, d.campus_id ORDER BY w.code
         """,
         (list(ward_ids),),
     ).fetchall()
@@ -35,6 +40,10 @@ def ward_summaries(conn: Conn, ward_ids: Sequence[uuid.UUID]) -> list[dict[str, 
             "timezone": r["timezone"],
             "config_version": r["config_version"],
             "rule_set_version": r["rule_set_version"],
+            "department_id": str(r["department_id"]) if r["department_id"] else None,
+            "department_code": r["department_code"],
+            "department_name": r["department_name"],
+            "campus_id": str(r["campus_id"]) if r["campus_id"] else None,
             "sites": r["sites"],
         }
         for r in rows

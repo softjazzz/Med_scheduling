@@ -15,7 +15,7 @@ from typing import Any
 from nsched_api.ai import context
 from nsched_api.ai.bridge import BridgeClient, BridgeError
 from nsched_api.ai.tools import ToolContext, error_result, run
-from nsched_api.auth import Principal, WardScope
+from nsched_api.auth import WardScope, load_principal
 from nsched_api.db import Database
 from nsched_api.domain.pseudonym import for_ward
 
@@ -29,23 +29,10 @@ def session_scope(db: Database, dsh_session_id: str) -> tuple[WardScope, uuid.UU
         found = conn.execute("SELECT * FROM resolve_ai_session(%s)", (dsh_session_id,)).fetchone()
         if found is None:
             return None
-        user = conn.execute(
-            "SELECT id, tenant_id, role, display_name FROM app_user WHERE id = %s AND active",
-            (found["user_id"],),
-        ).fetchone()
-        if user is None or user["tenant_id"] != found["tenant_id"]:
-            return None
-        wards = conn.execute(
-            "SELECT ward_id FROM user_ward WHERE user_id = %s", (user["id"],)
-        ).fetchall()
-    principal = Principal(
-        user_id=user["id"],
-        tenant_id=user["tenant_id"],
-        role=user["role"],
-        display_name=user["display_name"],
-        ward_ids=frozenset(w["ward_id"] for w in wards),
-    )
-    if found["ward_id"] not in principal.ward_ids:
+        principal = load_principal(conn, found["user_id"])
+    if principal is None or principal.tenant_id != found["tenant_id"]:
+        return None
+    if found["ward_id"] not in principal.read_ward_ids:
         return None
     return WardScope(principal, found["ward_id"]), found["ai_session_id"]
 

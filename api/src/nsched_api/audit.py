@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import Request
 from psycopg.types.json import Jsonb
 
-from nsched_api.auth import WardScope
+from nsched_api.auth import TenantScope, WardScope
 from nsched_api.db import Conn
 from nsched_api.errors import trace_id
 from nsched_api.ids import uuid7
@@ -16,7 +16,7 @@ from nsched_api.ids import uuid7
 def record(
     conn: Conn,
     request: Request,
-    scope: WardScope,
+    scope: WardScope | TenantScope,
     action: str,
     target_type: str,
     target_id: str | None = None,

@@ -80,11 +80,12 @@ def proposal_views(
     conn: Conn, rows: list[dict[str, Any]], scope: WardScope
 ) -> list[dict[str, Any]]:
     names = decided_names(conn, rows)
+    can_view_private = scope.principal.can_view_private_rules(scope.ward_id)
     return [
         proposals.view(
-            proposals.hydrate_private(conn, r) if scope.principal.can_write else r,
+            proposals.hydrate_private(conn, r) if can_view_private else r,
             names.get(r["decided_by"]),
-            can_write=scope.principal.can_write,
+            can_write=can_view_private,
         )
         for r in rows
     ]
@@ -190,10 +191,7 @@ def list_proposals(
     db: Annotated[Database, Depends(database)],
     status: str | None = None,
 ) -> list[dict[str, Any]]:
-    can_write_fn = getattr(scope.principal, "can_write_ward", None)
-    can_write = bool(
-        can_write_fn(scope.ward_id) if callable(can_write_fn) else scope.principal.can_write
-    )
+    can_write = scope.principal.can_write_ward(scope.ward_id)
     if can_write:
         _expire(request, scope, db)
     with db.tx_for_scope(scope) as conn:
