@@ -10,7 +10,7 @@ from nsched_api.db import Conn
 
 STAFF_COLUMNS = (
     "id, code, employee_no, name, labels, pools, sites, employment_start, employment_end, "
-    "target_minutes, long_absences, version, archived_at"
+    "target_minutes, long_absences, phone, job_title, mentor_qualified, version, archived_at"
 )
 SHIFT_COLUMNS = (
     "id, code, display_name, color, state, segments, paid_minutes, tags, site, "

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
 from nsched_api import audit
-from nsched_api.auth import CurrentPrincipal, ReadScope, WriteScope, database
+from nsched_api.auth import CurrentPrincipal, ManagerReadScope, WriteScope, database
 from nsched_api.db import Conn, Database, trusted
 from nsched_api.domain.config import load_staff
 from nsched_api.domain.rules import ensure_rules_still_valid
@@ -55,7 +55,7 @@ def download_template(principal: CurrentPrincipal) -> Response:
 
 @router.post("/wards/{ward_id}/staff-import/preview")
 def preview(
-    scope: ReadScope,
+    scope: ManagerReadScope,
     db: Annotated[Database, Depends(database)],
     file: Annotated[UploadFile, File()],
 ) -> dict[str, Any]:

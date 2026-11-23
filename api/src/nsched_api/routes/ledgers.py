@@ -158,7 +158,7 @@ def get_statistics(
 ) -> dict[str, Any]:
     _range(first, last)
     with db.tx_for_scope(scope) as conn:
-        return statistics(conn, scope.ward_id, first, last)
+        return statistics(conn, scope.ward_id, first, last, nurse_view=scope.principal.is_nurse)
 
 
 @router.get("/wards/{ward_id}/statistics.xlsx")
@@ -170,12 +170,13 @@ def export(
     last: Annotated[date, Query(alias="to")],
 ) -> Response:
     _range(first, last)
+    nurse_view = scope.principal.is_nurse
     with db.tx_for_scope(scope) as conn:
-        stats = statistics(conn, scope.ward_id, first, last)
+        stats = statistics(conn, scope.ward_id, first, last, nurse_view=nurse_view)
         names = {s["code"]: s["name"] for s in load_staff(conn, scope.ward_id, True)}
         ward = conn.execute("SELECT name FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
         assert ward is not None
-        content = export_statistics(stats, names, ward["name"])
+        content = export_statistics(stats, names, ward["name"], nurse_view=nurse_view)
         # S21G: audited in the same transaction, only once the workbook is built.
         audit.record(
             conn,

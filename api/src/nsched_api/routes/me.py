@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 
 from nsched_api.auth import CurrentPrincipal, database
 from nsched_api.db import Database
+from nsched_api.domain.pregnancy import load_self_restrictions
 from nsched_api.domain.wards import ward_summaries
 
 router = APIRouter(tags=["me"])
@@ -31,4 +32,20 @@ def me(principal: CurrentPrincipal, db: Annotated[Database, Depends(database)]) 
             "write_campus_ids": sorted(str(x) for x in principal.write_campus_ids),
             "cross_ward_copy_ward_ids": sorted(str(x) for x in principal.cross_ward_copy_ward_ids),
         },
+    }
+
+
+@router.get("/me/restrictions")
+def my_restrictions(
+    principal: CurrentPrincipal, db: Annotated[Database, Depends(database)]
+) -> dict[str, Any]:
+    """Self-service pregnancy/lactation restrictions bound to principal.staff_id (S27 AC-08)."""
+    if principal.staff_id is None:
+        return {"bound": False, "pregnancy_lactation": []}
+    with db.tx_for_principal(principal) as conn:
+        items = load_self_restrictions(conn, principal.staff_id)
+    return {
+        "bound": True,
+        "staff_id": str(principal.staff_id),
+        "pregnancy_lactation": items,
     }

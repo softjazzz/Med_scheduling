@@ -224,18 +224,22 @@ def get_attention(
     scope: ReadScope, db: Annotated[Database, Depends(database)], on: date | None = None
 ) -> dict[str, Any]:
     """Rules expired, expiring within 14 days, or due for review (S05 AC-03)."""
+    can_view_private = scope.principal.can_view_private_rules(scope.ward_id)
     with db.tx_for_scope(scope) as conn:
-        _version, entries = head_entries(conn, scope.ward_id)
+        _version, entries = head_entries(conn, scope.ward_id, private=can_view_private)
         names = shift_names(conn, scope.ward_id)
         tz = conn.execute("SELECT timezone FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
     assert tz is not None
     today = on or datetime.now(ZoneInfo(tz["timezone"])).date()
-    by_id = {e.rule.get("id"): e for e in entries}
+    by_id = {
+        e.rule.get("id"): rule_for_person(e.model_dump(mode="json"), can_view_private)
+        for e in entries
+    }
     items = [
         a
         | {
-            "business_label": by_id[a["rule_id"]].rule.get("business_label"),
-            "description": describe(by_id[a["rule_id"]].rule, names),
+            "business_label": by_id[a["rule_id"]]["rule"].get("business_label"),
+            "description": describe(by_id[a["rule_id"]]["rule"], names),
         }
         for a in attention(entries, today)
     ]
@@ -247,10 +251,15 @@ def get_rule_notes(
     scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
     """Rules applied to the whole period although valid for part of it (S05-Q11)."""
+    can_view_private = scope.principal.can_view_private_rules(scope.ward_id)
     with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
-        _version, entries = head_entries(conn, scope.ward_id)
-    _rules, notices = for_period(entries, period["start_date"], period["end_date"])
+        _version, entries = head_entries(conn, scope.ward_id, private=can_view_private)
+    projected = [
+        RuleEntry.model_validate(rule_for_person(e.model_dump(mode="json"), can_view_private))
+        for e in entries
+    ]
+    _rules, notices = for_period(projected, period["start_date"], period["end_date"])
     return {"notices": notices}
 
 

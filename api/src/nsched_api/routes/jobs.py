@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
-from nsched_api.auth import ReadScope, WriteScope, database
+from nsched_api.auth import ManagerReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.publishing import changes_between
 from nsched_api.domain.rosters import load_version
@@ -64,7 +64,7 @@ def start_job(
 
 @router.get("/wards/{ward_id}/periods/{period_id}/solve-jobs")
 def list_jobs(
-    scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
+    scope: ManagerReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> list[dict[str, Any]]:
     with db.tx_for_scope(scope) as conn:
         load_period(conn, scope.ward_id, period_id)
@@ -78,7 +78,7 @@ def list_jobs(
 
 @router.get("/wards/{ward_id}/solve-jobs/{job_id}")
 def get_job(
-    scope: ReadScope, job_id: uuid.UUID, db: Annotated[Database, Depends(database)]
+    scope: ManagerReadScope, job_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
     with db.tx_for_scope(scope) as conn:
         row = load_job(conn, scope.ward_id, job_id)
@@ -106,7 +106,7 @@ def get_job(
 
 @router.get("/wards/{ward_id}/solve-jobs/{job_id}/input")
 def get_input(
-    scope: ReadScope, job_id: uuid.UUID, db: Annotated[Database, Depends(database)]
+    scope: ManagerReadScope, job_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
     """The exact engine input of a job: codes only, never names (AC-04)."""
     with db.tx_for_scope(scope) as conn:

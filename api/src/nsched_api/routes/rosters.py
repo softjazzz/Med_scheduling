@@ -14,7 +14,7 @@ from nsched_engine.solve import diff
 from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
-from nsched_api.auth import ReadScope, WriteScope, database
+from nsched_api.auth import ManagerReadScope, ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.explain import explain
@@ -38,6 +38,7 @@ from nsched_api.domain.rosters import (
     period_dates,
     project_primary_cells,
     resolve_assignments,
+    segments_scheduled_minutes,
     version_assignments,
 )
 from nsched_api.domain.snapshot import build
@@ -140,6 +141,12 @@ def version_problem(conn: Conn, row: dict[str, Any]) -> ValidatedProblem:
     return parsed.problem
 
 
+def _nurse_assignment_out(item: dict[str, Any]) -> dict[str, Any]:
+    out = {k: v for k, v in item.items() if k != "paid_minutes"}
+    out["scheduled_minutes"] = segments_scheduled_minutes(item.get("segments") or ())
+    return out
+
+
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters")
 def list_versions(
     scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
@@ -153,6 +160,13 @@ def list_versions(
             "FROM roster_version WHERE period_id = %s ORDER BY version DESC",
             (period_id,),
         ).fetchall()
+    if scope.principal.is_nurse:
+        published = period.get("published_version")
+        return [
+            {k: v for k, v in version_summary(r, ward, period).items() if k != "note"}
+            for r in rows
+            if published is not None and r["version"] == published
+        ]
     return [version_summary(r, ward, period) for r in rows]
 
 
@@ -176,6 +190,8 @@ def get_version(
 ) -> dict[str, Any]:
     with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
+        if scope.principal.is_nurse and period.get("published_version") != version:
+            raise ApiError(403, "ROSTER_NOT_PUBLISHED", "该班表版本尚未发布")
         row = load_version(conn, period_id, version)
         ward = _ward(conn, scope.ward_id)
         shift_map = (
@@ -183,6 +199,15 @@ def get_version(
         )
     dates = period_dates(period["start_date"], period["end_date"])
     assignments = version_assignments(row, dates, scope.ward_id, shift_map)
+    if scope.principal.is_nurse:
+        summary = {k: v for k, v in version_summary(row, ward, period).items() if k != "note"}
+        return summary | {
+            "dates": [d.isoformat() for d in dates],
+            "cells": row["cells"],
+            "assignments": [_nurse_assignment_out(a) for a in assignments],
+            "has_multi_assignments": bool(row["has_multi_assignments"]),
+            "cell_sources": row["cell_sources"],
+        }
     return version_summary(row, ward, period) | {
         "dates": [d.isoformat() for d in dates],
         "cells": row["cells"],
@@ -224,7 +249,7 @@ def adopt_version(
 
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters/{version}/quality")
 def get_quality(
-    scope: ReadScope,
+    scope: ManagerReadScope,
     period_id: uuid.UUID,
     version: int,
     db: Annotated[Database, Depends(database)],
@@ -254,6 +279,19 @@ def get_explanation(
 ) -> dict[str, Any]:
     with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
+        if scope.principal.is_nurse:
+            if period.get("published_version") != version:
+                raise ApiError(403, "ROLE_FORBIDDEN", "只能查看本人已发布班表的排班说明")
+            own = (
+                conn.execute(
+                    "SELECT code FROM staff WHERE id = %s AND ward_id = %s",
+                    (scope.principal.staff_id, scope.ward_id),
+                ).fetchone()
+                if scope.principal.staff_id is not None
+                else None
+            )
+            if own is None or own["code"] != staff:
+                raise ApiError(403, "ROLE_FORBIDDEN", "只能查看本人的排班说明")
         row = load_version(conn, period_id, version)
         problem = version_problem(conn, row)
     if not period["start_date"] <= day <= period["end_date"] or staff not in row["cells"]:
@@ -262,8 +300,13 @@ def get_explanation(
     source = row["cell_sources"].get(staff, {}).get(day.isoformat())
     if source is None:
         source = "auto" if row["source"] == "solve" else "manual"
-    locked = any(
-        lock.get("staff") == staff and lock.get("date") == day.isoformat() for lock in row["locks"]
+    locked = (
+        False
+        if scope.principal.is_nurse
+        else any(
+            lock.get("staff") == staff and lock.get("date") == day.isoformat()
+            for lock in row["locks"]
+        )
     )
     return explain(problem, roster, staff, day) | {
         "source": "locked" if locked else source,
@@ -563,7 +606,7 @@ def save_manual_version(
 
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters/{a}/diff/{b}")
 def diff_versions(
-    scope: ReadScope,
+    scope: ManagerReadScope,
     period_id: uuid.UUID,
     a: int,
     b: int,
@@ -614,6 +657,8 @@ def export_version(
     """Excel export; only the published version without violations has no draft mark."""
     with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
+        if scope.principal.is_nurse and period.get("published_version") != version:
+            raise ApiError(403, "ROSTER_NOT_PUBLISHED", "只能导出已发布的班表版本")
         row = load_version(conn, period_id, version)
         ward = conn.execute("SELECT name FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
         names = {

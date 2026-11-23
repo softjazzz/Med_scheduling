@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
-from nsched_api.auth import ReadScope, WriteScope, database
+from nsched_api.auth import ManagerReadScope, ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.changes import cover_candidates, swap_candidates, swap_problems
 from nsched_api.domain.publishing import publish
@@ -130,7 +130,11 @@ def publications(
         ).fetchall()
     return [
         dict(r)
-        | {"published_at": r["published_at"].isoformat(), "changed_cells": len(r["changes"])}
+        | {
+            "published_at": r["published_at"].isoformat(),
+            "changed_cells": len(r["changes"]),
+            **({"note": None} if scope.principal.is_nurse else {}),
+        }
         for r in rows
     ]
 
@@ -227,7 +231,7 @@ def start_repair(
 
 @router.get("/wards/{ward_id}/periods/{period_id}/cover-candidates")
 def get_cover_candidates(
-    scope: ReadScope,
+    scope: ManagerReadScope,
     period_id: uuid.UUID,
     db: Annotated[Database, Depends(database)],
     day: Annotated[date, Query(alias="date")],
@@ -250,7 +254,7 @@ def get_cover_candidates(
 
 @router.get("/wards/{ward_id}/periods/{period_id}/swap-candidates")
 def get_swap_candidates(
-    scope: ReadScope,
+    scope: ManagerReadScope,
     period_id: uuid.UUID,
     db: Annotated[Database, Depends(database)],
     staff: Annotated[str, Query(max_length=64)],

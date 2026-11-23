@@ -96,6 +96,8 @@ def balances(
     ledgers: Mapping[str, LedgerDef],
     staff_codes: Iterable[str],
     anchor: date | None = None,
+    *,
+    published_only: bool = False,
 ) -> dict[str, dict[str, int]]:
     """Balances per ledger and person for periods starting before ``before``.
 
@@ -126,18 +128,33 @@ def balances(
         if row["staff_code"] in out[row["ledger_key"]]:
             out[row["ledger_key"]][row["staff_code"]] += row["count"]
 
-    periods = conn.execute(
-        """
-        SELECT p.start_date, v.cells, i.problem
-        FROM schedule_period p
-        JOIN roster_version v ON v.period_id = p.id
-             AND v.version = coalesce(p.published_version, p.roster_version)
-        JOIN solve_input i ON i.id = v.input_id
-        WHERE p.ward_id = %s AND p.start_date >= %s AND p.start_date < %s
-        ORDER BY p.start_date
-        """,
-        (ward_id, first, before),
-    ).fetchall()
+    if published_only:
+        periods = conn.execute(
+            """
+            SELECT p.start_date, v.cells, i.problem
+            FROM schedule_period p
+            JOIN roster_version v ON v.period_id = p.id
+                 AND v.version = p.published_version
+            JOIN solve_input i ON i.id = v.input_id
+            WHERE p.ward_id = %s AND p.published_version IS NOT NULL
+              AND p.start_date >= %s AND p.start_date < %s
+            ORDER BY p.start_date
+            """,
+            (ward_id, first, before),
+        ).fetchall()
+    else:
+        periods = conn.execute(
+            """
+            SELECT p.start_date, v.cells, i.problem
+            FROM schedule_period p
+            JOIN roster_version v ON v.period_id = p.id
+                 AND v.version = coalesce(p.published_version, p.roster_version)
+            JOIN solve_input i ON i.id = v.input_id
+            WHERE p.ward_id = %s AND p.start_date >= %s AND p.start_date < %s
+            ORDER BY p.start_date
+            """,
+            (ward_id, first, before),
+        ).fetchall()
     for period in periods:
         parsed = parse_problem(period["problem"])
         if parsed.problem is None:

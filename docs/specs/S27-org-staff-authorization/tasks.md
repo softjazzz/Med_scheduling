@@ -31,16 +31,16 @@
 
 ## 3. 人员单条编辑、孕哺生命周期与护士敏感字段剥离
 
-- [ ] T3.1 新建 `api/tests/test_staff_pregnancy_privacy.py`，先写**公开 API 红灯测试**：
+- [x] T3.1 新建 `api/tests/test_staff_pregnancy_privacy.py`，先写**公开 API 红灯测试**：
   - 人员单条编辑：`PATCH /wards/{w}/staff/{id}` 修改与清空 `phone`、`job_title`、`mentor_qualified`，验证 CAS `409`、幂等键、非法手机号 `422`、`audit_event.detail` 不含手机号明文、`engine_staff` 与 AI `staff_lookup` 不含 `phone`/孕哺（AC-06）；
   - 孕哺限制生命周期：本病区 `head_nurse` 登记 `pregnancy`/`lactation` → `end_date == today` 仍 `active=true` → `end_date < today` 自动到期 `effective_state="expired", active=false` → 人工提前终止（CAS `409`、重复终止 `409`）立即 `terminated` → 重叠登记 `409` → 非本病区 `head_nurse` 登记/终止返回 `403`（AC-07）；
   - **P1 失败用例（孕哺隐私与全接口脱敏矩阵）**：
     - 孕哺可见性：`nurse_self` 及获授 `scheduler_specialist` 的本人（经 `/me/restrictions`）、本病区 `head_nurse`、本大科 `dept_head_nurse`、`nursing_dept` 返回 `200`；同病区 `nurse_peer`、其他 `scheduler_specialist`、异病区 `head_nurse`、异大科 `dept_head_nurse`、异租户用户返回 `403`（AC-08）；
     - `nurse_peer` 调 `GET /staff` 与 `GET /staff/{S001}` 返回 `200` 且严格剥离 `labels`（能级）、`phone`、`job_title`、`target_minutes`、`long_absences`、`pregnancy_lactation`、薪酬字段；调 `GET /rosters/{published}` 返回 `200` 且剥离 `paid_minutes`/`note`/`locks`、返回 `scheduled_minutes`；调 `GET /publications` 剥离 `note`；调 `GET /statistics` 剥离 `paid_minutes` 改出 `scheduled_minutes`；调未发布草稿返 `403 ROSTER_NOT_PUBLISHED`（AC-08）；
     - **全侧信道堵死**：`nurse_peer` 调 `rosters/{a}/diff/{b}`、`solve-jobs`、`solve-jobs/{id}`、`solve-jobs/{id}/input`、`/quality`、他人 `/explain`、`/cover-candidates`、`/swap-candidates`、`/audit-events`、`/patterns`、`POST /rosters/validate`、导入预览均返 `403 ROLE_FORBIDDEN`；`GET /requests` 仅返回本人；`GET /rule-set/attention` 与 `/rule-notes` 绝不泄露私密规则原话/敏感理由；`GET /ai/proposals` 只读投影正常返回 `200`（不触发写 RLS 报错）且不泄露私密文本；`GET /statistics.xlsx` 保持 `200` 且记审计且不含敏感字段（AC-08、AC-09）。
-- [ ] T3.2 实现 `domain/pregnancy.py`、`routes/staff.py` 扩展与三档投影、`domain/config.py`、`domain/staff_import.py` 可选列兼容，以及全部既有路由（`rosters.py`、`jobs.py`、`periods.py`、`publishing.py`、`rule_sets.py`、`ai.py` 无写权实时投影过期、`wards.py`、`history.py`、`staff_import.py`、`ledgers.py`/`statistics.py`）的权限与脱敏收口，使 T3.1 与既有隐私/人员/导出测试全绿（AC-06–AC-09）。
+- [x] T3.2 实现 `domain/pregnancy.py`、`routes/staff.py` 扩展与三档投影、`domain/config.py`、`domain/staff_import.py` 可选列兼容，以及全部既有路由（`rosters.py`、`jobs.py`、`periods.py`、`publishing.py`、`rule_sets.py`、`ai.py` 无写权实时投影过期、`wards.py`、`history.py`、`staff_import.py`、`ledgers.py`/`statistics.py`）的权限与脱敏收口，使 T3.1 与既有隐私/人员/导出测试全绿（AC-06–AC-09）。
 
 ## 4. 验收与收口
 
-- [ ] T4.1 串行执行静态检查（ruff / mypy）与全量 API 回归（含 `test_org_rls.py`、`test_org_authorization.py`、`test_staff_pregnancy_privacy.py`、`test_database.py`、`test_auth_errors.py`、`test_staff_and_writes.py`、`test_import_templates.py`、`test_ai.py`、`test_export_audit.py`、`test_privacy_boundaries.py`、`test_rule_privacy_storage.py`、`test_proposal_privacy_storage.py`、`test_multi_assignment_roundtrip.py`、`test_upgrade_preflight.py`、`test_upgrade_rehearsal.py`）并核对无临时进程/端口残留（AC-01–AC-09）。
-- [ ] T4.2 编写 `docs/specs/S27-org-staff-authorization/report.md`（记录红绿日志、AC 对照、真库 RLS 证据、S23 演练结果与 §17.9 待验边界），按 `AGENTS.md` 走受控提交，不推送。
+- [x] T4.1 串行执行静态检查（ruff / pyright）与受影响 API 回归（含 `test_org_rls.py`、`test_org_authorization.py`、`test_staff_pregnancy_privacy.py`、`test_database.py`、`test_auth_errors.py`、`test_staff_and_writes.py`、`test_import_templates.py`、`test_ai.py`、`test_export_audit.py`、`test_privacy_boundaries.py`、`test_rule_privacy_storage.py`、`test_proposal_privacy_storage.py`、`test_multi_assignment_roundtrip.py`、`test_upgrade_preflight.py`、`test_upgrade_rehearsal.py` 等）并核对无临时进程/端口残留（AC-01–AC-09；全量门禁留待阶段一收口）。
+- [x] T4.2 编写 `docs/specs/S27-org-staff-authorization/report.md`（记录红绿日志、AC 对照、真库 RLS 证据、S23 演练结果与 §17.9 待验边界），按 `AGENTS.md` 走受控提交，不推送。

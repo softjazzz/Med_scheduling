@@ -294,13 +294,24 @@ def list_requests(
 ) -> list[dict[str, Any]]:
     with db.tx_for_scope(scope) as conn:
         load_period(conn, scope.ward_id, period_id)
-        rows = conn.execute(
-            f"SELECT {REQUEST_COLUMNS} FROM period_request r JOIN staff s ON s.id = r.staff_id "
-            "WHERE r.period_id = %s"
-            + ("" if include_withdrawn else " AND r.withdrawn_at IS NULL")
-            + " ORDER BY r.start_date, s.code, r.id",
-            (period_id,),
-        ).fetchall()
+        if scope.principal.is_nurse:
+            if scope.principal.staff_id is None:
+                return []
+            rows = conn.execute(
+                f"SELECT {REQUEST_COLUMNS} FROM period_request r JOIN staff s ON s.id = r.staff_id "
+                "WHERE r.period_id = %s AND r.staff_id = %s"
+                + ("" if include_withdrawn else " AND r.withdrawn_at IS NULL")
+                + " ORDER BY r.start_date, s.code, r.id",
+                (period_id, scope.principal.staff_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"SELECT {REQUEST_COLUMNS} FROM period_request r JOIN staff s ON s.id = r.staff_id "
+                "WHERE r.period_id = %s"
+                + ("" if include_withdrawn else " AND r.withdrawn_at IS NULL")
+                + " ORDER BY r.start_date, s.code, r.id",
+                (period_id,),
+            ).fetchall()
     return [request_out(r) for r in rows]
 
 

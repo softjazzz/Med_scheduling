@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from nsched_api.auth import ReadScope, database
 from nsched_api.db import Database
 from nsched_api.domain.wards import ward_summary
+from nsched_api.errors import ApiError
 
 router = APIRouter(tags=["wards"])
 
@@ -25,6 +26,8 @@ def audit_events(
     db: Annotated[Database, Depends(database)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[dict[str, Any]]:
+    if not scope.principal.is_manager:
+        raise ApiError(403, "ROLE_FORBIDDEN", "仅管理者可查看审计日志")
     with db.tx_for_scope(scope) as conn:
         rows = conn.execute(
             """

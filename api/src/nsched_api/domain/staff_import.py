@@ -33,12 +33,18 @@ COLUMNS = (
     ("在册开始", False, "日期，如 2026-12-01；可空"),
     ("在册结束", False, "日期；可空"),
     ("周期目标工时（小时）", False, "数字，如 160；可空"),
+    ("手机号", False, "11 位中国大陆手机号，如 13800001234；可空"),
+    ("职称", False, "如 护师、主管护师、副主任护师；可空"),
+    ("带教资格", False, "是 / 否；可空，默认否"),
 )
 REQUIRED = [name for name, required, _ in COLUMNS if required]
 POOLS = {"轮转": "rotating", "固定行政班": "fixed_admin", "专职夜班": "fixed_night"}
 POOLS |= {v: v for v in list(POOLS.values())}
 _SPLIT = re.compile(r"[,，、;；\s]+")
 _CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+_PHONE = re.compile(r"^1[3-9]\d{9}$")
+_BOOL_TRUE = frozenset({"是", "true", "1", "yes", "y"})
+_BOOL_FALSE = frozenset({"否", "false", "0", "no", "n"})
 
 
 def template_workbook() -> bytes:
@@ -214,6 +220,33 @@ def parse_row(
             target = round(hours * 60)
         except ValueError:
             error("周期目标工时（小时）", "请填写 0 到 1488 之间的数字")
+    optional: dict[str, Any] = {}
+    if "手机号" in cells:
+        raw_phone = _text(cells.get("手机号"))
+        if not raw_phone:
+            optional["phone"] = None
+        elif _PHONE.fullmatch(raw_phone):
+            optional["phone"] = raw_phone
+        else:
+            error("手机号", "手机号格式不对，请填写 11 位中国大陆手机号")
+    if "职称" in cells:
+        raw_title = _text(cells.get("职称"))
+        if len(raw_title) > 32:
+            error("职称", "不能超过 32 个字符")
+        else:
+            optional["job_title"] = raw_title or None
+    if "带教资格" in cells:
+        raw_mentor_val = cells.get("带教资格")
+        if isinstance(raw_mentor_val, bool):
+            optional["mentor_qualified"] = raw_mentor_val
+        else:
+            raw_mentor = _text(raw_mentor_val).lower()
+            if not raw_mentor or raw_mentor in _BOOL_FALSE:
+                optional["mentor_qualified"] = False
+            elif raw_mentor in _BOOL_TRUE:
+                optional["mentor_qualified"] = True
+            else:
+                error("带教资格", "请填写“是”或“否”")
     if len(errors) > before:
         return None
     return ParsedRow(
@@ -227,6 +260,7 @@ def parse_row(
             "employment_start": start,
             "employment_end": end,
             "target_minutes": target,
+            **optional,
         },
         code,
     )
@@ -240,6 +274,9 @@ COMPARED = (
     "employment_start",
     "employment_end",
     "target_minutes",
+    "phone",
+    "job_title",
+    "mentor_qualified",
 )
 
 
@@ -303,7 +340,11 @@ def plan_import(
         if current is None:
             plan.creates.append(parsed)
             continue
-        changed = [f for f in COMPARED if _normalise(current[f]) != _normalise(parsed.values[f])]
+        changed = [
+            f
+            for f in COMPARED
+            if f in parsed.values and _normalise(current[f]) != _normalise(parsed.values[f])
+        ]
         if changed:
             plan.updates.append((parsed, current, changed))
         else:

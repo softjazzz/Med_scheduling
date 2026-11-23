@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from nsched_api import audit
-from nsched_api.auth import ReadScope, WriteScope, database
+from nsched_api.auth import ManagerReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
 from nsched_api.domain.history_import import MAX_FILE_BYTES, plan_history, read_grid
@@ -92,7 +92,7 @@ def _require_past(end: date, timezone: str) -> None:
 
 @router.post("/wards/{ward_id}/history-import/preview")
 def preview(
-    scope: ReadScope,
+    scope: ManagerReadScope,
     db: Annotated[Database, Depends(database)],
     file: Annotated[UploadFile, File()],
     mapping: Annotated[str | None, Form()] = None,
@@ -258,7 +258,7 @@ def commit(
 
 @router.get("/wards/{ward_id}/patterns")
 def patterns(
-    scope: ReadScope,
+    scope: ManagerReadScope,
     db: Annotated[Database, Depends(database)],
     first: Annotated[date | None, Query(alias="from")] = None,
     last: Annotated[date | None, Query(alias="to")] = None,

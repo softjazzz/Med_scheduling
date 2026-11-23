@@ -1,4 +1,4 @@
-"""Staff (S03 AC-13, AC-15, AC-16)."""
+"""Staff single-record edit, three-tier projection, and pregnancy restrictions (S03, S27)."""
 
 from __future__ import annotations
 
@@ -10,12 +10,20 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from nsched_api import audit
-from nsched_api.auth import ReadScope, WriteScope, database
+from nsched_api.auth import Principal, ReadScope, WardScope, WriteScope, database, ward_reader
 from nsched_api.db import Conn, Database, trusted
 from nsched_api.domain.config import STAFF_COLUMNS, load_staff
+from nsched_api.domain.pregnancy import (
+    PREGNANCY_COLUMNS,
+    active_summaries_by_staff,
+    load_staff_pregnancy,
+    pregnancy_out,
+    pregnancy_summary,
+    ward_today,
+)
 from nsched_api.domain.rules import ensure_rules_still_valid
 from nsched_api.domain.wards import bump_config_version, lock_config, site_codes
 from nsched_api.errors import ApiError
@@ -28,6 +36,38 @@ Code = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")]
 Tag = Annotated[str, Field(min_length=1, max_length=32, pattern=r"^\S+$")]
 Pool = Literal["rotating", "fixed_admin", "fixed_night"]
 MAX_PERIOD_MINUTES = 62 * 24 * 60
+PHONE_RE = re.compile(r"^1[3-9]\d{9}$")
+
+
+def _normalize_phone(value: Any) -> Any:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("手机号必须是字符串")
+    trimmed = value.strip()
+    if not trimmed:
+        return None
+    if not PHONE_RE.fullmatch(trimmed):
+        raise ValueError("手机号格式不正确，请填写 11 位中国大陆手机号")
+    return trimmed
+
+
+def _normalize_job_title(value: Any) -> Any:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("职称必须是字符串")
+    trimmed = value.strip()
+    return trimmed or None
+
+
+def _pregnancy_manager(scope: Annotated[WardScope, Depends(ward_reader)]) -> WardScope:
+    if not scope.principal.can_manage_pregnancy(scope.ward_id):
+        raise ApiError(403, "ROLE_FORBIDDEN", "仅本病区护士长可管理孕哺限制")
+    return scope
+
+
+PregnancyManageScope = Annotated[WardScope, Depends(_pregnancy_manager)]
 
 
 class LongAbsence(BaseModel):
@@ -56,6 +96,19 @@ class StaffFields(BaseModel):
     employment_end: date | None = None
     target_minutes: int | None = Field(default=None, ge=0, le=MAX_PERIOD_MINUTES)
     long_absences: list[LongAbsence] = []
+    phone: str | None = None
+    job_title: str | None = Field(default=None, max_length=32)
+    mentor_qualified: bool = False
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def _check_phone(cls, value: Any) -> Any:
+        return _normalize_phone(value)
+
+    @field_validator("job_title", mode="before")
+    @classmethod
+    def _check_job_title(cls, value: Any) -> Any:
+        return _normalize_job_title(value)
 
 
 class StaffCreate(StaffFields):
@@ -75,6 +128,19 @@ class StaffPatch(BaseModel):
     employment_end: date | None = None
     target_minutes: int | None = Field(default=None, ge=0, le=MAX_PERIOD_MINUTES)
     long_absences: list[LongAbsence] | None = None
+    phone: str | None = None
+    job_title: str | None = Field(default=None, max_length=32)
+    mentor_qualified: bool | None = None
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def _check_phone(cls, value: Any) -> Any:
+        return _normalize_phone(value)
+
+    @field_validator("job_title", mode="before")
+    @classmethod
+    def _check_job_title(cls, value: Any) -> Any:
+        return _normalize_job_title(value)
 
 
 class Expected(BaseModel):
@@ -83,8 +149,46 @@ class Expected(BaseModel):
     expected_version: int
 
 
-def staff_out(row: dict) -> dict[str, Any]:
-    return {
+class PregnancyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status_type: Literal["pregnancy", "lactation"]
+    start_date: date
+    end_date: date
+
+    @model_validator(mode="after")
+    def _ordered(self) -> PregnancyCreate:
+        if self.end_date < self.start_date:
+            raise ValueError("结束日期不能早于开始日期")
+        return self
+
+
+class PregnancyTerminate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int
+    note: str | None = Field(default=None, max_length=200)
+
+
+def staff_out(
+    row: dict[str, Any],
+    *,
+    viewer: Principal | None = None,
+    pregnancy: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    is_self = viewer is not None and viewer.staff_id is not None and viewer.staff_id == row["id"]
+    if viewer is not None and viewer.is_nurse:
+        out: dict[str, Any] = {
+            "id": str(row["id"]),
+            "code": row["code"],
+            "name": row["name"],
+            "archived": row["archived_at"] is not None,
+        }
+        if is_self:
+            out["phone"] = row["phone"]
+            out["pregnancy_lactation"] = pregnancy
+        return out
+    out = {
         "id": str(row["id"]),
         "code": row["code"],
         "employee_no": row["employee_no"],
@@ -98,9 +202,15 @@ def staff_out(row: dict) -> dict[str, Any]:
         "employment_end": row["employment_end"].isoformat() if row["employment_end"] else None,
         "target_minutes": row["target_minutes"],
         "long_absences": row["long_absences"],
+        "job_title": row["job_title"],
+        "mentor_qualified": bool(row["mentor_qualified"]),
         "version": row["version"],
         "archived": row["archived_at"] is not None,
     }
+    if viewer is None or viewer.is_manager or is_self:
+        out["phone"] = row["phone"]
+        out["pregnancy_lactation"] = pregnancy
+    return out
 
 
 def next_code(conn: Conn, ward_id: uuid.UUID) -> str:
@@ -184,7 +294,13 @@ def list_staff(
     include_archived: Annotated[bool, Query()] = False,
 ) -> list[dict[str, Any]]:
     with db.tx_for_scope(scope) as conn:
-        return [staff_out(r) for r in load_staff(conn, scope.ward_id, include_archived)]
+        rows = load_staff(conn, scope.ward_id, include_archived)
+        summaries = (
+            active_summaries_by_staff(conn, scope.ward_id)
+            if scope.principal.is_manager or scope.principal.staff_id is not None
+            else {}
+        )
+    return [staff_out(r, viewer=scope.principal, pregnancy=summaries.get(r["id"])) for r in rows]
 
 
 @router.get("/wards/{ward_id}/staff/{staff_id}")
@@ -196,9 +312,13 @@ def get_staff(
             f"SELECT {STAFF_COLUMNS} FROM staff WHERE id = %s AND ward_id = %s",
             (staff_id, scope.ward_id),
         ).fetchone()
-    if row is None:
-        raise ApiError(404, "STAFF_NOT_FOUND", "没有找到这名人员")
-    return staff_out(row)
+        if row is None:
+            raise ApiError(404, "STAFF_NOT_FOUND", "没有找到这名人员")
+        summary = None
+        if scope.principal.can_view_pregnancy(scope.ward_id, staff_id):
+            preg_rows, today = load_staff_pregnancy(conn, scope.ward_id, staff_id)
+            summary = pregnancy_summary(preg_rows, today)
+    return staff_out(row, viewer=scope.principal, pregnancy=summary)
 
 
 @router.post("/wards/{ward_id}/staff", status_code=201)
@@ -215,7 +335,7 @@ def create_staff(
         audit.record(
             conn, request, scope, "staff.create", "staff", str(row["id"]), {"code": row["code"]}
         )
-        return 201, staff_out(row)
+        return 201, staff_out(row, viewer=scope.principal)
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)
 
@@ -231,7 +351,7 @@ def patch_staff(
     def operation(conn: Conn) -> tuple[int, Any]:
         lock_config(conn, scope.ward_id)
         values = body.model_dump(exclude={"expected_version"}, exclude_unset=True)
-        nullable = {"employment_start", "employment_end", "target_minutes"}
+        nullable = {"employment_start", "employment_end", "target_minutes", "phone", "job_title"}
         for field, value in list(values.items()):
             if value is None and field not in nullable:
                 raise ApiError(
@@ -248,10 +368,15 @@ def patch_staff(
         row = update_staff(conn, scope.ward_id, staff_id, body.expected_version, values)
         ensure_rules_still_valid(conn, scope.ward_id)
         bump_config_version(conn, scope.ward_id)
+        # Never record phone plaintext in audit_event.detail; field names only.
         audit.record(
             conn, request, scope, "staff.update", "staff", str(staff_id), {"fields": sorted(values)}
         )
-        return 200, staff_out(row)
+        summary = None
+        if scope.principal.can_view_pregnancy(scope.ward_id, staff_id):
+            preg_rows, today = load_staff_pregnancy(conn, scope.ward_id, staff_id)
+            summary = pregnancy_summary(preg_rows, today)
+        return 200, staff_out(row, viewer=scope.principal, pregnancy=summary)
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)
 
@@ -271,6 +396,137 @@ def archive_staff(
         ensure_rules_still_valid(conn, scope.ward_id)
         bump_config_version(conn, scope.ward_id)
         audit.record(conn, request, scope, "staff.archive", "staff", str(staff_id))
-        return 200, staff_out(row)
+        return 200, staff_out(row, viewer=scope.principal)
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+
+
+# -- pregnancy / lactation lifecycle (S27 AC-07, AC-08) --------------------------------------
+
+
+@router.get("/wards/{ward_id}/staff/{staff_id}/pregnancy-lactation")
+def list_pregnancy_lactation(
+    scope: ReadScope, staff_id: uuid.UUID, db: Annotated[Database, Depends(database)]
+) -> list[dict[str, Any]]:
+    if not scope.principal.can_view_pregnancy(scope.ward_id, staff_id):
+        raise ApiError(403, "PREGNANCY_PRIVACY_FORBIDDEN", "没有权限查看该人员的孕哺限制信息")
+    with db.tx_for_scope(scope) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM staff WHERE id = %s AND ward_id = %s",
+            (staff_id, scope.ward_id),
+        ).fetchone()
+        if exists is None:
+            raise ApiError(404, "STAFF_NOT_FOUND", "没有找到这名人员")
+        rows, today = load_staff_pregnancy(conn, scope.ward_id, staff_id)
+    return [pregnancy_out(r, today) for r in rows]
+
+
+@router.post("/wards/{ward_id}/staff/{staff_id}/pregnancy-lactation", status_code=201)
+def create_pregnancy_lactation(
+    request: Request,
+    scope: PregnancyManageScope,
+    key: IdempotencyKey,
+    staff_id: uuid.UUID,
+    body: PregnancyCreate,
+) -> JSONResponse:
+    def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
+        staff = conn.execute(
+            "SELECT id FROM staff WHERE id = %s AND ward_id = %s AND archived_at IS NULL "
+            "FOR UPDATE",
+            (staff_id, scope.ward_id),
+        ).fetchone()
+        if staff is None:
+            raise ApiError(404, "STAFF_NOT_FOUND", "没有找到这名在册人员")
+        clash = conn.execute(
+            "SELECT id, start_date, end_date FROM staff_pregnancy_lactation "
+            "WHERE ward_id = %s AND staff_id = %s AND terminated_at IS NULL "
+            "AND start_date <= %s AND end_date >= %s",
+            (scope.ward_id, staff_id, body.end_date, body.start_date),
+        ).fetchone()
+        if clash is not None:
+            raise ApiError(
+                409,
+                "PREGNANCY_LACTATION_OVERLAP",
+                "与已有的未终止孕哺限制日期重叠",
+                f"已有记录区间 {clash['start_date']} 至 {clash['end_date']}",
+            )
+        row = conn.execute(
+            "INSERT INTO staff_pregnancy_lactation "
+            "(id, tenant_id, ward_id, staff_id, status_type, start_date, end_date, recorded_by) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING {PREGNANCY_COLUMNS}",
+            (
+                uuid7(),
+                scope.tenant_id,
+                scope.ward_id,
+                staff_id,
+                body.status_type,
+                body.start_date,
+                body.end_date,
+                scope.principal.user_id,
+            ),
+        ).fetchone()
+        assert row is not None
+        today = ward_today(conn, scope.ward_id)
+        audit.record(
+            conn,
+            request,
+            scope,
+            "pregnancy_lactation.create",
+            "staff",
+            str(staff_id),
+            {"record_id": str(row["id"])},
+        )
+        return 201, pregnancy_out(row, today)
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+
+
+@router.post("/wards/{ward_id}/staff/{staff_id}/pregnancy-lactation/{record_id}/terminate")
+def terminate_pregnancy_lactation(
+    request: Request,
+    scope: PregnancyManageScope,
+    key: IdempotencyKey,
+    staff_id: uuid.UUID,
+    record_id: uuid.UUID,
+    body: PregnancyTerminate,
+) -> JSONResponse:
+    def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
+        row = conn.execute(
+            f"SELECT {PREGNANCY_COLUMNS} FROM staff_pregnancy_lactation "
+            "WHERE id = %s AND ward_id = %s AND staff_id = %s FOR UPDATE",
+            (record_id, scope.ward_id, staff_id),
+        ).fetchone()
+        if row is None:
+            raise ApiError(404, "PREGNANCY_RECORD_NOT_FOUND", "没有找到这条孕哺限制记录")
+        if row["version"] != body.expected_version:
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "孕哺限制记录已被他人修改，请刷新后重试",
+                current_version=row["version"],
+            )
+        if row["terminated_at"] is not None:
+            raise ApiError(409, "ALREADY_TERMINATED", "该孕哺限制记录已终止，不能重复终止")
+        updated = conn.execute(
+            "UPDATE staff_pregnancy_lactation "
+            "SET terminated_at = now(), terminated_by = %s, termination_note = %s, "
+            "version = version + 1 "
+            f"WHERE id = %s AND ward_id = %s AND staff_id = %s RETURNING {PREGNANCY_COLUMNS}",
+            (scope.principal.user_id, body.note, record_id, scope.ward_id, staff_id),
+        ).fetchone()
+        assert updated is not None
+        today = ward_today(conn, scope.ward_id)
+        audit.record(
+            conn,
+            request,
+            scope,
+            "pregnancy_lactation.terminate",
+            "staff",
+            str(staff_id),
+            {"record_id": str(record_id)},
+        )
+        return 200, pregnancy_out(updated, today)
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)

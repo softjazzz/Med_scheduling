@@ -117,6 +117,20 @@ def _normalize_segments(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def segments_scheduled_minutes(segments: Sequence[Mapping[str, Any]]) -> int:
+    """Total scheduled duration in minutes from shift segments (never paid_minutes)."""
+    total = 0
+    for seg in segments or ():
+        sh, sm = (int(part) for part in str(seg["start"]).split(":")[:2])
+        eh, em = (int(part) for part in str(seg["end"]).split(":")[:2])
+        start_min = sh * 60 + sm
+        end_min = eh * 60 + em
+        if end_min <= start_min:
+            end_min += 24 * 60
+        total += end_min - start_min
+    return total
+
+
 def _parent_index(
     parent_assignments: Sequence[Mapping[str, Any]] | None,
 ) -> dict[tuple[str, str, str, str], str]:
