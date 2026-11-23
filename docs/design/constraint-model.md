@@ -285,4 +285,20 @@ S18 2026-10-13增量实验：显式`current_solution`使用最近成功response�
 | D2 | 夜下是否作为独立班种？ | 是：`state=rest, tags=[post_night]` |
 | D3 | 跨月台账从哪里来？ | 先支持导入历史班表和年度累计 |
 | D4 | 规则由谁配置？ | 模板库 + 参数调整，以 AI 访谈为主；完整规则编辑器延后 |
-| D5 | 备班是否与主班叠加？ | 不叠加，备班作为独立班种 |
+| D5 | 备班是否与主班叠加？ | 不叠加，备班作为独立班种（通用单班默认；院方采购场景见第 11 节路线 A 扩展） |
+
+## 11. 院方采购场景多班扩展（路线 A，2026-11-23）
+
+对应 [PRD V1.3 §17.2–17.3](../prd/2026-10-08-nurse-scheduling-prd.md#17-院方采购场景需求冻结2026-11-23) 与 [S26 规格](../specs/S26-multi-assignment-compatibility/spec.md)。本节作为增量扩展，**不改变既有单班 `nsched-problem/v1` 输入的 canonical form、指纹与求解语义**。
+
+1. **双轨建模（路线 A）**：
+   - **主班轨道（`primary`）**：继续保留 `T01 DailyState`（每人每日恰好一个主班状态），支持工作、休息、休假及单条多时段组合班；
+   - **听班轨道**：备班（`standby`）、二值（`oncall_tier2`）、三值（`oncall_tier3`）作为独立可选安排变量建模，保留各自的服务组织归属、班种版本与实际时段；听班本身不计入病区在岗覆盖与 `T09` 在岗工时。
+2. **仅有听班的占位状态（`ONCALL_ONLY`）**：
+   - 当人员当日无主班在岗工作但存在至少一条听班安排时，主班轨道落位为独立占位态 `ONCALL_ONLY`（`state="oncall_only"`，`counts_as_work_day=False`，`counts_as_rest_day=False`，`paid_minutes=0`）；
+   - `ONCALL_ONLY` **不匹配** `ShiftSelector(states={"rest"})` 或 `states={"work"}`，确保按休息状态选班的 `T06` / `T13`（如完整周末休息）不会将仅听班日误判为完整休息日；
+   - 编译与独立校验均强制**双向充要约束**：有听班时禁选任何 `state="rest"` / `counts_as_rest_day=True` 班种；无听班时禁止选出 `ONCALL_ONLY`。
+3. **组合班时段与计薪分离**：
+   - 组合班为单条 `primary` 安排，`segments[]` 沿用 `day_offset`（该段开始日偏移）表达实际起止时刻，用于时段重叠与最小休息判定；在岗覆盖按条计 1 人次；排班工时（T06 `minutes` / T09）与计薪统计读取冻结的 `paid_minutes`。
+4. **跨周期听班历史**：
+   - 既有单班 `history.tail` 保持主班语义（仅听班日记录 `ONCALL_ONLY`，不得记为 `休`）；独立听班安排经可选 `history.oncall_tail` 传入，未启用时不进入 `nsched-problem/v1` canonical form。

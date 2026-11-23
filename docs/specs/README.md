@@ -39,6 +39,7 @@
 | S23 | 升级预检与隔离合成恢复演练 | 部署与运维 | S19、A 组 AI 发送加固 | M3 | **已实现（2026-10-28）**：只读预检 CLI，以及只在临时实例上运行的合成演练（升级、维护、备份恢复、四项降级拒绝、发送恢复），[完成报告](S23-upgrade-preflight-recovery/report.md)；不是生产就绪或试点的证明 |
 | S24 | 护士长界面易用性整改（第一批） | F2、F4、F9 | S08、S13、S22 | M3 | **已实现（2026-11-01）**：排班表每日人数与每人合计（服务端计算）、手机表格可读、新增规则首开不报错；完整浏览器验收 499 项通过，专项模式提交，未跑全量门禁，见[完成报告](S24-workbench-usability/report.md) |
 | S25 | UI4 极光玻璃工作台 | F4、F9、F10 | S08、S21、S22、S24 | M3 | **已完成（2026-11-17）**：`ad4bb8f` full门禁engine625/API556/Web12+532/harness8通过；选定图、主题/本地字体、标签/短周期铺满、390px，保留原功能；D盘WSL入口可配置。[完成报告](S25-aurora-workbench/report.md)保留节电限帧调查和清理边界；暂不推送 |
+| S26 | 同日多班兼容性（采购 1B，路线 A） | PRD §17.2、§17.3 | S07、S08、S10、S14 | 采购阶段一 | **规格已定稿（2026-11-23）**：路线 A 主班 T01 + 独立听班安排，含发布守卫与拦截、占位态充要约束、无损写回及服务归属核验（[规格](S26-multi-assignment-compatibility/spec.md)、[计划](S26-multi-assignment-compatibility/plan.md)、[任务](S26-multi-assignment-compatibility/tasks.md)）；待开工 T1.1 红灯 |
 
 S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；44 个旧 JSON 的 Git 字节保真见[独立报告](S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)。不改历史实验结论或生产预算。
 
