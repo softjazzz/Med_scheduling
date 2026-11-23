@@ -40,6 +40,7 @@
 | S24 | 护士长界面易用性整改（第一批） | F2、F4、F9 | S08、S13、S22 | M3 | **已实现（2026-11-01）**：排班表每日人数与每人合计（服务端计算）、手机表格可读、新增规则首开不报错；完整浏览器验收 499 项通过，专项模式提交，未跑全量门禁，见[完成报告](S24-workbench-usability/report.md) |
 | S25 | UI4 极光玻璃工作台 | F4、F9、F10 | S08、S21、S22、S24 | M3 | **已完成（2026-11-17）**：`ad4bb8f` full门禁engine625/API556/Web12+532/harness8通过；选定图、主题/本地字体、标签/短周期铺满、390px，保留原功能；D盘WSL入口可配置。[完成报告](S25-aurora-workbench/report.md)保留节电限帧调查和清理边界；暂不推送 |
 | S26 | 同日多班兼容性（采购 1B，路线 A） | PRD §17.2、§17.3 | S07、S08、S10、S14 | 采购阶段一 | **已实现（2026-11-23，专项门禁提交）**：路线 A 主班 T01 + 独立听班安排，完成迁移 `0012`、往返/无损/归属守卫、发布拦截与完整 `assignments` 授权、引擎 `ONCALL_ONLY` 充要语义与随机交叉验证、7 条旧路径兼容与前端防误写（[报告](S26-multi-assignment-compatibility/report.md)）；未跑全量门禁，暂不推送 |
+| S27 | 组织、人员与授权（采购 1A） | PRD §17.1、§17.5、§17.9 | S03、S10、S19、S23、S26 | 采购阶段一 | **规格已定稿（待开工）**：院区（复用 `site`）→大科→病区三层组织树与迁移 `0013`、双层 fail-closed PostgreSQL RLS、五角色统一 `Principal` 解析与 S26 `service_scope` 真实鉴权、排班专员选取与无残余撤销、人员单条编辑与孕哺隐私生命周期、护士公开视图全接口脱敏及 S23 `0013` 演练同步（[规格](S27-org-staff-authorization/spec.md)） |
 
 S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；44 个旧 JSON 的 Git 字节保真见[独立报告](S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)。不改历史实验结论或生产预算。
 

@@ -202,3 +202,11 @@ nurse-scheduling/            新建 Git 仓库（monorepo）
 | A2 | 旧 AGENTS.md 的三 Agent 协作流程还要不要？ | **已决定（2026-10-08）**：不保留。新 AGENTS.md 只保留"读项目原则、测试先行、证据化报告" |
 | A3 | 小程序框架 | M3 开始前决定 |
 | A4 | 境内云厂商 | 与国内合作方一起决定（PRD Q9） |
+
+## 10. 院方采购场景组织树、角色与双层 RLS 扩展（S27，2026-11-23）
+
+对应 [PRD V1.3 §17.1、§17.5](../prd/2026-10-08-nurse-scheduling-prd.md#17-院方采购场景需求冻结2026-11-23) 与 [S27 规格](../specs/S27-org-staff-authorization/spec.md)。本节为增量扩展，保留既有 `tenant` / `site` / `ward` / `user_ward` 的单病区向后兼容：
+
+- **组织层级**：复用 `site` 作为院区（对外称 `campus`），新增 `department`（同租户复合外键绑定院区），`ward.department_id` 可空以兼容历史单病区与 R11 `ward_site`。
+- **双层 Fail-Closed RLS**：在既有 `app.tenant_id` 租户隔离之上，`db.tx()` 注入事务级组织与身份 GUC（`app.read_ward_ids`、`app.write_ward_ids`、`app.actor_role`、`app.actor_user_id`、`app.actor_staff_id`），缺省空集一律 fail-closed；`ai_event` 经 `ai_session` 继承病区读写 RLS；`staff_pregnancy_lactation` 与 `user_org_scope` 独立施加最小可见与防自提权 RLS。
+- **五角色统一解析与隐私解耦**：`auth.py::load_principal` 作为唯一身份与授权范围解析入口（`ai/gateway.py` 复用），将排班写权、私密规则读权、孕哺可见/写权与专员管理权解耦；公开班表及所有 `nurse` 可达只读接口由服务端强制剥离他人能级、手机号、孕哺与计薪敏感字段。
