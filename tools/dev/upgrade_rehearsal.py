@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0011", version == [{"version_num": "0011"}])
+        self.check("upgraded_to_0012", version == [{"version_num": "0012"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0011"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0012"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -437,6 +437,35 @@ class Rehearsal:
         maintained = self.root / "after-maintenance.dump"
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
+
+        db = "rehearsal_down_0012"
+        self.restore(maintained, db)
+        period_id, rv_id = uuid.uuid4(), uuid.uuid4()
+        with self.connect(db) as conn:
+            conn.execute(
+                "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date) "
+                "VALUES (%s, %s, %s, '2026-12-07', '2026-12-13')",
+                (period_id, t, w),
+            )
+            conn.execute(
+                "INSERT INTO roster_version (id, tenant_id, ward_id, period_id, version, source, "
+                "cells, rule_set_version, config_version, requests_version, hard_violations, "
+                "publishable, assignments, has_multi_assignments) "
+                "VALUES (%s, %s, %s, %s, 1, 'manual', '{}', 1, 1, 0, 0, true, %s, true)",
+                (
+                    rv_id,
+                    t,
+                    w,
+                    period_id,
+                    Jsonb([{"staff": "S001", "date": "2026-12-07", "slot": "standby"}]),
+                ),
+            )
+        self.refused(
+            db,
+            "0012->0011",
+            "0011",
+            "SELECT id, assignments FROM roster_version WHERE has_multi_assignments",
+        )
 
         db = "rehearsal_down_0010"
         self.restore(maintained, db)
@@ -517,12 +546,14 @@ class Rehearsal:
         dump = self.backup(SOURCE, "interrupted-send")
         down = "rehearsal_down_0011"
         self.restore(dump, down)
-        self.refused(
-            down,
-            "0011->0010",
-            "0010",
-            "SELECT id, dispatch_payload FROM ai_message_preview WHERE send_started_at IS NOT NULL",
-        )
+        if self.downgrade(down, "0011"):
+            self.refused(
+                down,
+                "0011->0010",
+                "0010",
+                "SELECT id, dispatch_payload FROM ai_message_preview "
+                "WHERE send_started_at IS NOT NULL",
+            )
 
         copy = "rehearsal_send"
         self.restore(dump, copy)

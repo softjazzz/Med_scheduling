@@ -26,7 +26,8 @@ from nsched_api.privacy_maintenance import (
 from nsched_api.settings import parse_privacy_keys
 
 SCHEMA = "nsched-upgrade-preflight/v1"
-REVISIONS = frozenset({"0007", "0008", "0009", "0010", "0011"})
+HEAD_REVISION = "0012"
+REVISIONS = frozenset({"0007", "0008", "0009", "0010", "0011", HEAD_REVISION})
 
 
 class PreflightError(Exception):
@@ -119,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             previews: dict[str, int] = {}
             dispatch_pending = legacy_sessions = 0
             if args.phase == "before-resume" and known:
-                if revision != "0011":
+                if revision != HEAD_REVISION:
                     blockers.append("PREFLIGHT_SCHEMA_UPGRADE_REQUIRED")
                 else:
                     inspection = inspect_storage(conn, args.tenant, args.ward)

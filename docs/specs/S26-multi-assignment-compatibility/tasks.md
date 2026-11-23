@@ -9,11 +9,11 @@
 
 ## 1. API 持久化、往返、无损守卫与服务归属（首个实现提交）
 
-- [ ] T1.1 新建 `api/tests/test_multi_assignment_roundtrip.py`，先写公开 API 红灯用例：
+- [x] T1.1 新建 `api/tests/test_multi_assignment_roundtrip.py`，先写公开 API 红灯用例：
   - 七类样例（旧单班、两段组合班 480m/420m、主班＋备班含 `07:59/08:00` 跨日边界，以及合成夹具验证的主班＋二值、仅备班、备班＋二值、应急二值＋三值）保存与回读（AC-01、AC-02）；
   - **P1 失败用例（无损写回 / 模板升级）**：同码模板从 `v1` 升为 `v2` 后，旧客户端通过 `cells` 仅改另一格，断言已发布 `v1` 历史时段不被 `v2` 静默篡改或补造；多班版本被旧 `cells` 写回时返回 `409 LEGACY_CELLS_WRITE_LOSSY` 且版本号与内容不变（AC-03）；
   - **P1 失败用例（服务归属越权）**：病区写权限在公开 API 提交无权大科或其他院区的 `service_scope`，断言返回 `403 FORBIDDEN_SERVICE_SCOPE` 且不新增班表版本（AC-06）。
-- [ ] T1.2 新增 Alembic 迁移并在 `domain/rosters.py`、`routes/rosters.py` 实现服务端字段解析、归属核验与无损写回判定，使 T1.1 转绿且既有单班 API 测试全绿（AC-01–AC-03、AC-06）。
+- [x] T1.2 新增 Alembic 迁移 `0012`（并同步 S23 预检/演练 schema head 至 `0012` 与 `0012->0011` 降级守卫）并在 `domain/rosters.py`、`routes/rosters.py` 实现服务端字段解析、归属核验与无损写回判定，使 T1.1 转绿且既有单班 API、迁移及演练测试全绿（AC-01–AC-03、AC-06）。
 
 ## 2. 发布守卫与多班发布拦截（早于任何多班发布放开）
 

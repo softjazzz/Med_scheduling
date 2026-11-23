@@ -60,7 +60,7 @@ def test_upgrade_preserves_old_previews_and_downgrade_without_dispatches_is_loss
         pending, pending_payload, _ = seed_preview(conn)
         accepted, accepted_payload, _ = seed_preview(conn, confirmed=True)
         before = conn.execute("SELECT * FROM ai_message_preview ORDER BY id").fetchall()
-    migrate.upgrade(url)
+    migrate.upgrade(url, "0011")
     with psycopg.connect(dsn) as conn:
         rows = conn.execute(
             "SELECT id, payload, confirmed_at, send_started_at, dispatch_payload, claim_token, "
@@ -81,7 +81,7 @@ def test_downgrade_waits_for_dispatch_writer_then_preserves_recovery_state(
     event_database: tuple[str, str, str],
 ) -> None:
     url, dsn, _ = event_database
-    migrate.upgrade(url)
+    migrate.upgrade(url, "0011")
     with psycopg.connect(dsn, autocommit=True) as conn:
         preview, payload, dispatch = seed_preview(conn)
     token = uuid.uuid4()

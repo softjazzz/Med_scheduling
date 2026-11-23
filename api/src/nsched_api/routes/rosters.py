@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -16,16 +16,23 @@ from pydantic import BaseModel, ConfigDict, Field
 from nsched_api import audit
 from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
+from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.explain import explain
 from nsched_api.domain.publishing import unlock_errors, unlocked_cells
 from nsched_api.domain.quality import quality_report
 from nsched_api.domain.rosters import (
+    assignments_from_cells,
     cells_to_roster,
+    check_legacy_cells_write_lossless,
+    has_non_primary_or_multi,
     insert_version,
     is_stale,
     load_version,
     move_head,
     period_dates,
+    project_primary_cells,
+    resolve_assignments,
+    version_assignments,
 )
 from nsched_api.domain.snapshot import build
 from nsched_api.domain.wards import lock_config
@@ -43,20 +50,42 @@ class Lock(BaseModel):
 
     staff: str = Field(max_length=64)
     date: date
+    slot: Literal["primary", "standby", "oncall_tier2", "oncall_tier3"] | None = None
+    assignment_id: str | None = Field(default=None, max_length=64)
+
+
+class ServiceScopeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    level: Literal["ward", "department", "campus"]
+    id: str = Field(min_length=1, max_length=64)
+
+
+class AssignmentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assignment_id: str | None = Field(default=None, max_length=64)
+    staff: str = Field(min_length=1, max_length=64)
+    date: date
+    slot: Literal["primary", "standby", "oncall_tier2", "oncall_tier3"] = "primary"
+    shift_code: str = Field(min_length=1, max_length=32)
+    service_scope: ServiceScopeInput | None = None
 
 
 class Validate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     base_version: int = Field(ge=0)
-    cells: dict[str, list[str]]
+    cells: dict[str, list[str]] | None = None
+    assignments: list[AssignmentInput] | None = Field(default=None, max_length=50000)
 
 
 class ManualVersion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_version: int = Field(ge=0)  # the period's current roster version
-    cells: dict[str, list[str]]
+    cells: dict[str, list[str]] | None = None
+    assignments: list[AssignmentInput] | None = Field(default=None, max_length=50000)
     locks: list[Lock] = Field(default=[], max_length=5000)
     note: str | None = Field(default=None, max_length=200)
     # required when published cells change (S10-Q3, constitution 2.4)
@@ -121,6 +150,17 @@ def list_versions(
     return [version_summary(r, ward, period) for r in rows]
 
 
+def _snapshot_shift_map(conn: Conn, input_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+    snap = conn.execute("SELECT problem FROM solve_input WHERE id = %s", (input_id,)).fetchone()
+    if snap is None:
+        return {}
+    return {
+        str(s["code"]): s
+        for s in (snap["problem"].get("shift_types") or [])
+        if isinstance(s, dict) and s.get("code")
+    }
+
+
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters/{version}")
 def get_version(
     scope: ReadScope,
@@ -132,10 +172,16 @@ def get_version(
         period = load_period(conn, scope.ward_id, period_id)
         row = load_version(conn, period_id, version)
         ward = _ward(conn, scope.ward_id)
+        shift_map = (
+            {} if row["assignments"] is not None else _snapshot_shift_map(conn, row["input_id"])
+        )
     dates = period_dates(period["start_date"], period["end_date"])
+    assignments = version_assignments(row, dates, scope.ward_id, shift_map)
     return version_summary(row, ward, period) | {
         "dates": [d.isoformat() for d in dates],
         "cells": row["cells"],
+        "assignments": assignments,
+        "has_multi_assignments": bool(row["has_multi_assignments"]),
         "cell_sources": row["cell_sources"],
         "locks": row["locks"],
     }
@@ -237,14 +283,34 @@ def validate_cells(
     db: Annotated[Database, Depends(database)],
 ) -> dict[str, Any]:
     """Server-side check of an unsaved draft against the current rules (S08 AC-01)."""
+    if body.cells is None and body.assignments is None:
+        raise ApiError(422, "ROSTER_PAYLOAD_REQUIRED", "必须提供班表格子或安排列表")
     with db.tx(scope.tenant_id) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         if body.base_version:
             load_version(conn, period_id, body.base_version)
+        dates = period_dates(period["start_date"], period["end_date"])
+        if body.assignments is not None:
+            staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
+            shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
+            resolved = resolve_assignments(
+                [a.model_dump(mode="python") for a in body.assignments],
+                ward_id=scope.ward_id,
+                dates=dates,
+                staff_codes=staff_codes,
+                shift_by_code=shift_by_code,
+            )
+            cells = project_primary_cells(resolved, dates, sorted(staff_codes))
+            if body.cells is not None:
+                _check_cells(body.cells, len(dates))
+                if body.cells != cells:
+                    raise ApiError(422, "ROSTER_PAYLOAD_CONFLICT", "班表格子与安排列表不一致")
+        else:
+            assert body.cells is not None
+            _check_cells(body.cells, len(dates))
+            cells = body.cells
         problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
-    dates = period_dates(period["start_date"], period["end_date"])
-    _check_cells(body.cells, len(dates))
-    return validation(problem, cells_to_roster(body.cells, period["start_date"]))
+    return validation(problem, cells_to_roster(cells, period["start_date"]))
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/rosters", status_code=201)
@@ -255,9 +321,11 @@ def save_manual_version(
     period_id: uuid.UUID,
     body: ManualVersion,
 ) -> JSONResponse:
-    """A head-nurse edit becomes a new immutable version (S08 AC-02)."""
+    """A head-nurse edit becomes a new immutable version (S08 AC-02; S26 AC-01..06)."""
 
     def operation(conn: Conn) -> tuple[int, Any]:
+        if body.cells is None and body.assignments is None:
+            raise ApiError(422, "ROSTER_PAYLOAD_REQUIRED", "必须提供班表格子或安排列表")
         lock_config(conn, scope.ward_id)
         period = load_period(conn, scope.ward_id, period_id, lock=True)
         ensure_planned(period)
@@ -269,11 +337,56 @@ def save_manual_version(
                 current_version=period["roster_version"],
             )
         dates = period_dates(period["start_date"], period["end_date"])
-        _check_cells(body.cells, len(dates))
+        parent = (
+            load_version(conn, period_id, body.expected_version) if body.expected_version else None
+        )
+        published_row = (
+            load_version(conn, period_id, period["published_version"])
+            if period["published_version"] is not None
+            else None
+        )
+        staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
+        shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
+
+        if body.assignments is None:
+            assert body.cells is not None
+            _check_cells(body.cells, len(dates))
+            check_legacy_cells_write_lossless(
+                parent=parent,
+                published=published_row,
+                incoming_cells=body.cells,
+                dates=dates,
+                shift_by_code=shift_by_code,
+            )
+            cells = body.cells
+            assignments = assignments_from_cells(
+                cells,
+                dates,
+                scope.ward_id,
+                shift_by_code,
+                parent_assignments=parent.get("assignments") if parent else None,
+            )
+            has_multi = False
+        else:
+            assignments = resolve_assignments(
+                [a.model_dump(mode="python") for a in body.assignments],
+                ward_id=scope.ward_id,
+                dates=dates,
+                staff_codes=staff_codes,
+                shift_by_code=shift_by_code,
+                parent_assignments=parent.get("assignments") if parent else None,
+            )
+            cells = project_primary_cells(assignments, dates, sorted(staff_codes))
+            if body.cells is not None:
+                _check_cells(body.cells, len(dates))
+                if body.cells != cells:
+                    raise ApiError(422, "ROSTER_PAYLOAD_CONFLICT", "班表格子与安排列表不一致")
+            has_multi = has_non_primary_or_multi(assignments)
+
         bad = [
             lock
             for lock in body.locks
-            if lock.staff not in body.cells or not dates[0] <= lock.date <= dates[-1]
+            if lock.staff not in cells or not dates[0] <= lock.date <= dates[-1]
         ]
         if bad:
             raise ApiError(
@@ -283,9 +396,8 @@ def save_manual_version(
                 errors=[{"path": "locks", "message": f"{b.staff} {b.date}"} for b in bad[:20]],
             )
         unlocked = []
-        if period["published_version"] is not None:
-            published_cells = load_version(conn, period_id, period["published_version"])["cells"]
-            unlocked = unlocked_cells(period, published_cells, body.cells)
+        if published_row is not None:
+            unlocked = unlocked_cells(period, published_row["cells"], cells)
             if unlocked and not (body.unlock_reason or "").strip():
                 raise ApiError(
                     422,
@@ -304,7 +416,7 @@ def save_manual_version(
             detail="请先修正配置",
         )
         problem = validated(snap, "请先修正配置")
-        checked = validation(problem, cells_to_roster(body.cells, period["start_date"]))
+        checked = validation(problem, cells_to_roster(cells, period["start_date"]))
         if unlocked:
             audit.record(
                 conn,
@@ -320,23 +432,28 @@ def save_manual_version(
                     ],
                 },
             )
-        parent = (
-            load_version(conn, period_id, body.expected_version) if body.expected_version else None
-        )
         sources = cell_sources(
-            body.cells,
+            cells,
             parent["cells"] if parent else None,
             parent["cell_sources"] if parent else {},
             dates,
         )
-        locks = [{"staff": lock.staff, "date": lock.date.isoformat()} for lock in body.locks]
+        locks = [
+            {
+                "staff": lock.staff,
+                "date": lock.date.isoformat(),
+                **({"slot": lock.slot} if lock.slot is not None else {}),
+                **({"assignment_id": lock.assignment_id} if lock.assignment_id is not None else {}),
+            }
+            for lock in body.locks
+        ]
         version = insert_version(
             conn,
             tenant_id=scope.tenant_id,
             ward_id=scope.ward_id,
             period_id=period_id,
             source="manual",
-            cells=body.cells,
+            cells=cells,
             input_row=input_row,
             hard_violations=checked["hard_violations"],
             parent_version=body.expected_version or None,
@@ -350,6 +467,8 @@ def save_manual_version(
             }
             if unlocked
             else None,
+            assignments=assignments,
+            has_multi_assignments=has_multi,
         )
         moved = move_head(conn, period_id, body.expected_version, version)
         assert moved

@@ -1,12 +1,15 @@
-"""Roster versions: immutable cell grids per period (S07 AC-12, AC-15, AC-16).
+"""Roster versions: immutable cell grids and multi-assignment records per period.
 
-Cells are stored as ``{staff_code: [shift_code per day]}`` from the period start.
+Cells are stored as ``{staff_code: [shift_code per day]}`` from the period start (S07 AC-12,
+AC-15, AC-16). S26 (1B) adds ``assignments`` as the canonical multi-assignment representation
+under Route A (primary T01 track + independent standby/oncall slots) while preserving legacy
+``cells`` projection and lossless writeback guards.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -18,11 +21,20 @@ from nsched_api.ids import uuid7
 
 Roster = dict[tuple[str, date], str]
 Cells = dict[str, list[str]]
+Assignment = dict[str, Any]
+
+SLOT_ORDER = {
+    "primary": 0,
+    "standby": 1,
+    "oncall_tier2": 2,
+    "oncall_tier3": 3,
+}
+VALID_SLOTS = frozenset(SLOT_ORDER)
 
 VERSION_COLUMNS = (
     "id, period_id, version, source, parent_version, cells, cell_sources, locks, input_id, "
     "job_id, rule_set_version, config_version, requests_version, hard_violations, publishable, "
-    "note, created_at, change_authorization"
+    "note, created_at, change_authorization, assignments, has_multi_assignments"
 )
 
 
@@ -42,6 +54,323 @@ def cells_to_roster(cells: Mapping[str, list[str]], start: date) -> Roster:
         for i, code in enumerate(row)
         if code
     }
+
+
+def _assignment_sort_key(item: Mapping[str, Any]) -> tuple[str, str, int, str, str]:
+    return (
+        str(item["staff"]),
+        str(item["date"]),
+        SLOT_ORDER.get(str(item["slot"]), 99),
+        str(item["shift_code"]),
+        str(item.get("assignment_id") or ""),
+    )
+
+
+def has_non_primary_or_multi(assignments: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether any assignment uses a non-primary slot or shares (staff, date) with another."""
+    seen: set[tuple[str, str]] = set()
+    for item in assignments:
+        if item.get("slot") != "primary":
+            return True
+        key = (str(item["staff"]), str(item["date"]))
+        if key in seen:
+            return True
+        seen.add(key)
+    return False
+
+
+def project_primary_cells(
+    assignments: Sequence[Mapping[str, Any]],
+    dates: list[date],
+    staff_codes: Sequence[str] = (),
+) -> Cells:
+    """Project primary-slot assignments onto the legacy ``{staff: [code per day]}`` grid."""
+    date_index = {d.isoformat(): i for i, d in enumerate(dates)}
+    all_staff = sorted(set(staff_codes) | {str(a["staff"]) for a in assignments})
+    cells: Cells = {s: [""] * len(dates) for s in all_staff}
+    for item in assignments:
+        if item.get("slot") != "primary":
+            continue
+        idx = date_index.get(str(item["date"]))
+        if idx is not None:
+            cells[str(item["staff"])][idx] = str(item["shift_code"])
+    return cells
+
+
+def _normalize_segments(raw: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for seg in raw or []:
+        entry: dict[str, Any] = {"start": str(seg["start"]), "end": str(seg["end"])}
+        if "day_offset" in seg and seg["day_offset"] is not None:
+            entry["day_offset"] = int(seg["day_offset"])
+        else:
+            entry["day_offset"] = 0
+        out.append(entry)
+    return out
+
+
+def _parent_index(
+    parent_assignments: Sequence[Mapping[str, Any]] | None,
+) -> dict[tuple[str, str, str, str], str]:
+    idx: dict[tuple[str, str, str, str], str] = {}
+    for item in parent_assignments or ():
+        key = (
+            str(item["staff"]),
+            str(item["date"]),
+            str(item["slot"]),
+            str(item["shift_code"]),
+        )
+        aid = item.get("assignment_id")
+        if aid and key not in idx:
+            idx[key] = str(aid)
+    return idx
+
+
+def assignments_from_cells(
+    cells: Mapping[str, list[str]],
+    dates: list[date],
+    ward_id: uuid.UUID,
+    shift_by_code: Mapping[str, Mapping[str, Any]],
+    *,
+    source: str = "manual",
+    parent_assignments: Sequence[Mapping[str, Any]] | None = None,
+    deterministic_ids: bool = False,
+) -> list[Assignment]:
+    """Build normalized primary assignments from a legacy ``cells`` grid."""
+    ward_scope = {"level": "ward", "id": str(ward_id)}
+    reused = _parent_index(parent_assignments)
+    items: list[Assignment] = []
+    for staff in sorted(cells):
+        row = cells[staff]
+        for i, code in enumerate(row):
+            if not code or i >= len(dates):
+                continue
+            day_iso = dates[i].isoformat()
+            shift = shift_by_code.get(code)
+            key = (staff, day_iso, "primary", code)
+            if key in reused:
+                aid = reused[key]
+            elif deterministic_ids:
+                aid = f"legacy:{staff}:{day_iso}:primary"
+            else:
+                aid = str(uuid7())
+            items.append(
+                {
+                    "assignment_id": aid,
+                    "staff": staff,
+                    "date": day_iso,
+                    "slot": "primary",
+                    "shift_code": code,
+                    "shift_version": shift.get("version") if shift else None,
+                    "service_scope": ward_scope,
+                    "segments": _normalize_segments(shift.get("segments")) if shift else [],
+                    "paid_minutes": int(shift.get("paid_minutes", 0)) if shift else 0,
+                    "source": source,
+                }
+            )
+    items.sort(key=_assignment_sort_key)
+    return items
+
+
+def version_assignments(
+    row: Mapping[str, Any],
+    dates: list[date],
+    ward_id: uuid.UUID,
+    shift_by_code: Mapping[str, Mapping[str, Any]] | None = None,
+) -> list[Assignment]:
+    """Return stored assignments, or deterministically project legacy single-shift rows."""
+    stored = row.get("assignments")
+    if stored is not None:
+        return list(stored)
+    source = "auto" if row.get("source") == "solve" else "manual"
+    return assignments_from_cells(
+        row["cells"],
+        dates,
+        ward_id,
+        shift_by_code or {},
+        source=source,
+        deterministic_ids=True,
+    )
+
+
+def resolve_assignments(
+    raw_assignments: Sequence[Mapping[str, Any]],
+    *,
+    ward_id: uuid.UUID,
+    dates: list[date],
+    staff_codes: set[str],
+    shift_by_code: Mapping[str, Mapping[str, Any]],
+    parent_assignments: Sequence[Mapping[str, Any]] | None = None,
+    source: str = "manual",
+) -> list[Assignment]:
+    """Validate and enrich client assignments from trusted server templates and scope."""
+    allowed_dates = {d.isoformat() for d in dates}
+    ward_scope = {"level": "ward", "id": str(ward_id)}
+    reused = _parent_index(parent_assignments)
+    seen_primary: set[tuple[str, str]] = set()
+    seen_slot_code: set[tuple[str, str, str, str]] = set()
+    errors: list[dict[str, str]] = []
+    resolved: list[Assignment] = []
+
+    for idx, raw in enumerate(raw_assignments):
+        scope_in = raw.get("service_scope")
+        if scope_in is not None:
+            level = scope_in.get("level")
+            scope_id = scope_in.get("id")
+            if level != "ward" or scope_id != str(ward_id):
+                raise ApiError(
+                    403,
+                    "FORBIDDEN_SERVICE_SCOPE",
+                    "没有权限为该组织范围排班",
+                    "当前账号仅获授权为本病区排班，不能指定无权的大科、院区或其他病区",
+                )
+        scope_out = dict(ward_scope)
+
+        slot = str(raw["slot"])
+        staff = str(raw["staff"])
+        day_raw = raw["date"]
+        day_iso = day_raw.isoformat() if isinstance(day_raw, date) else str(day_raw)
+        code = str(raw["shift_code"])
+
+        if slot not in VALID_SLOTS:
+            errors.append({"path": f"assignments[{idx}].slot", "message": f"未知岗位 {slot}"})
+            continue
+        if staff not in staff_codes:
+            errors.append(
+                {"path": f"assignments[{idx}].staff", "message": f"人员不在病区中 {staff}"}
+            )
+            continue
+        if day_iso not in allowed_dates:
+            errors.append(
+                {"path": f"assignments[{idx}].date", "message": f"日期超出周期 {day_iso}"}
+            )
+            continue
+        shift = shift_by_code.get(code)
+        if shift is None:
+            errors.append({"path": f"assignments[{idx}].shift_code", "message": f"未知班种 {code}"})
+            continue
+
+        if slot == "primary":
+            if (staff, day_iso) in seen_primary:
+                errors.append(
+                    {
+                        "path": f"assignments[{idx}]",
+                        "message": f"{staff} 在 {day_iso} 存在多条主班安排",
+                    }
+                )
+                continue
+            seen_primary.add((staff, day_iso))
+        dup_key = (staff, day_iso, slot, code)
+        if dup_key in seen_slot_code:
+            errors.append(
+                {
+                    "path": f"assignments[{idx}]",
+                    "message": f"{staff} 在 {day_iso} 重复安排了相同岗位与班种",
+                }
+            )
+            continue
+        seen_slot_code.add(dup_key)
+
+        aid = raw.get("assignment_id") or reused.get(dup_key) or str(uuid7())
+        resolved.append(
+            {
+                "assignment_id": str(aid),
+                "staff": staff,
+                "date": day_iso,
+                "slot": slot,
+                "shift_code": code,
+                "shift_version": shift.get("version"),
+                "service_scope": scope_out,
+                "segments": _normalize_segments(shift.get("segments")),
+                "paid_minutes": int(shift.get("paid_minutes", 0)),
+                "source": source,
+            }
+        )
+
+    if errors:
+        raise ApiError(
+            422,
+            "ASSIGNMENT_INVALID",
+            "班表安排内容不合法",
+            errors=errors[:20],
+        )
+    resolved.sort(key=_assignment_sort_key)
+    return resolved
+
+
+def check_legacy_cells_write_lossless(
+    *,
+    parent: Mapping[str, Any] | None,
+    published: Mapping[str, Any] | None,
+    incoming_cells: Mapping[str, list[str]],
+    dates: list[date],
+    shift_by_code: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Reject a legacy ``cells``-only write if it cannot losslessly represent the base version."""
+    if parent is not None:
+        if parent.get("has_multi_assignments"):
+            raise ApiError(
+                409,
+                "LEGACY_CELLS_WRITE_LOSSY",
+                "当前班表包含同日多班或听班安排，旧格式写回会导致安排丢失",
+                "请升级客户端并以 assignments 格式提交变更",
+            )
+        stored = parent.get("assignments")
+        if stored is not None and has_non_primary_or_multi(stored):
+            raise ApiError(
+                409,
+                "LEGACY_CELLS_WRITE_LOSSY",
+                "当前班表包含同日多班或听班安排，旧格式写回会导致安排丢失",
+                "请升级客户端并以 assignments 格式提交变更",
+            )
+
+    if published is None:
+        return
+    pub_assignments = published.get("assignments")
+    if pub_assignments is None:
+        return
+    if published.get("has_multi_assignments") or has_non_primary_or_multi(pub_assignments):
+        raise ApiError(
+            409,
+            "LEGACY_CELLS_WRITE_LOSSY",
+            "已发布班表包含同日多班或听班安排，旧格式写回会导致安排丢失",
+            "请升级客户端并以 assignments 格式提交变更",
+        )
+    date_index = {d.isoformat(): i for i, d in enumerate(dates)}
+    for item in pub_assignments:
+        if item.get("slot") != "primary":
+            continue
+        staff = str(item["staff"])
+        idx = date_index.get(str(item["date"]))
+        if idx is None:
+            continue
+        row = incoming_cells.get(staff)
+        if row is None or idx >= len(row) or row[idx] != item["shift_code"]:
+            continue
+        # Untouched published cell: verify bare code still matches frozen template attributes.
+        current = shift_by_code.get(str(item["shift_code"]))
+        if current is None:
+            raise ApiError(
+                409,
+                "LEGACY_CELLS_WRITE_LOSSY",
+                "已发布班次对应的班种模板已不存在，旧格式无法无损写回",
+                "请以 assignments 格式提交以保留已发布班次的历史属性",
+            )
+        frozen_ver = item.get("shift_version")
+        cur_ver = current.get("version")
+        frozen_segs = _normalize_segments(item.get("segments"))
+        cur_segs = _normalize_segments(current.get("segments"))
+        frozen_paid = int(item.get("paid_minutes", 0))
+        cur_paid = int(current.get("paid_minutes", 0))
+        if (frozen_ver is not None and frozen_ver != cur_ver) or (
+            frozen_segs != cur_segs or frozen_paid != cur_paid
+        ):
+            raise ApiError(
+                409,
+                "LEGACY_CELLS_WRITE_LOSSY",
+                "已发布班次的同码班种模板已更新，旧格式写回会丢失历史版本时段或计薪属性",
+                "请以 assignments 格式提交以保留已发布班次的历史版本",
+            )
 
 
 def load_head_cells(conn: Conn, period_id: uuid.UUID, version: int) -> Cells:
@@ -79,6 +408,8 @@ def insert_version(
     created_by: uuid.UUID | None = None,
     note: str | None = None,
     change_authorization: Mapping[str, Any] | None = None,
+    assignments: Sequence[Mapping[str, Any]] | None = None,
+    has_multi_assignments: bool = False,
 ) -> int:
     """Append the next version of the period (the period row must be locked)."""
     row = conn.execute(
@@ -93,8 +424,9 @@ def insert_version(
             (id, tenant_id, ward_id, period_id, version, source, parent_version, cells,
              cell_sources, locks, input_id, job_id, rule_set_version, config_version,
              requests_version, hard_violations, publishable, note, created_by,
-             change_authorization)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             change_authorization, assignments, has_multi_assignments)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             uuid7(),
@@ -117,6 +449,8 @@ def insert_version(
             note,
             created_by,
             Jsonb(dict(change_authorization)) if change_authorization is not None else None,
+            Jsonb(list(assignments)) if assignments is not None else None,
+            bool(has_multi_assignments),
         ),
     )
     return version

@@ -19,6 +19,7 @@
   - `has_multi_assignments BOOLEAN NOT NULL DEFAULT false`（辅助索引/快速判定，但不作为唯一无损判据）。
 - `locks` JSONB 向下兼容旧 `{"staff", "date"}`，新增可选 `assignment_id` 与 `slot`。
 - `change_authorization` JSONB 向下兼容旧 `cells`，扩展 `assignments` 授权项（按 `assignment_id` 或 `(staff, date, slot)` 匹配）。
+- 同步将 S23 只读升级预检（`upgrade_preflight.py`）与合成恢复演练（`tools/dev/upgrade_rehearsal.py`）的 schema head 从 `0011` 推进至 `0012`（`before-resume` 阻断 `0011` 以防缺列恢复，演练补齐 `0012->0011` 有状态降级拒绝）；`test_ai_send_migration.py` 显式钉到 `0011` 保留 S19 降级守卫测试。
 
 ## 3. 领域层、权限归属与公开 API 增量（`api/src/nsched_api/`）
 
