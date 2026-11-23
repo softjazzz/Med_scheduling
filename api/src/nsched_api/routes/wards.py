@@ -15,7 +15,7 @@ router = APIRouter(tags=["wards"])
 
 @router.get("/wards/{ward_id}")
 def get_ward(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         return ward_summary(conn, scope.ward_id)
 
 
@@ -25,7 +25,7 @@ def audit_events(
     db: Annotated[Database, Depends(database)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         rows = conn.execute(
             """
             SELECT e.id, e.action, e.target_type, e.target_id, e.detail, e.trace_id, e.at,

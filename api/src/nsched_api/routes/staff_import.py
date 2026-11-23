@@ -61,7 +61,7 @@ def preview(
 ) -> dict[str, Any]:
     """Row-level errors and what would change; writes nothing (AC-22)."""
     content = _read(file)
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         plan = plan_import(
             content, load_staff(conn, scope.ward_id, True), site_lookup(conn, scope.ward_id)
         )

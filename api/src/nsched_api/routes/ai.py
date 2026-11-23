@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
@@ -119,7 +120,7 @@ def create_session(
 def list_sessions(
     scope: ReadScope, db: Annotated[Database, Depends(database)]
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         rows = conn.execute(
             "SELECT * FROM ai_session WHERE ward_id = %s AND user_id = %s "
             "ORDER BY created_at DESC LIMIT 50",
@@ -136,7 +137,7 @@ def read_messages(
     db: Annotated[Database, Depends(database)],
 ) -> dict[str, Any]:
     """The conversation with names restored, plus this conversation's proposals."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         row = own_session(conn, scope, session_id)
         pseudo = for_ward(conn, scope.ward_id)
         rows = conn.execute(
@@ -170,13 +171,15 @@ def _notify(request: Request, scope: WardScope, proposal_id: uuid.UUID) -> None:
     if client is None:
         return
     try:
-        deliver_for_proposal(request.app.state.db, client, scope.tenant_id, proposal_id)
+        deliver_for_proposal(
+            request.app.state.db, client, scope.tenant_id, scope.ward_id, proposal_id
+        )
     except Exception:  # the decision is committed either way
         log.error("AI_UNAVAILABLE wake-up for proposal %s failed", proposal_id)
 
 
 def _expire(request: Request, scope: WardScope, db: Database) -> None:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         proposals.expire_due(conn, request, scope)
 
 
@@ -187,13 +190,34 @@ def list_proposals(
     db: Annotated[Database, Depends(database)],
     status: str | None = None,
 ) -> list[dict[str, Any]]:
-    _expire(request, scope, db)
-    with db.tx(scope.tenant_id) as conn:
-        rows = conn.execute(
-            "SELECT * FROM proposal WHERE ward_id = %s AND (%s::text IS NULL OR status = %s) "
-            "ORDER BY created_at DESC LIMIT 100",
-            (scope.ward_id, status, status),
-        ).fetchall()
+    can_write_fn = getattr(scope.principal, "can_write_ward", None)
+    can_write = bool(
+        can_write_fn(scope.ward_id) if callable(can_write_fn) else scope.principal.can_write
+    )
+    if can_write:
+        _expire(request, scope, db)
+    with db.tx_for_scope(scope) as conn:
+        if can_write:
+            rows = conn.execute(
+                "SELECT * FROM proposal WHERE ward_id = %s AND (%s::text IS NULL OR status = %s) "
+                "ORDER BY created_at DESC LIMIT 100",
+                (scope.ward_id, status, status),
+            ).fetchall()
+        else:
+            raw_rows = conn.execute(
+                "SELECT * FROM proposal WHERE ward_id = %s ORDER BY created_at DESC LIMIT 100",
+                (scope.ward_id,),
+            ).fetchall()
+            now = datetime.now(UTC)
+            rows = []
+            for row in raw_rows:
+                projected = (
+                    row | {"status": "expired"}
+                    if row["status"] == "pending" and row["expires_at"] <= now
+                    else row
+                )
+                if status is None or projected["status"] == status:
+                    rows.append(projected)
         return proposal_views(conn, rows, scope)
 
 

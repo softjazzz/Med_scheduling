@@ -198,7 +198,7 @@ def list_shift_types(
     db: Annotated[Database, Depends(database)],
     include_archived: Annotated[bool, Query()] = False,
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         return [shift_out(r) for r in load_shift_types(conn, scope.ward_id, include_archived)]
 
 

@@ -24,10 +24,12 @@ from nsched_api.settings import Settings
 DBNAME = "nsched_test"
 
 ALL_TABLES = (
+    "staff_pregnancy_lactation, user_org_scope, "
+    "ai_message_preview, ai_event, proposal, ai_session, "
     "pattern_decision, roster_publication, ledger_opening, solve_result, roster_version, "
     "solve_job, solve_input, period_request, schedule_period, "
     "idempotency_record, audit_event, rule_set_version, shift_type, staff, api_token, "
-    "user_ward, app_user, ward_site, ward, site, tenant"
+    "user_ward, app_user, ward_site, ward, department, site, tenant"
 )
 
 

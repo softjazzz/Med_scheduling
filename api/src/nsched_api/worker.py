@@ -56,18 +56,18 @@ class Worker:
 
     # -- claiming --------------------------------------------------------------------------
 
-    def claim(self) -> tuple[uuid.UUID, uuid.UUID] | None:
+    def claim(self) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID] | None:
         with self.db.tx() as conn:
             row = conn.execute(
                 "SELECT * FROM claim_solve_job(%s, %s)", (self.worker_id, max(1, self.lease_s))
             ).fetchone()
         if row is None or row["job_id"] is None:
             return None
-        return row["job_id"], row["tenant_id"]
+        return row["job_id"], row["tenant_id"], row["ward_id"]
 
-    def _renew(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> bool:
+    def _renew(self, job_id: uuid.UUID, tenant_id: uuid.UUID, ward_id: uuid.UUID) -> bool:
         """Extend the lease; False when the job is no longer ours."""
-        with self.db.tx(tenant_id) as conn:
+        with self.db.tx_for_worker(tenant_id, ward_id) as conn:
             row = conn.execute(
                 "UPDATE solve_job SET lease_until = now() + make_interval(secs => %s) "
                 "WHERE id = %s AND worker_id = %s AND status = 'running' RETURNING id",
@@ -81,12 +81,12 @@ class Worker:
         claimed = self.claim()
         if claimed is None:
             return None
-        job_id, tenant_id = claimed
+        job_id, tenant_id, ward_id = claimed
         try:
-            self._process(job_id, tenant_id)
+            self._process(job_id, tenant_id, ward_id)
         except Exception:
             log.exception("job %s failed", job_id)
-            self._fail(job_id, tenant_id)
+            self._fail(job_id, tenant_id, ward_id)
         return job_id
 
     def run_forever(self, stop: threading.Event, poll_s: float = 1.0) -> None:
@@ -104,8 +104,10 @@ class Worker:
             log.error("AI event delivery unavailable")
             return 0
 
-    def _load(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> tuple[dict, dict]:
-        with self.db.tx(tenant_id) as conn:
+    def _load(
+        self, job_id: uuid.UUID, tenant_id: uuid.UUID, ward_id: uuid.UUID
+    ) -> tuple[dict, dict]:
+        with self.db.tx_for_worker(tenant_id, ward_id) as conn:
             job = conn.execute(
                 "SELECT id, ward_id, period_id, options, base_roster_version, kind, repair "
                 "FROM solve_job "
@@ -122,8 +124,8 @@ class Worker:
             assert input_row is not None
         return job, input_row
 
-    def _process(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
-        job, input_row = self._load(job_id, tenant_id)
+    def _process(self, job_id: uuid.UUID, tenant_id: uuid.UUID, ward_id: uuid.UUID) -> None:
+        job, input_row = self._load(job_id, tenant_id, ward_id)
         parsed = parse_problem(input_row["problem"])
         if parsed.problem is None:
             raise RuntimeError(f"stored input does not validate: {parsed.issues[:3]}")
@@ -146,22 +148,23 @@ class Worker:
         thread.start()
         while thread.is_alive():
             thread.join(self.heartbeat_s)
-            if thread.is_alive() and not self._renew(job_id, tenant_id):
+            if thread.is_alive() and not self._renew(job_id, tenant_id, ward_id):
                 log.warning("job %s: lease lost, abandoning", job_id)
                 return
         if "error" in box:
             raise box["error"]
-        self._finish(job, tenant_id, input_row, problem, box["result"])
+        self._finish(job, tenant_id, ward_id, input_row, problem, box["result"])
 
     def _finish(
         self,
         job: dict[str, Any],
         tenant_id: uuid.UUID,
+        ward_id: uuid.UUID,
         input_row: dict[str, Any],
         problem: ValidatedProblem,
         result: SolveResult,
     ) -> None:
-        with self.db.tx(tenant_id) as conn:
+        with self.db.tx_for_worker(tenant_id, ward_id) as conn:
             current = conn.execute(
                 "SELECT status, worker_id, cancel_requested FROM solve_job WHERE id = %s "
                 "FOR UPDATE",
@@ -188,8 +191,8 @@ class Worker:
                 result=result,
             )
 
-    def _fail(self, job_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
-        with self.db.tx(tenant_id) as conn:
+    def _fail(self, job_id: uuid.UUID, tenant_id: uuid.UUID, ward_id: uuid.UUID) -> None:
+        with self.db.tx_for_worker(tenant_id, ward_id) as conn:
             conn.execute(
                 "UPDATE solve_job SET status = 'failed', finished_at = now(), lease_until = NULL, "
                 "error = %s WHERE id = %s AND worker_id = %s AND status = 'running'",

@@ -117,7 +117,7 @@ def publish_version(
 def publications(
     scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         load_period(conn, scope.ward_id, period_id)
         rows = conn.execute(
             """
@@ -235,7 +235,7 @@ def get_cover_candidates(
     absent: Annotated[str, Query(max_length=64)],
 ) -> dict[str, Any]:
     """Single-person cover recommendation (S10 AC-12)."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         _in_period(period, day)
         base = _base_roster(conn, period)
@@ -257,7 +257,7 @@ def get_swap_candidates(
     day: Annotated[date, Query(alias="date")],
 ) -> dict[str, Any]:
     """Who can swap shifts with ``staff`` on ``date`` without breaking a hard rule (AC-13)."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         _in_period(period, day)
         base = _base_roster(conn, period)

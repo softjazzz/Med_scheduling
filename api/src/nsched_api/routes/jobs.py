@@ -66,7 +66,7 @@ def start_job(
 def list_jobs(
     scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         load_period(conn, scope.ward_id, period_id)
         rows = conn.execute(
             f"SELECT {JOB_COLUMNS} FROM solve_job WHERE period_id = %s "
@@ -80,7 +80,7 @@ def list_jobs(
 def get_job(
     scope: ReadScope, job_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         row = load_job(conn, scope.ward_id, job_id)
         result = load_result(conn, job_id)
         out = job_out(row, result_out(result))
@@ -109,7 +109,7 @@ def get_input(
     scope: ReadScope, job_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
     """The exact engine input of a job: codes only, never names (AC-04)."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         row = load_job(conn, scope.ward_id, job_id)
         snap = conn.execute(
             "SELECT problem, fingerprint, rule_set_version, config_version, requests_version, "

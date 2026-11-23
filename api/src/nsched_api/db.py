@@ -10,8 +10,8 @@ before the response is sent.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Collection, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, LiteralString, cast
 
 import psycopg
@@ -68,9 +68,68 @@ class Database:
         self.pool.close()
 
     @contextmanager
-    def tx(self, tenant_id: uuid.UUID | None = None) -> Iterator[Conn]:
+    def tx(
+        self,
+        tenant_id: uuid.UUID | None = None,
+        *,
+        read_ward_ids: Collection[uuid.UUID] = (),
+        write_ward_ids: Collection[uuid.UUID] = (),
+        read_department_ids: Collection[uuid.UUID] = (),
+        read_campus_ids: Collection[uuid.UUID] = (),
+        actor_role: str | None = None,
+        actor_user_id: uuid.UUID | None = None,
+        actor_staff_id: uuid.UUID | None = None,
+    ) -> Iterator[Conn]:
         with self.pool.connection() as conn, conn.transaction():
             conn.privacy = self.privacy
-            if tenant_id is not None:
-                conn.execute("SELECT set_config('app.tenant_id', %s, true)", (str(tenant_id),))
+            conn.execute(
+                "SELECT "
+                "set_config('app.tenant_id', %s, true), "
+                "set_config('app.read_ward_ids', %s, true), "
+                "set_config('app.write_ward_ids', %s, true), "
+                "set_config('app.read_department_ids', %s, true), "
+                "set_config('app.read_campus_ids', %s, true), "
+                "set_config('app.actor_role', %s, true), "
+                "set_config('app.actor_user_id', %s, true), "
+                "set_config('app.actor_staff_id', %s, true)",
+                (
+                    "" if tenant_id is None else str(tenant_id),
+                    ",".join(str(x) for x in read_ward_ids),
+                    ",".join(str(x) for x in write_ward_ids),
+                    ",".join(str(x) for x in read_department_ids),
+                    ",".join(str(x) for x in read_campus_ids),
+                    "" if actor_role is None else actor_role,
+                    "" if actor_user_id is None else str(actor_user_id),
+                    "" if actor_staff_id is None else str(actor_staff_id),
+                ),
+            )
             yield conn  # type: ignore[misc]
+
+    def tx_for_principal(self, principal: Any) -> AbstractContextManager[Conn]:
+        read_wards: Collection[uuid.UUID] = getattr(principal, "read_ward_ids", principal.ward_ids)
+        write_wards: Collection[uuid.UUID] = getattr(
+            principal,
+            "write_ward_ids",
+            principal.ward_ids if getattr(principal, "can_write", False) else (),
+        )
+        read_depts: Collection[uuid.UUID] = getattr(principal, "read_department_ids", ())
+        read_campuses: Collection[uuid.UUID] = getattr(principal, "read_campus_ids", ())
+        staff_id: uuid.UUID | None = getattr(principal, "staff_id", None)
+        return self.tx(
+            principal.tenant_id,
+            read_ward_ids=read_wards,
+            write_ward_ids=write_wards,
+            read_department_ids=read_depts,
+            read_campus_ids=read_campuses,
+            actor_role=principal.role,
+            actor_user_id=principal.user_id,
+            actor_staff_id=staff_id,
+        )
+
+    def tx_for_scope(self, scope: Any) -> AbstractContextManager[Conn]:
+        return self.tx_for_principal(scope.principal)
+
+    def tx_for_worker(
+        self, tenant_id: uuid.UUID, ward_id: uuid.UUID
+    ) -> AbstractContextManager[Conn]:
+        return self.tx(tenant_id, read_ward_ids=(ward_id,), write_ward_ids=(ward_id,))

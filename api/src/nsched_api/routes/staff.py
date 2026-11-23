@@ -183,7 +183,7 @@ def list_staff(
     db: Annotated[Database, Depends(database)],
     include_archived: Annotated[bool, Query()] = False,
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         return [staff_out(r) for r in load_staff(conn, scope.ward_id, include_archived)]
 
 
@@ -191,7 +191,7 @@ def list_staff(
 def get_staff(
     scope: ReadScope, staff_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         row = conn.execute(
             f"SELECT {STAFF_COLUMNS} FROM staff WHERE id = %s AND ward_id = %s",
             (staff_id, scope.ward_id),

@@ -15,7 +15,7 @@ router = APIRouter(tags=["me"])
 
 @router.get("/me")
 def me(principal: CurrentPrincipal, db: Annotated[Database, Depends(database)]) -> dict[str, Any]:
-    with db.tx(principal.tenant_id) as conn:
+    with db.tx_for_principal(principal) as conn:
         wards = ward_summaries(conn, sorted(principal.ward_ids))
     return {
         "user": {"id": str(principal.user_id), "display_name": principal.display_name},

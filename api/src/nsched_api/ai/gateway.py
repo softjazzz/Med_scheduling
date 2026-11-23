@@ -57,7 +57,7 @@ def call_tool(
     if resolved is None:
         return error_result("SESSION_UNKNOWN", "会话不存在，或会话用户已无权访问这个科室", trace)
     scope, ai_session_id = resolved
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         session = conn.execute(
             "SELECT privacy_version FROM ai_session WHERE id = %s", (ai_session_id,)
         ).fetchone()
@@ -79,8 +79,14 @@ def call_tool(
         return run(ctx, name, raw)
 
 
-def _send(db: Database, bridge: BridgeClient, tenant_id: uuid.UUID, event_id: uuid.UUID) -> bool:
-    with db.tx(tenant_id) as conn:
+def _send(
+    db: Database,
+    bridge: BridgeClient,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    event_id: uuid.UUID,
+) -> bool:
+    with db.tx_for_worker(tenant_id, ward_id) as conn:
         row = conn.execute(
             """
             SELECT e.request_id, e.delivered_at, e.suppressed_at,
@@ -110,12 +116,12 @@ def _send(db: Database, bridge: BridgeClient, tenant_id: uuid.UUID, event_id: uu
         bridge.prompt(row["dsh_session_id"], row["request_id"], text, injected)
     except BridgeError:
         log.warning("event %s delivery unavailable", event_id)
-        with db.tx(tenant_id) as conn:
+        with db.tx_for_worker(tenant_id, ward_id) as conn:
             conn.execute(
                 "UPDATE ai_event SET last_error = 'AI_UNAVAILABLE' WHERE id = %s", (event_id,)
             )
         return False
-    with db.tx(tenant_id) as conn:
+    with db.tx_for_worker(tenant_id, ward_id) as conn:
         conn.execute(
             "UPDATE ai_event SET delivered_at = now(), last_error = NULL WHERE id = %s",
             (event_id,),
@@ -131,15 +137,19 @@ def deliver_events(db: Database, bridge: BridgeClient, limit: int = 20) -> int:
         claimed = conn.execute(
             "SELECT * FROM claim_ai_events(%s, %s)", (limit, RETRY_SECONDS)
         ).fetchall()
-    return sum(_send(db, bridge, c["tenant_id"], c["event_id"]) for c in claimed)
+    return sum(_send(db, bridge, c["tenant_id"], c["ward_id"], c["event_id"]) for c in claimed)
 
 
 def deliver_for_proposal(
-    db: Database, bridge: BridgeClient, tenant_id: uuid.UUID, proposal_id: uuid.UUID
+    db: Database,
+    bridge: BridgeClient,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    proposal_id: uuid.UUID,
 ) -> int:
     """Deliver right after a decision, in the deciding request; the worker retries
     whatever this does not manage."""
-    with db.tx(tenant_id) as conn:
+    with db.tx_for_worker(tenant_id, ward_id) as conn:
         rows = conn.execute(
             """
             UPDATE ai_event SET attempts = attempts + 1,
@@ -153,4 +163,4 @@ def deliver_for_proposal(
             """,
             (RETRY_SECONDS, proposal_id),
         ).fetchall()
-    return sum(_send(db, bridge, tenant_id, r["id"]) for r in rows)
+    return sum(_send(db, bridge, tenant_id, ward_id, r["id"]) for r in rows)

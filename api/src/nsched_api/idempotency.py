@@ -86,7 +86,7 @@ def run_write(
         field="body",
         version=2,
     )
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         inserted = conn.execute(
             """
             INSERT INTO idempotency_record (tenant_id, user_id, key, request_hash)

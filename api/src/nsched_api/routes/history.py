@@ -100,7 +100,7 @@ def preview(
 ) -> dict[str, Any]:
     """What an import would do; writes nothing (S04 AC-01)."""
     content = _read(file)
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         plan = _plan(conn, scope.ward_id, content, _mapping(mapping), blank_as)
         version = conn.execute(
             "SELECT config_version, timezone FROM ward WHERE id = %s", (scope.ward_id,)
@@ -267,7 +267,7 @@ def patterns(
 
     Rosters the system generated reflect the current rules; using them as evidence for
     new rules would be circular, so only imported history counts."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         rows = conn.execute(
             """
             SELECT p.start_date, v.cells FROM schedule_period p

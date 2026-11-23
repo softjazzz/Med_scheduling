@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0012", version == [{"version_num": "0012"}])
+        self.check("upgraded_to_0013", version == [{"version_num": "0013"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0012"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0013"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -438,34 +438,63 @@ class Rehearsal:
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
 
-        db = "rehearsal_down_0012"
+        db = "rehearsal_down_0013"
         self.restore(maintained, db)
-        period_id, rv_id = uuid.uuid4(), uuid.uuid4()
+        dept_id, staff_id, preg_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
         with self.connect(db) as conn:
             conn.execute(
-                "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date) "
-                "VALUES (%s, %s, %s, '2026-12-07', '2026-12-13')",
-                (period_id, t, w),
+                "INSERT INTO department (id, tenant_id, code, name) "
+                "VALUES (%s, %s, 'DEPT_REHEARSAL', '合成演练大科')",
+                (dept_id, t),
             )
             conn.execute(
-                "INSERT INTO roster_version (id, tenant_id, ward_id, period_id, version, source, "
-                "cells, rule_set_version, config_version, requests_version, hard_violations, "
-                "publishable, assignments, has_multi_assignments) "
-                "VALUES (%s, %s, %s, %s, 1, 'manual', '{}', 1, 1, 0, 0, true, %s, true)",
-                (
-                    rv_id,
-                    t,
-                    w,
-                    period_id,
-                    Jsonb([{"staff": "S001", "date": "2026-12-07", "slot": "standby"}]),
-                ),
+                "INSERT INTO staff (id, tenant_id, ward_id, code, employee_no, name) "
+                "VALUES (%s, %s, %s, 'S901', 'E9001', '合成演练护士')",
+                (staff_id, t, w),
+            )
+            conn.execute(
+                "INSERT INTO staff_pregnancy_lactation "
+                "(id, tenant_id, ward_id, staff_id, status_type, start_date, end_date, "
+                "recorded_by) VALUES (%s, %s, %s, %s, 'pregnancy', '2026-11-01', '2027-03-01', %s)",
+                (preg_id, t, w, staff_id, head),
             )
         self.refused(
             db,
-            "0012->0011",
-            "0011",
-            "SELECT id, assignments FROM roster_version WHERE has_multi_assignments",
+            "0013->0012",
+            "0012",
+            "SELECT d.id AS dept_id, p.id AS preg_id "
+            "FROM department d, staff_pregnancy_lactation p",
         )
+
+        db = "rehearsal_down_0012"
+        self.restore(maintained, db)
+        if self.downgrade(db, "0012"):
+            period_id, rv_id = uuid.uuid4(), uuid.uuid4()
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date) "
+                    "VALUES (%s, %s, %s, '2026-12-07', '2026-12-13')",
+                    (period_id, t, w),
+                )
+                conn.execute(
+                    "INSERT INTO roster_version (id, tenant_id, ward_id, period_id, version, "
+                    "source, cells, rule_set_version, config_version, requests_version, "
+                    "hard_violations, publishable, assignments, has_multi_assignments) "
+                    "VALUES (%s, %s, %s, %s, 1, 'manual', '{}', 1, 1, 0, 0, true, %s, true)",
+                    (
+                        rv_id,
+                        t,
+                        w,
+                        period_id,
+                        Jsonb([{"staff": "S001", "date": "2026-12-07", "slot": "standby"}]),
+                    ),
+                )
+            self.refused(
+                db,
+                "0012->0011",
+                "0011",
+                "SELECT id, assignments FROM roster_version WHERE has_multi_assignments",
+            )
 
         db = "rehearsal_down_0010"
         self.restore(maintained, db)

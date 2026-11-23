@@ -194,7 +194,7 @@ def save_rule_set(
 
 @router.get("/wards/{ward_id}/rule-set")
 def get_head(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         row = conn.execute(
             _SELECT + " JOIN ward w ON w.id = r.ward_id AND w.rule_set_version = r.version "
             "WHERE r.ward_id = %s",
@@ -223,7 +223,7 @@ def get_attention(
     scope: ReadScope, db: Annotated[Database, Depends(database)], on: date | None = None
 ) -> dict[str, Any]:
     """Rules expired, expiring within 14 days, or due for review (S05 AC-03)."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         _version, entries = head_entries(conn, scope.ward_id)
         names = shift_names(conn, scope.ward_id)
         tz = conn.execute("SELECT timezone FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
@@ -246,7 +246,7 @@ def get_rule_notes(
     scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
     """Rules applied to the whole period although valid for part of it (S05-Q11)."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         _version, entries = head_entries(conn, scope.ward_id)
     _rules, notices = for_period(entries, period["start_date"], period["end_date"])
@@ -257,7 +257,7 @@ def get_rule_notes(
 def list_versions(
     scope: ReadScope, db: Annotated[Database, Depends(database)]
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         rows = conn.execute(
             _SELECT + " WHERE r.ward_id = %s ORDER BY r.version DESC", (scope.ward_id,)
         ).fetchall()
@@ -269,7 +269,7 @@ def list_versions(
 def get_version(
     scope: ReadScope, version: int, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         row = conn.execute(
             _SELECT + " WHERE r.ward_id = %s AND r.version = %s", (scope.ward_id, version)
         ).fetchone()
@@ -310,7 +310,7 @@ def validate_rule_set(
     scope: ReadScope, body: RuleSetCheck, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
     """Dry run: same errors and warnings as saving, nothing is written (AC-20)."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         errors, warnings = validate_entries(conn, scope.ward_id, body.rules)
         names = shift_names(conn, scope.ward_id)
     descriptions = [describe(e.rule, names) for e in body.rules]

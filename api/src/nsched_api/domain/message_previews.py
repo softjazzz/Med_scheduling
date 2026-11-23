@@ -172,7 +172,7 @@ def confirm(
         )
     except BridgeError:
         try:
-            with db.tx(scope.tenant_id) as conn:
+            with db.tx_for_scope(scope) as conn:
                 conn.execute(
                     "UPDATE ai_message_preview SET claim_token = NULL, claim_until = NULL "
                     "WHERE id = %s AND claim_token = %s",
@@ -183,7 +183,7 @@ def confirm(
             # let it expose the original bridge error through exception logs.
             pass
         raise
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         updated = conn.execute(
             "UPDATE ai_message_preview SET confirmed_at = now(), "
             "claim_token = NULL, claim_until = NULL WHERE id = %s AND claim_token = %s "

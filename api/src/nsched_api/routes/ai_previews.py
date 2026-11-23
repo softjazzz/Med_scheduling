@@ -87,7 +87,7 @@ def send_message(
         response = run_write(request, scope, key, body.model_dump(mode="json"), operation)
         db = request.app.state.db
         if not prepared:
-            with db.tx(scope.tenant_id) as conn:
+            with db.tx_for_scope(scope) as conn:
                 prepare(conn)
         if dispatch is not None:
             message_previews.confirm(db, scope, session_id, dispatch, client)

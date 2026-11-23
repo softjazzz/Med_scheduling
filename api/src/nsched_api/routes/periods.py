@@ -133,7 +133,7 @@ def _check_holidays(holidays: list[date], start: date, end: date) -> list[dict[s
 def list_periods(
     scope: ReadScope, db: Annotated[Database, Depends(database)]
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         rows = conn.execute(
             f"SELECT {PERIOD_COLUMNS} FROM schedule_period WHERE ward_id = %s "
             "ORDER BY start_date DESC",
@@ -146,7 +146,7 @@ def list_periods(
 def get_period(
     scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         return period_out(load_period(conn, scope.ward_id, period_id))
 
 
@@ -292,7 +292,7 @@ def list_requests(
     db: Annotated[Database, Depends(database)],
     include_withdrawn: Annotated[bool, Query()] = False,
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         load_period(conn, scope.ward_id, period_id)
         rows = conn.execute(
             f"SELECT {REQUEST_COLUMNS} FROM period_request r JOIN staff s ON s.id = r.staff_id "

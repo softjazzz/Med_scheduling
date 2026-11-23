@@ -44,20 +44,26 @@ def _two_tenants(owner: psycopg.Connection):
 def test_rls_hides_everything_without_tenant_and_other_tenants_rows(
     owner: psycopg.Connection, app_dsn: str
 ) -> None:
-    """AC-02."""
+    """AC-02: fail-closed without tenant or read_ward_ids; isolates cross-tenant & cross-ward."""
     a, _b, wa, _wb = _two_tenants(owner)
+    wa_other = admin.create_ward(owner, a, "W2", "外科")
     with psycopg.connect(app_dsn) as conn:
         assert conn.execute("SELECT count(*) FROM ward").fetchone() == (0,)
         conn.execute("SELECT set_config('app.tenant_id', %s, true)", (str(a),))
+        assert conn.execute("SELECT count(*) FROM ward").fetchone() == (0,)
+        conn.execute("SELECT set_config('app.read_ward_ids', %s, true)", (str(wa),))
         rows = conn.execute("SELECT id FROM ward").fetchall()
         assert rows == [(wa,)]
+        assert wa_other not in [r[0] for r in rows]
 
 
 def test_rls_blocks_writes_into_another_tenant(owner: psycopg.Connection, app_dsn: str) -> None:
-    """AC-02: WITH CHECK rejects rows of another tenant."""
-    a, b, _wa, wb = _two_tenants(owner)
+    """AC-02: WITH CHECK rejects rows of another tenant or ward outside write_ward_ids."""
+    a, b, wa, wb = _two_tenants(owner)
     with psycopg.connect(app_dsn) as conn:
         conn.execute("SELECT set_config('app.tenant_id', %s, true)", (str(a),))
+        conn.execute("SELECT set_config('app.read_ward_ids', %s, true)", (str(wa),))
+        conn.execute("SELECT set_config('app.write_ward_ids', %s, true)", (str(wa),))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(
                 "INSERT INTO staff (id, tenant_id, ward_id, code, employee_no, name) "
@@ -70,8 +76,10 @@ def test_rls_blocks_writes_into_another_tenant(owner: psycopg.Connection, app_ds
 @pytest.mark.parametrize("statement", ["UPDATE {t} SET tenant_id = tenant_id", "DELETE FROM {t}"])
 def test_append_only_tables(owner: psycopg.Connection, app_dsn: str, table: str, statement: str):
     """AC-03: the application role cannot update or delete."""
-    a, _b, _wa, _wb = _two_tenants(owner)
+    a, _b, wa, _wb = _two_tenants(owner)
     with psycopg.connect(app_dsn) as conn:
         conn.execute("SELECT set_config('app.tenant_id', %s, true)", (str(a),))
+        conn.execute("SELECT set_config('app.read_ward_ids', %s, true)", (str(wa),))
+        conn.execute("SELECT set_config('app.write_ward_ids', %s, true)", (str(wa),))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(trusted(statement.format(t=table)))

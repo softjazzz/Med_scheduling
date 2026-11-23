@@ -143,7 +143,7 @@ def version_problem(conn: Conn, row: dict[str, Any]) -> ValidatedProblem:
 def list_versions(
     scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> list[dict[str, Any]]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         ward = _ward(conn, scope.ward_id)
         rows = conn.execute(
@@ -173,7 +173,7 @@ def get_version(
     version: int,
     db: Annotated[Database, Depends(database)],
 ) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         row = load_version(conn, period_id, version)
         ward = _ward(conn, scope.ward_id)
@@ -228,7 +228,7 @@ def get_quality(
     version: int,
     db: Annotated[Database, Depends(database)],
 ) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         row = load_version(conn, period_id, version)
         problem = version_problem(conn, row)
@@ -251,7 +251,7 @@ def get_explanation(
     staff: Annotated[str, Query(max_length=64)],
     day: Annotated[date, Query(alias="date")],
 ) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         row = load_version(conn, period_id, version)
         problem = version_problem(conn, row)
@@ -290,7 +290,7 @@ def validate_cells(
     """Server-side check of an unsaved draft against the current rules (S08 AC-01)."""
     if body.cells is None and body.assignments is None:
         raise ApiError(422, "ROSTER_PAYLOAD_REQUIRED", "必须提供班表格子或安排列表")
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         if body.base_version:
             load_version(conn, period_id, body.base_version)
@@ -559,7 +559,7 @@ def diff_versions(
     db: Annotated[Database, Depends(database)],
 ) -> dict[str, Any]:
     """Changed cells (or full assignments for multi-assignment versions) between two versions."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         before = load_version(conn, period_id, a)
         after = load_version(conn, period_id, b)
@@ -601,7 +601,7 @@ def export_version(
     db: Annotated[Database, Depends(database)],
 ) -> Response:
     """Excel export; only the published version without violations has no draft mark."""
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         row = load_version(conn, period_id, version)
         ward = conn.execute("SELECT name FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()

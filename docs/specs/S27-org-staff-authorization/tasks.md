@@ -9,15 +9,15 @@
 
 ## 1. 迁移 `0013`、真库双层 RLS 与 S23 预检演练
 
-- [ ] T1.1 新建 `api/tests/test_org_rls.py`，构建“两院区（`CAMPUS_A`/`CAMPUS_B`）、同大科两病区（`DEPT_ICU`: `A1`/`A2`）、异大科一病区（`DEPT_SURG`: `B1`）、异院区一病区（`C1`）+ 异租户（`X1`）”合成夹具，先写**真库 RLS 红灯测试**：
+- [x] T1.1 新建 `api/tests/test_org_rls.py`，构建“两院区（`CAMPUS_A`/`CAMPUS_B`）、同大科两病区（`DEPT_ICU`: `A1`/`A2`）、异大科一病区（`DEPT_SURG`: `B1`）、异院区一病区（`C1`）+ 异租户（`X1`）”合成夹具，先写**真库 RLS 红灯测试**：
   - 未设 `app.tenant_id` 或未设 `app.read_ward_ids` 时 `SELECT` `ward`/`department`/`staff`/`ai_event`/`staff_pregnancy_lactation` 均返回 `0` 行（fail-closed）（AC-02）；
   - `read_ward_ids={A1, A2}` 时直查 `ward`/`staff`/`ai_event` 仅见同大科 `A1`/`A2`，不可见同租户 `B1`/`C1` 与异租户 `X1`（AC-02）；
   - `write_ward_ids={A1}` 时向 `A2`/`B1`/`C1`/`X1` 写 `staff` 被 PostgreSQL RLS `WITH CHECK` 抛 `InsufficientPrivilege` 阻断（AC-02）；
   - `nurse`（`actor_staff_id=S002`）与 `scheduler_specialist`（`actor_staff_id=S002`）直查 `staff_pregnancy_lactation` 均不可见 `S001` 行；`actor_staff_id=S001`（不论 `nurse` 或 `scheduler_specialist`）可见本人行（AC-02、AC-08）；
   - 非 `nursing_dept` 角色直连 `INSERT`/`UPDATE user_org_scope` 或调用 `promote_specialist_role`/`demote_specialist_if_no_grants` 企图自提权被 RLS / 函数校验阻断；跨租户/跨病区外键插入 `user_org_scope`、`staff_pregnancy_lactation` 被复合外键拒绝（AC-02）；
   - `0013 -> 0012` 有状态降级拒绝（存在 `department` / `user_org_scope` / `staff_pregnancy_lactation` / 新角色时原子报错且保留数据）与干净库可回溯且 `claim_ai_events` 保持 `0010` 抑制条件（AC-01）。
-- [ ] T1.2 编写迁移 `api/src/nsched_api/migrations/versions/0013_s27_org_staff_auth.py`（新表/新列、复合外键、GUC 函数、双层 RLS 含 `ai_event`、`resolve_user_org_scopes`、`promote_specialist_role`/`demote_specialist_if_no_grants`、`DROP+CREATE` 升级 `claim_solve_job`/`claim_ai_events` 保留 `suppressed_at IS NULL`、固定锁序降级守卫），全仓迁移 53 处 `db.tx(...)` 调用（含 `message_previews.py`、`ai_previews.py`、`shift_types.py`、`ai/gateway.py::deliver_for_proposal`、`worker.py`）、`admin.py` 与 `conftest.py`（`ALL_TABLES`），使 T1.1 与 `test_database.py` 转绿（AC-01、AC-02）。
-- [ ] T1.3 推进 S23 预检与演练至 `0013`：更新 `upgrade_preflight.py`、`tools/dev/upgrade_rehearsal.py`（含 `0013->0012` 降级拒绝与 `rehearsal_down_0012` 先降回 `0012` 再测 `0012->0011`）、`test_upgrade_preflight.py`、`test_upgrade_rehearsal.py`，验证 `before-resume` 阻断 `0012` 且演练全项通过（AC-01）。
+- [x] T1.2 编写迁移 `api/src/nsched_api/migrations/versions/0013_s27_org_staff_auth.py`（新表/新列、复合外键、GUC 函数、双层 RLS 含 `ai_event`、`resolve_user_org_scopes`、`promote_specialist_role`/`demote_specialist_if_no_grants`、`DROP+CREATE` 升级 `claim_solve_job`/`claim_ai_events` 保留 `suppressed_at IS NULL`、固定锁序降级守卫），全仓迁移 53 处 `db.tx(...)` 调用（含 `message_previews.py`、`ai_previews.py`、`shift_types.py`、`ai/gateway.py::deliver_for_proposal`、`worker.py`）、`admin.py` 与 `conftest.py`（`ALL_TABLES`），使 T1.1 与 `test_database.py` 转绿（AC-01、AC-02）。
+- [x] T1.3 推进 S23 预检与演练至 `0013`：更新 `upgrade_preflight.py`、`tools/dev/upgrade_rehearsal.py`（含 `0013->0012` 降级拒绝与 `rehearsal_down_0012` 先降回 `0012` 再测 `0012->0011`）、`test_upgrade_preflight.py`、`test_upgrade_rehearsal.py`，验证 `before-resume` 阻断 `0012` 且演练全项通过（AC-01）。
 
 ## 2. 五角色授权、排班专员选取与 S26 `service_scope` 真实鉴权
 

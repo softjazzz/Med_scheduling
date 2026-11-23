@@ -40,18 +40,42 @@ def create_site(
     return site_id
 
 
+def create_department(
+    conn: psycopg.Connection[Any],
+    tenant_id: uuid.UUID,
+    code: str,
+    name: str,
+    campus_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    department_id = uuid7()
+    conn.execute(
+        "INSERT INTO department (id, tenant_id, campus_id, code, name) VALUES (%s, %s, %s, %s, %s)",
+        (department_id, tenant_id, campus_id, code, name),
+    )
+    return department_id
+
+
 def create_ward(
     conn: psycopg.Connection[Any],
     tenant_id: uuid.UUID,
     code: str,
     name: str,
     site_ids: Iterable[uuid.UUID] = (),
+    *,
+    department_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     ward_id = uuid7()
-    conn.execute(
-        "INSERT INTO ward (id, tenant_id, code, name) VALUES (%s, %s, %s, %s)",
-        (ward_id, tenant_id, code, name),
-    )
+    if department_id is None:
+        conn.execute(
+            "INSERT INTO ward (id, tenant_id, code, name) VALUES (%s, %s, %s, %s)",
+            (ward_id, tenant_id, code, name),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO ward (id, tenant_id, department_id, code, name) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (ward_id, tenant_id, department_id, code, name),
+        )
     for site_id in site_ids:
         conn.execute(
             "INSERT INTO ward_site (tenant_id, ward_id, site_id) VALUES (%s, %s, %s)",
@@ -66,18 +90,68 @@ def create_user(
     display_name: str,
     role: str,
     ward_ids: Iterable[uuid.UUID] = (),
+    *,
+    staff_id: uuid.UUID | None = None,
+    employee_no: str | None = None,
+    job_title: str | None = None,
 ) -> uuid.UUID:
     user_id = uuid7()
-    conn.execute(
-        "INSERT INTO app_user (id, tenant_id, display_name, role) VALUES (%s, %s, %s, %s)",
-        (user_id, tenant_id, display_name, role),
-    )
+    if staff_id is None and employee_no is None and job_title is None:
+        conn.execute(
+            "INSERT INTO app_user (id, tenant_id, display_name, role) VALUES (%s, %s, %s, %s)",
+            (user_id, tenant_id, display_name, role),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO app_user "
+            "(id, tenant_id, display_name, role, staff_id, employee_no, job_title) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (user_id, tenant_id, display_name, role, staff_id, employee_no, job_title),
+        )
     for ward_id in ward_ids:
         conn.execute(
             "INSERT INTO user_ward (tenant_id, user_id, ward_id) VALUES (%s, %s, %s)",
             (tenant_id, user_id, ward_id),
         )
     return user_id
+
+
+def grant_org_scope(
+    conn: psycopg.Connection[Any],
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    scope_level: str,
+    scope_id: uuid.UUID,
+    access_mode: str = "read",
+    *,
+    allow_cross_ward_copy: bool = False,
+    granted_by: uuid.UUID | None = None,
+) -> uuid.UUID:
+    grant_id = uuid7()
+    conn.execute(
+        "INSERT INTO user_org_scope "
+        "(id, tenant_id, user_id, scope_level, scope_id, access_mode, "
+        "allow_cross_ward_copy, granted_by) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            grant_id,
+            tenant_id,
+            user_id,
+            scope_level,
+            scope_id,
+            access_mode,
+            allow_cross_ward_copy,
+            granted_by,
+        ),
+    )
+    return grant_id
+
+
+def revoke_org_scope(conn: psycopg.Connection[Any], grant_id: uuid.UUID) -> None:
+    conn.execute(
+        "UPDATE user_org_scope SET revoked_at = now() WHERE id = %s AND revoked_at IS NULL",
+        (grant_id,),
+    )
 
 
 def issue_token(

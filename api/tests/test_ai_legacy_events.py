@@ -55,7 +55,12 @@ def test_deciding_legacy_proposal_does_not_wake_its_old_conversation(
     assert event[0] is None and event[1] is not None
     assert event[2] == "AI_SESSION_PRIVACY_UPGRADE_REQUIRED"
     owner.execute("UPDATE ai_event SET next_attempt_at = now()")
-    assert deliver_for_proposal(app.state.db, bridge, world.tenant, proposal["proposal_id"]) == 0
+    assert (
+        deliver_for_proposal(
+            app.state.db, bridge, world.tenant, world.ward, proposal["proposal_id"]
+        )
+        == 0
+    )
     assert deliver_events(app.state.db, bridge) == 0
     assert owner.execute("SELECT attempts FROM ai_event").fetchone()[0] == event[3]
     assert head.get(f"{ward.base}/ai/sessions/{session['id']}/messages").status_code == 200
@@ -145,7 +150,12 @@ def test_confirmed_new_conversation_still_receives_its_decision_once(
     ).fetchone() == (True, None, None, 1)
     owner.execute("UPDATE ai_event SET next_attempt_at = now()")
     assert deliver_events(app.state.db, bridge) == 0
-    assert deliver_for_proposal(app.state.db, bridge, world.tenant, proposal["proposal_id"]) == 0
+    assert (
+        deliver_for_proposal(
+            app.state.db, bridge, world.tenant, world.ward, proposal["proposal_id"]
+        )
+        == 0
+    )
     assert len(bridge.sessions[sid].messages) == 4
 
 

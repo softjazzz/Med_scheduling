@@ -43,7 +43,7 @@ class Settings(BaseModel):
 
 @router.get("/wards/{ward_id}/ledgers")
 def get_ledgers(scope: ReadScope, db: Annotated[Database, Depends(database)]) -> dict[str, Any]:
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         ward = conn.execute(
             "SELECT ledger_window FROM ward WHERE id = %s", (scope.ward_id,)
         ).fetchone()
@@ -157,7 +157,7 @@ def get_statistics(
     last: Annotated[date, Query(alias="to")],
 ) -> dict[str, Any]:
     _range(first, last)
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         return statistics(conn, scope.ward_id, first, last)
 
 
@@ -170,7 +170,7 @@ def export(
     last: Annotated[date, Query(alias="to")],
 ) -> Response:
     _range(first, last)
-    with db.tx(scope.tenant_id) as conn:
+    with db.tx_for_scope(scope) as conn:
         stats = statistics(conn, scope.ward_id, first, last)
         names = {s["code"]: s["name"] for s in load_staff(conn, scope.ward_id, True)}
         ward = conn.execute("SELECT name FROM ward WHERE id = %s", (scope.ward_id,)).fetchone()
