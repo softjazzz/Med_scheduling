@@ -34,6 +34,7 @@ import { type GridRow, RosterGrid } from "../components/RosterGrid";
 import { VERSION_SOURCE_TEXT } from "../labels";
 import { useSession, wardPath } from "../context";
 import {
+  canLegacySave,
   canRedo,
   canUndo,
   changedCells,
@@ -112,7 +113,8 @@ export function Workbench() {
   const names = useMemo(() => new Map((staffQ.data ?? []).map((s) => [s.code, s.name])), [staffQ.data]);
   const isHead = !!period && viewing !== null && viewing === period.roster_version;
   const rosterReady = !!roster && !!draft && rosterSource === pbase && roster.version === viewing;
-  const editable = canWrite && isHead && rosterReady;
+  const multiReadOnly = !!roster?.has_multi_assignments;
+  const editable = canWrite && isHead && rosterReady && !multiReadOnly;
 
   // -- loading ----------------------------------------------------------------------------
 
@@ -268,7 +270,7 @@ export function Workbench() {
   };
 
   const save = async (unlockReason?: string) => {
-    if (!pbase || !draft || !period) return;
+    if (!pbase || !draft || !period || !canLegacySave(roster)) return;
     setSaving(true);
     try {
       const saved = await api.post<{ version: number; hard_violations: number }>(`${pbase}/rosters`, {
@@ -492,6 +494,7 @@ export function Workbench() {
           </Tag>
           {viewed.publishable ? <Tag color="green">已保存版本无违规</Tag> : <Tag color="red">有违规，不可发布</Tag>}
           {viewed.published ? <Tag color="blue">已发布</Tag> : <Tag>草案（未发布）</Tag>}
+          {multiReadOnly && <Tag color="purple">含多班/听班安排（暂为只读）</Tag>}
           {period && period.published_version !== null && !viewed.published && (
             <Tag color="orange">已发布的是第 {period.published_version} 版</Tag>
           )}

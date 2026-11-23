@@ -185,13 +185,26 @@ class _SemanticChecker:
             if shift.code in seen:
                 self.add(IssueCode.DUPLICATE_SHIFT_CODE, f"{base}.code", f"duplicate {shift.code}")
             seen.add(shift.code)
+            if shift.state == "oncall_only":
+                if shift.slot != "primary":
+                    self.add(
+                        IssueCode.SHIFT_STATE_MISMATCH,
+                        base,
+                        "oncall_only placeholder must use the primary slot",
+                    )
+                if shift.counts_as_rest_day is True or shift.counts_as_work_day is True:
+                    self.add(
+                        IssueCode.SHIFT_STATE_MISMATCH,
+                        base,
+                        "oncall_only placeholder cannot count as a work day or rest day",
+                    )
             if shift.state == "work" and not shift.segments:
                 self.add(IssueCode.SHIFT_STATE_MISMATCH, base, "work shifts need segments")
             if shift.state != "work" and (shift.segments or shift.paid_minutes):
                 self.add(
                     IssueCode.SHIFT_STATE_MISMATCH,
                     base,
-                    "rest/leave shifts must have no segments and no paid minutes",
+                    "non-work shifts must have no segments and no paid minutes",
                 )
             spans: list[tuple[int, int] | None] = []
             for j, seg in enumerate(shift.segments):

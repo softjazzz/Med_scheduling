@@ -258,14 +258,38 @@ export interface VersionSummary {
   created_at: string;
 }
 
+export type AssignmentSlot = "primary" | "standby" | "oncall_tier2" | "oncall_tier3";
+
+export interface ServiceScope {
+  level: "ward" | "department" | "campus";
+  id: string;
+}
+
+export interface Assignment {
+  assignment_id: string;
+  staff: string;
+  date: string;
+  slot: AssignmentSlot;
+  shift_code: string;
+  shift_version: number | null;
+  service_scope: ServiceScope;
+  segments: { start: string; end: string; day_offset?: number }[];
+  paid_minutes: number;
+  source: string;
+}
+
 export interface Lock {
   staff: string;
   date: string;
+  slot?: AssignmentSlot;
+  assignment_id?: string;
 }
 
 export interface RosterVersion extends VersionSummary {
   dates: string[];
   cells: Cells;
+  assignments?: Assignment[];
+  has_multi_assignments?: boolean;
   cell_sources: Record<string, Record<string, string>>;
   locks: Lock[];
 }

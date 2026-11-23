@@ -9,6 +9,7 @@ records which cells changed since the previous publication and whom to notify
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any
 
@@ -19,7 +20,14 @@ from psycopg.types.json import Jsonb
 from nsched_api import audit
 from nsched_api.auth import WardScope
 from nsched_api.db import Conn
-from nsched_api.domain.rosters import cells_to_roster, load_version, move_head, period_dates
+from nsched_api.domain.rosters import (
+    SLOT_ORDER,
+    cells_to_roster,
+    has_non_primary_or_multi,
+    load_version,
+    move_head,
+    period_dates,
+)
 from nsched_api.domain.snapshot import build
 from nsched_api.domain.workbench import validation
 from nsched_api.errors import ApiError
@@ -33,9 +41,78 @@ def changes_between(
 ) -> list[dict[str, Any]]:
     result = diff(cells_to_roster(before, start), cells_to_roster(after, start))
     return [
-        {"staff": c.staff_id, "date": c.date.isoformat(), "before": c.before, "after": c.after}
+        {
+            "staff": c.staff_id,
+            "date": c.date.isoformat(),
+            "slot": "primary",
+            "before": c.before,
+            "after": c.after,
+        }
         for c in result.changes
     ]
+
+
+def _assignment_signature(item: Mapping[str, Any]) -> tuple[Any, ...]:
+    scope = item.get("service_scope") or {}
+    return (
+        str(item["shift_code"]),
+        item.get("shift_version"),
+        str(scope.get("level", "")),
+        str(scope.get("id", "")),
+        tuple(
+            (str(s["start"]), str(s["end"]), int(s.get("day_offset", 0)))
+            for s in (item.get("segments") or [])
+        ),
+        int(item.get("paid_minutes", 0)),
+    )
+
+
+def changes_between_assignments(
+    before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Compare two assignment lists by (staff, date, slot) including frozen attributes."""
+    before_map: dict[tuple[str, str, str], Mapping[str, Any]] = {
+        (str(a["staff"]), str(a["date"]), str(a.get("slot", "primary"))): a for a in before
+    }
+    after_map: dict[tuple[str, str, str], Mapping[str, Any]] = {
+        (str(a["staff"]), str(a["date"]), str(a.get("slot", "primary"))): a for a in after
+    }
+    keys = sorted(
+        set(before_map) | set(after_map),
+        key=lambda k: (k[0], k[1], SLOT_ORDER.get(k[2], 99)),
+    )
+    out: list[dict[str, Any]] = []
+    for key in keys:
+        b = before_map.get(key)
+        a = after_map.get(key)
+        if b is not None and a is not None and _assignment_signature(b) == _assignment_signature(a):
+            continue
+        out.append(
+            {
+                "staff": key[0],
+                "date": key[1],
+                "slot": key[2],
+                "before": str(b["shift_code"]) if b is not None else None,
+                "after": str(a["shift_code"]) if a is not None else None,
+                "assignment_id": (
+                    str(b["assignment_id"])
+                    if b is not None and b.get("assignment_id")
+                    else (
+                        str(a["assignment_id"])
+                        if a is not None and a.get("assignment_id")
+                        else None
+                    )
+                ),
+            }
+        )
+    return out
+
+
+def unlocked_assignments(
+    published: Sequence[Mapping[str, Any]], candidate: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Published assignments modified or removed by a candidate version."""
+    return [c for c in changes_between_assignments(published, candidate) if c["before"] is not None]
 
 
 def check_publishable(conn: Conn, ward_id: uuid.UUID, period: dict[str, Any], cells) -> None:
@@ -98,9 +175,22 @@ def check_change_authorization(
                 "请基于当前已发布班表重新修复，或填写解锁理由另存新版本",
                 current_version=period["published_version"],
             )
-        allowed = {(c["staff"], c["date"]) for c in authorization["cells"]}
-        if all((c["staff"], c["date"]) in allowed for c in changes):
-            return
+        if "assignments" in authorization and authorization["assignments"] is not None:
+            allowed_slots = {
+                (a["staff"], a["date"], a.get("slot", "primary"))
+                for a in authorization["assignments"]
+            }
+            if all(
+                (c["staff"], c["date"], c.get("slot", "primary")) in allowed_slots for c in changes
+            ):
+                return
+        else:
+            allowed = {(c["staff"], c["date"]) for c in authorization.get("cells", [])}
+            if all(
+                c.get("slot", "primary") == "primary" and (c["staff"], c["date"]) in allowed
+                for c in changes
+            ):
+                return
     raise ApiError(
         422,
         "PUBLISHED_CHANGE_NOT_AUTHORIZED",
@@ -130,10 +220,20 @@ def publish(
         raise ApiError(409, "ALREADY_PUBLISHED", "这个版本已经发布")
     row = load_version(conn, period["id"], version)
     previous = period["published_version"]
+    prev_row = load_version(conn, period["id"], previous) if previous is not None else None
+    if _row_is_multi(row) or (prev_row is not None and _row_is_multi(prev_row)):
+        raise ApiError(
+            422,
+            "PUBLISH_MULTI_ASSIGNMENT_NOT_READY",
+            "包含同日多班或听班安排的版本尚不能发布",
+            "多班版本需待 2B 完整约束校验与 2C 审批流接通后再开放发布；填写解锁理由不能代替审批",
+        )
     changes: list[dict[str, Any]] = []
-    if previous is not None:
-        before = load_version(conn, period["id"], previous)["cells"]
-        changes = changes_between(period["start_date"], before, row["cells"])
+    if prev_row is not None:
+        if prev_row.get("assignments") is not None and row.get("assignments") is not None:
+            changes = changes_between_assignments(prev_row["assignments"], row["assignments"])
+        else:
+            changes = changes_between(period["start_date"], prev_row["cells"], row["cells"])
         check_change_authorization(conn, period, row, changes)
     check_publishable(conn, scope.ward_id, period, row["cells"])
     if version != period["roster_version"]:
@@ -183,6 +283,13 @@ def publish(
         "changed_cells": len(changes),
         "changes": changes[:500],
     }
+
+
+def _row_is_multi(row: Mapping[str, Any]) -> bool:
+    if row.get("has_multi_assignments"):
+        return True
+    stored = row.get("assignments")
+    return stored is not None and has_non_primary_or_multi(stored)
 
 
 def unlocked_cells(

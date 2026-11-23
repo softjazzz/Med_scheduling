@@ -31,7 +31,10 @@ DateSet = Annotated[frozenset[date], PlainSerializer(_sorted_dates, return_type=
 
 ShiftCode = Annotated[str, Field(min_length=1, max_length=16, pattern=r"^\S+$")]
 Ident = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")]
-State = Literal["work", "rest", "leave"]
+State = Literal["work", "rest", "leave", "oncall_only"]
+Slot = Literal["primary", "standby", "oncall_tier2", "oncall_tier3"]
+OncallSlot = Literal["standby", "oncall_tier2", "oncall_tier3"]
+ONCALL_SLOTS: frozenset[str] = frozenset({"standby", "oncall_tier2", "oncall_tier3"})
 Priority = Literal["hard", "high", "normal", "low"]
 
 MINUTES_PER_DAY = 24 * 60
@@ -75,6 +78,7 @@ class ShiftType(EngineModel):
     code: ShiftCode
     display_name: str = Field(min_length=1, max_length=32)
     state: State
+    slot: Slot = "primary"
     segments: tuple[Segment, ...] = ()
     paid_minutes: int = Field(default=0, ge=0, le=MINUTES_PER_DAY)
     tags: StrSet = frozenset()
@@ -193,14 +197,36 @@ class Cell(EngineModel):
     shift_code: ShiftCode
 
 
-class History(EngineModel):
-    """Context from earlier periods (S02 AC-11, AC-12).
+class OncallAssignment(EngineModel):
+    """An independent standby / tier-2 / tier-3 assignment (S26 Route A)."""
 
-    ``tail``: decided shifts of up to 14 days right before the horizon.
+    staff_id: Ident
+    date: date
+    shift_code: ShiftCode
+    slot: OncallSlot
+    service_scope: Ident | None = None
+
+
+class OncallFixed(EngineModel):
+    """A locked or published on-call assignment that no solve may alter."""
+
+    staff_id: Ident
+    date: date
+    shift_code: ShiftCode
+    slot: OncallSlot
+    reason: Literal["locked", "published"] = "locked"
+
+
+class History(EngineModel):
+    """Context from earlier periods (S02 AC-11, AC-12; S26 Route A).
+
+    ``tail``: decided primary shifts of up to 14 days right before the horizon.
+    ``oncall_tail``: optional independent on-call assignments before the horizon.
     ``ledgers``: cumulative counts per ledger key and staff (e.g. nights this year).
     """
 
     tail: tuple[Cell, ...] = ()
+    oncall_tail: tuple[OncallAssignment, ...] = ()
     ledgers: dict[Ident, dict[Ident, int]] = Field(default_factory=dict)
 
 
@@ -211,5 +237,7 @@ class ScheduleProblem(EngineModel):
     staff: tuple[Staff, ...]
     rules: tuple[RuleInstance, ...] = ()
     fixed: tuple[Fixed, ...] = ()
+    oncall_fixed: tuple[OncallFixed, ...] = ()
     baseline: tuple[Cell, ...] = ()
     history: History = History()
+    emergency_allow_tier2_tier3: bool = False

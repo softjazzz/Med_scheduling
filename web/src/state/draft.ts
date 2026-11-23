@@ -93,6 +93,13 @@ export function toggleLock(d: Draft, staff: string, index: number): Draft {
 export const canUndo = (d: Draft) => d.past.length > 0;
 export const canRedo = (d: Draft) => d.future.length > 0;
 
+/** S26 (1B) AC-03: prevent legacy cells-only saves against multi-assignment versions. */
+export function canLegacySave(
+  roster: { has_multi_assignments?: boolean } | null | undefined,
+): boolean {
+  return !!roster && !roster.has_multi_assignments;
+}
+
 export function undo(d: Draft): Draft {
   const prev = d.past[d.past.length - 1];
   if (!prev) return d;

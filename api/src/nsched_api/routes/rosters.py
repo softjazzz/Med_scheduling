@@ -18,7 +18,12 @@ from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.explain import explain
-from nsched_api.domain.publishing import unlock_errors, unlocked_cells
+from nsched_api.domain.publishing import (
+    changes_between_assignments,
+    unlock_errors,
+    unlocked_assignments,
+    unlocked_cells,
+)
 from nsched_api.domain.quality import quality_report
 from nsched_api.domain.rosters import (
     assignments_from_cells,
@@ -383,11 +388,20 @@ def save_manual_version(
                     raise ApiError(422, "ROSTER_PAYLOAD_CONFLICT", "班表格子与安排列表不一致")
             has_multi = has_non_primary_or_multi(assignments)
 
-        bad = [
-            lock
-            for lock in body.locks
-            if lock.staff not in cells or not dates[0] <= lock.date <= dates[-1]
-        ]
+        assign_by_id = {str(a["assignment_id"]): a for a in assignments if a.get("assignment_id")}
+        bad = []
+        for lock in body.locks:
+            if lock.staff not in cells or not dates[0] <= lock.date <= dates[-1]:
+                bad.append(lock)
+            elif lock.assignment_id is not None:
+                matched = assign_by_id.get(lock.assignment_id)
+                if (
+                    matched is None
+                    or matched["staff"] != lock.staff
+                    or matched["date"] != lock.date.isoformat()
+                    or (lock.slot is not None and matched["slot"] != lock.slot)
+                ):
+                    bad.append(lock)
         if bad:
             raise ApiError(
                 422,
@@ -396,15 +410,31 @@ def save_manual_version(
                 errors=[{"path": "locks", "message": f"{b.staff} {b.date}"} for b in bad[:20]],
             )
         unlocked = []
+        unlocked_assign: list[dict[str, Any]] = []
         if published_row is not None:
             unlocked = unlocked_cells(period, published_row["cells"], cells)
-            if unlocked and not (body.unlock_reason or "").strip():
+            if published_row.get("assignments") is not None:
+                unlocked_assign = unlocked_assignments(published_row["assignments"], assignments)
+            if (unlocked or unlocked_assign) and not (body.unlock_reason or "").strip():
+                errs = (
+                    unlock_errors(period, unlocked)
+                    if unlocked
+                    else [
+                        {
+                            "path": f"assignments.{u['staff']}.{u['date']}.{u['slot']}",
+                            "message": (
+                                f"{u['staff']} {u['date']} {u['slot']} 已发布为 {u['before']}"
+                            ),
+                        }
+                        for u in unlocked_assign[:200]
+                    ]
+                )
                 raise ApiError(
                     422,
                     "UNLOCK_REASON_REQUIRED",
                     "修改了已发布的班次，需要填写解锁理由",
                     "已发布班次只能在注明理由后解锁修改，修改会记入审计",
-                    unlock_errors(period, unlocked),
+                    errs,
                 )
         snap = build(conn, scope.ward_id, period)
         input_row = store_input(
@@ -417,7 +447,7 @@ def save_manual_version(
         )
         problem = validated(snap, "请先修正配置")
         checked = validation(problem, cells_to_roster(cells, period["start_date"]))
-        if unlocked:
+        if unlocked or unlocked_assign:
             audit.record(
                 conn,
                 request,
@@ -430,6 +460,21 @@ def save_manual_version(
                     "cells": [
                         {"staff": s, "date": dates[i].isoformat()} for s, i, _code in unlocked
                     ],
+                    **(
+                        {
+                            "assignments": [
+                                {
+                                    "staff": u["staff"],
+                                    "date": u["date"],
+                                    "slot": u["slot"],
+                                    "assignment_id": u["assignment_id"],
+                                }
+                                for u in unlocked_assign
+                            ]
+                        }
+                        if unlocked_assign
+                        else {}
+                    ),
                 },
             )
         sources = cell_sources(
@@ -464,8 +509,23 @@ def save_manual_version(
             change_authorization={
                 "base_version": period["published_version"],
                 "cells": [{"staff": s, "date": dates[i].isoformat()} for s, i, _code in unlocked],
+                **(
+                    {
+                        "assignments": [
+                            {
+                                "staff": u["staff"],
+                                "date": u["date"],
+                                "slot": u["slot"],
+                                "assignment_id": u["assignment_id"],
+                            }
+                            for u in unlocked_assign
+                        ]
+                    }
+                    if unlocked_assign
+                    else {}
+                ),
             }
-            if unlocked
+            if (unlocked or unlocked_assign)
             else None,
             assignments=assignments,
             has_multi_assignments=has_multi,
@@ -498,11 +558,24 @@ def diff_versions(
     b: int,
     db: Annotated[Database, Depends(database)],
 ) -> dict[str, Any]:
-    """Changed cells between two versions (S08 AC-04)."""
+    """Changed cells (or full assignments for multi-assignment versions) between two versions."""
     with db.tx(scope.tenant_id) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         before = load_version(conn, period_id, a)
         after = load_version(conn, period_id, b)
+        dates = period_dates(period["start_date"], period["end_date"])
+        is_multi = bool(before["has_multi_assignments"] or after["has_multi_assignments"])
+        before_a = version_assignments(before, dates, scope.ward_id) if is_multi else None
+        after_a = version_assignments(after, dates, scope.ward_id) if is_multi else None
+    if is_multi and before_a is not None and after_a is not None:
+        changes = changes_between_assignments(before_a, after_a)
+        return {
+            "from": a,
+            "to": b,
+            "changed_cells": len(changes),
+            "changed_people": len({c["staff"] for c in changes}),
+            "changes": changes,
+        }
     result = diff(
         cells_to_roster(before["cells"], period["start_date"]),
         cells_to_roster(after["cells"], period["start_date"]),
@@ -547,10 +620,27 @@ def export_version(
         }
         assert ward is not None
         draft = not (period["published_version"] == version and row["hard_violations"] == 0)
+        export_dates = period_dates(period["start_date"], period["end_date"])
+        export_cells = row["cells"]
+        if row["has_multi_assignments"] and row["assignments"] is not None:
+            date_idx = {d.isoformat(): i for i, d in enumerate(export_dates)}
+            grouped: dict[str, list[list[str]]] = {
+                s: [[] for _ in export_dates] for s in export_cells
+            }
+            for item in row["assignments"]:
+                s = str(item["staff"])
+                idx = date_idx.get(str(item["date"]))
+                if idx is not None:
+                    grouped.setdefault(s, [[] for _ in export_dates])[idx].append(
+                        str(item["shift_code"])
+                    )
+            export_cells = {
+                s: [" + ".join(day_codes) for day_codes in rows] for s, rows in grouped.items()
+            }
         content = export_workbook(
             ward_name=ward["name"],
-            dates=period_dates(period["start_date"], period["end_date"]),
-            cells=row["cells"],
+            dates=export_dates,
+            cells=export_cells,
             names=names,
             shift_colors=colors,
             holidays=set(period["holidays"]),

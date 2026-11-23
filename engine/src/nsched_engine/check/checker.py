@@ -14,12 +14,18 @@ from __future__ import annotations
 
 import calendar
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from nsched_engine.index import ProblemIndex
-from nsched_engine.problem.models import DateSelector, RuleInstance, ShiftType
+from nsched_engine.problem.models import (
+    MINUTES_PER_DAY,
+    DateSelector,
+    OncallAssignment,
+    RuleInstance,
+    ShiftType,
+)
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
@@ -72,11 +78,21 @@ def _sort_key(v: Violation) -> tuple:
 
 
 def evaluate(problem: ValidatedProblem, roster: Roster) -> Evaluation:
-    ctx = _Context.build(problem, roster)
+    return evaluate_schedule(problem, roster, oncall_assignments=())
+
+
+def evaluate_schedule(
+    problem: ValidatedProblem,
+    roster: Roster,
+    oncall_assignments: Sequence[OncallAssignment] = (),
+) -> Evaluation:
+    ctx = _Context.build(problem, roster, oncall_assignments)
     violations: list[Violation] = []
     violations.extend(_daily_state(ctx))
     violations.extend(_structural(ctx))
     violations.extend(_fixed(ctx))
+    if oncall_assignments or ctx.index.oncall_codes or ctx.index.oncall_only_codes:
+        violations.extend(_route_a(ctx))
     measures: dict[str, int] = {}
     breaches: dict[str, tuple[Violation, ...]] = {}
     for rule in problem.rules:
@@ -100,10 +116,28 @@ class _Context:
     problem: ValidatedProblem
     index: ProblemIndex
     roster: Roster
+    oncall: tuple[OncallAssignment, ...] = ()
+    oncall_by_cell: Mapping[tuple[str, date], tuple[OncallAssignment, ...]] = field(
+        default_factory=dict
+    )
 
     @classmethod
-    def build(cls, problem: ValidatedProblem, roster: Roster) -> _Context:
-        return cls(problem, ProblemIndex.build(problem), roster)
+    def build(
+        cls,
+        problem: ValidatedProblem,
+        roster: Roster,
+        oncall: Sequence[OncallAssignment] = (),
+    ) -> _Context:
+        grouped: dict[tuple[str, date], list[OncallAssignment]] = defaultdict(list)
+        for item in oncall:
+            grouped[(item.staff_id, item.date)].append(item)
+        return cls(
+            problem,
+            ProblemIndex.build(problem),
+            roster,
+            tuple(oncall),
+            {k: tuple(v) for k, v in grouped.items()},
+        )
 
     @property
     def dates(self) -> tuple[date, ...]:
@@ -201,6 +235,246 @@ def _fixed(ctx: _Context) -> Iterator[Violation]:
 # -- T02 - T07 -------------------------------------------------------------------------------
 
 
+def _shifts_overlap(sa: ShiftType, sb: ShiftType, day_delta: int = 0) -> bool:
+    shift_offset = day_delta * MINUTES_PER_DAY
+    for seg_a in sa.segments:
+        ba, ea = seg_a.absolute_minutes()
+        for seg_b in sb.segments:
+            bb, eb = seg_b.absolute_minutes()
+            bb += shift_offset
+            eb += shift_offset
+            if ba < eb and bb < ea:
+                return True
+    return False
+
+
+def _route_a(ctx: _Context) -> Iterator[Violation]:
+    """Independent Route A structural validation (S26 AC-01..AC-05)."""
+    expected_dates = set(ctx.dates)
+    for item in ctx.oncall:
+        if item.staff_id not in ctx.index.staff or item.date not in expected_dates:
+            yield Violation(
+                "route_a.scope",
+                "structural",
+                item.staff_id,
+                (item.date,),
+                (item.shift_code,),
+                "on-call assignment outside staff/dates",
+            )
+            continue
+        shift = ctx.index.shifts.get(item.shift_code)
+        if shift is None or shift.slot != item.slot:
+            yield Violation(
+                "route_a.shift",
+                "structural",
+                item.staff_id,
+                (item.date,),
+                (item.shift_code,),
+                f"shift {item.shift_code} does not match slot {item.slot}",
+            )
+            continue
+        if ctx.index.must_rest(item.staff_id, item.date):
+            yield Violation(
+                "route_a.must_rest",
+                "structural",
+                item.staff_id,
+                (item.date,),
+                (item.shift_code,),
+                "on-call assigned on a must-rest day",
+            )
+
+    actual_oc_keys = {(a.staff_id, a.date, a.shift_code, a.slot) for a in ctx.oncall}
+    for oc_fixed in ctx.problem.model.oncall_fixed:
+        if (
+            oc_fixed.staff_id,
+            oc_fixed.date,
+            oc_fixed.shift_code,
+            oc_fixed.slot,
+        ) not in actual_oc_keys:
+            yield Violation(
+                "fixed.oncall",
+                "structural",
+                oc_fixed.staff_id,
+                (oc_fixed.date,),
+                (oc_fixed.shift_code,),
+                f"{oc_fixed.reason} on-call cell must be {oc_fixed.shift_code}",
+            )
+
+    allow_t2_t3 = ctx.problem.model.emergency_allow_tier2_tier3
+    for staff_id in sorted(ctx.index.staff):
+        for i, day in enumerate(ctx.dates):
+            prim_code = ctx.roster.get((staff_id, day))
+            prim_shift = ctx.index.shifts.get(prim_code) if prim_code is not None else None
+            ocs = ctx.oncall_by_cell.get((staff_id, day), ())
+            valid_ocs = [
+                (a, s)
+                for a in ocs
+                if (s := ctx.index.shifts.get(a.shift_code)) is not None and s.slot == a.slot
+            ]
+
+            if prim_shift is not None and prim_shift.slot != "primary":
+                yield Violation(
+                    "T01",
+                    "T01",
+                    staff_id,
+                    (day,),
+                    (prim_shift.code,),
+                    "non-primary shift placed in primary track",
+                )
+
+            if valid_ocs:
+                # Forward: on-call forbids rest-day primary shifts
+                if prim_shift is not None and (
+                    prim_shift.state == "rest" or ctx.index.counts_as_rest_day(prim_shift.code)
+                ):
+                    yield Violation(
+                        "route_a.oncall_not_rest",
+                        "structural",
+                        staff_id,
+                        (day,),
+                        (prim_shift.code, *(a.shift_code for a, _ in valid_ocs)),
+                        "day with on-call assignment cannot use a rest-day primary shift",
+                    )
+            else:
+                # Backward: ONCALL_ONLY forbidden without on-call
+                if prim_shift is not None and prim_shift.state == "oncall_only":
+                    yield Violation(
+                        "route_a.placeholder_without_oncall",
+                        "structural",
+                        staff_id,
+                        (day,),
+                        (prim_shift.code,),
+                        "oncall_only placeholder requires at least one on-call assignment",
+                    )
+
+            # Per-slot uniqueness
+            slot_counts: dict[str, int] = defaultdict(int)
+            for a, _ in valid_ocs:
+                slot_counts[a.slot] += 1
+            for slot, cnt in slot_counts.items():
+                if cnt > 1:
+                    yield Violation(
+                        "route_a.slot_duplicate",
+                        "structural",
+                        staff_id,
+                        (day,),
+                        tuple(a.shift_code for a, _ in valid_ocs if a.slot == slot),
+                        f"duplicate on-call assignments in slot {slot}",
+                    )
+
+            # Whitelist & emergency toggle
+            is_prim_work = (
+                prim_shift is not None
+                and prim_shift.slot == "primary"
+                and prim_shift.state == "work"
+            )
+            has_sb = slot_counts["standby"] > 0
+            has_t2 = slot_counts["oncall_tier2"] > 0
+            has_t3 = slot_counts["oncall_tier3"] > 0
+            if (is_prim_work and has_t3) or (has_sb and has_t3):
+                yield Violation(
+                    "route_a.whitelist",
+                    "structural",
+                    staff_id,
+                    (day,),
+                    tuple(a.shift_code for a, _ in valid_ocs),
+                    "forbidden slot combination with tier-3 on-call",
+                )
+            if has_t2 and has_t3 and not allow_t2_t3:
+                yield Violation(
+                    "route_a.emergency_required",
+                    "structural",
+                    staff_id,
+                    (day,),
+                    tuple(a.shift_code for a, _ in valid_ocs),
+                    "tier-2 + tier-3 on-call requires emergency toggle",
+                )
+            if (1 if is_prim_work else 0) + len(valid_ocs) > 2:
+                yield Violation(
+                    "route_a.max_assignments",
+                    "structural",
+                    staff_id,
+                    (day,),
+                    tuple(a.shift_code for a, _ in valid_ocs),
+                    "at most 2 active work/on-call assignments per day",
+                )
+
+            # Same-day segment overlaps
+            if is_prim_work and prim_shift is not None:
+                for a, oc_shift in valid_ocs:
+                    if _shifts_overlap(prim_shift, oc_shift, 0):
+                        yield Violation(
+                            "route_a.overlap",
+                            "structural",
+                            staff_id,
+                            (day,),
+                            (prim_shift.code, a.shift_code),
+                            "primary and on-call segments overlap",
+                        )
+            for idx_a, (aa, sa) in enumerate(valid_ocs):
+                for ab, sb in valid_ocs[idx_a + 1 :]:
+                    if _shifts_overlap(sa, sb, 0):
+                        yield Violation(
+                            "route_a.overlap",
+                            "structural",
+                            staff_id,
+                            (day,),
+                            (aa.shift_code, ab.shift_code),
+                            "on-call segments overlap",
+                        )
+
+            # Cross-midnight (day i vs day i+1) segment overlaps involving at least one on-call
+            if i + 1 < len(ctx.dates):
+                next_day = ctx.dates[i + 1]
+                next_prim_code = ctx.roster.get((staff_id, next_day))
+                next_prim = (
+                    ctx.index.shifts.get(next_prim_code) if next_prim_code is not None else None
+                )
+                next_prim_work = (
+                    next_prim
+                    if next_prim is not None
+                    and next_prim.slot == "primary"
+                    and next_prim.state == "work"
+                    else None
+                )
+                next_ocs = [
+                    (a, s)
+                    for a in ctx.oncall_by_cell.get((staff_id, next_day), ())
+                    if (s := ctx.index.shifts.get(a.shift_code)) is not None and s.slot == a.slot
+                ]
+                if is_prim_work and prim_shift is not None:
+                    for a2, s2 in next_ocs:
+                        if _shifts_overlap(prim_shift, s2, 1):
+                            yield Violation(
+                                "route_a.overlap",
+                                "structural",
+                                staff_id,
+                                (day, next_day),
+                                (prim_shift.code, a2.shift_code),
+                                "cross-midnight overlap between primary and next-day on-call",
+                            )
+                for a1, s1 in valid_ocs:
+                    if next_prim_work is not None and _shifts_overlap(s1, next_prim_work, 1):
+                        yield Violation(
+                            "route_a.overlap",
+                            "structural",
+                            staff_id,
+                            (day, next_day),
+                            (a1.shift_code, next_prim_work.code),
+                            "cross-midnight overlap between on-call and next-day primary",
+                        )
+                    for a2, s2 in next_ocs:
+                        if _shifts_overlap(s1, s2, 1):
+                            yield Violation(
+                                "route_a.overlap",
+                                "structural",
+                                staff_id,
+                                (day, next_day),
+                                (a1.shift_code, a2.shift_code),
+                                "cross-midnight overlap between on-call shifts",
+                            )
+
+
 def _coverage(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
     assert isinstance(p, CoverageParams)
     staff = resolve_staff(p.staff, ctx.problem)
@@ -208,6 +482,13 @@ def _coverage(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[
     codes = tuple(sorted(shifts))
     for day in resolve_dates(p.dates, ctx.problem):
         count = sum(1 for s in staff if ctx.code(s, day) in shifts)
+        if ctx.oncall_by_cell:
+            count += sum(
+                1
+                for s in staff
+                for a in ctx.oncall_by_cell.get((s, day), ())
+                if a.shift_code in shifts
+            )
         if p.min is not None and count < p.min:
             yield _v(
                 rule,

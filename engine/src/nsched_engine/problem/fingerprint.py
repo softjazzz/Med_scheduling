@@ -34,6 +34,8 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
     shift_types = []
     for shift in sorted(model.shift_types, key=lambda s: s.code):
         dumped = shift.model_dump(mode="json")
+        if dumped.get("slot") == "primary":
+            dumped.pop("slot", None)
         dumped["segments"] = sorted(dumped["segments"], key=lambda s: (s["day_offset"], s["start"]))
         shift_types.append(dumped)
     staff = []
@@ -61,12 +63,18 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
             (c.model_dump(mode="json") for c in items), key=lambda c: (c["staff_id"], c["date"])
         )
 
-    return {
+    history_out: dict[str, Any] = {
+        "tail": cells(model.history.tail),
+        "ledgers": model.history.ledgers,
+    }
+    if model.history.oncall_tail:
+        history_out["oncall_tail"] = sorted(
+            (c.model_dump(mode="json") for c in model.history.oncall_tail),
+            key=lambda c: (c["staff_id"], c["date"], c["slot"], c["shift_code"]),
+        )
+    out: dict[str, Any] = {
         "baseline": cells(model.baseline),
-        "history": {
-            "tail": cells(model.history.tail),
-            "ledgers": model.history.ledgers,
-        },
+        "history": history_out,
         "schema_version": model.schema_version,
         "horizon": model.horizon.model_dump(mode="json"),
         "shift_types": shift_types,
@@ -74,6 +82,14 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
         "rules": rules,
         "fixed": fixed,
     }
+    if model.oncall_fixed:
+        out["oncall_fixed"] = sorted(
+            (c.model_dump(mode="json") for c in model.oncall_fixed),
+            key=lambda c: (c["staff_id"], c["date"], c["slot"], c["shift_code"]),
+        )
+    if model.emergency_allow_tier2_tier3:
+        out["emergency_allow_tier2_tier3"] = True
+    return out
 
 
 def fingerprint(problem: ValidatedProblem) -> str:

@@ -118,10 +118,12 @@ class ModelBuilder:
         )
         self.model = cp_model.CpModel()
         self.x: dict[Key, cp_model.IntVar] = {}
+        self.oncall_x: dict[Key, cp_model.IntVar] = {}
         self.assumptions: dict[str, cp_model.IntVar] = {}
         self.penalties: dict[str, list[cp_model.LinearExprT]] = defaultdict(list)
         self.staff_ids = tuple(s.id for s in problem.staff)
-        self.codes = tuple(s.code for s in problem.shift_types)
+        self.codes = tuple(s.code for s in problem.shift_types if s.slot == "primary")
+        self.oncall_codes = tuple(s.code for s in problem.shift_types if s.slot != "primary")
         self.n = len(self.index.dates)
         self.offset = self.index.offset
         self.base_model_counts = ModelCounts(0, 0, 0, 0)
@@ -132,6 +134,8 @@ class ModelBuilder:
     def build(self) -> ModelBuilder:
         self._create_variables()
         self._daily_state()
+        if self.oncall_codes or self.index.oncall_only_codes:
+            self._route_a_constraints()
         if self.collect_model_stats:
             self.base_model_counts = model_counts(self.model)
         for rule in self.rules:
@@ -157,10 +161,21 @@ class ModelBuilder:
     def var(self, staff_id: str, day: int, code: str) -> cp_model.IntVar | None:
         return self.x.get((staff_id, day, code))
 
+    def oncall_var(self, staff_id: str, day: int, code: str) -> cp_model.IntVar | None:
+        return self.oncall_x.get((staff_id, day, code))
+
     def vars_for(self, staff_id: str, day: int, codes: frozenset[str]) -> list[cp_model.IntVar]:
-        return [
+        found = [
             v for c in self.codes if c in codes if (v := self.var(staff_id, day, c)) is not None
         ]
+        if self.oncall_codes:
+            found.extend(
+                v
+                for c in self.oncall_codes
+                if c in codes
+                if (v := self.oncall_var(staff_id, day, c)) is not None
+            )
+        return found
 
     def terms(self, staff_id: str, pos: int, codes: frozenset[str]) -> list[Term]:
         """0/1 terms for 'staff works one of codes' at an extended-axis position."""
@@ -202,6 +217,20 @@ class ModelBuilder:
                     self.x[(staff_id, i, code)] = self.model.new_bool_var(
                         f"x[{staff_id},{day.isoformat()},{code}]"
                     )
+                for code in self.oncall_codes:
+                    if must_rest:
+                        continue
+                    self.oncall_x[(staff_id, i, code)] = self.model.new_bool_var(
+                        f"oc[{staff_id},{day.isoformat()},{code}]"
+                    )
+        for oc_fixed in self.problem.model.oncall_fixed:
+            if oc_fixed.date in self.index._day_of:
+                d_idx = self.index.day(oc_fixed.date)
+                var = self.oncall_var(oc_fixed.staff_id, d_idx, oc_fixed.shift_code)
+                if var is not None:
+                    self.model.add(var == 1)
+                else:
+                    self.model.add_bool_or([])
 
     def _filtered_cells(self) -> set[Key]:
         """Cells removed by hard T03/T04 rules in normal mode (domain filtering)."""
@@ -241,6 +270,136 @@ class ModelBuilder:
                     self.model.add_exactly_one(cell)
                 else:
                     self.model.add_bool_or([])  # no allowed state: infeasible
+
+    def _shifts_overlap(self, code_a: str, code_b: str, day_delta: int = 0) -> bool:
+        sa = self.index.shifts[code_a]
+        sb = self.index.shifts[code_b]
+        shift_offset = day_delta * MINUTES_PER_DAY
+        for seg_a in sa.segments:
+            ba, ea = seg_a.absolute_minutes()
+            for seg_b in sb.segments:
+                bb, eb = seg_b.absolute_minutes()
+                bb += shift_offset
+                eb += shift_offset
+                if ba < eb and bb < ea:
+                    return True
+        return False
+
+    def _route_a_constraints(self) -> None:
+        """Route A structural rules: ONCALL_ONLY biconditional, whitelist, and segment overlap."""
+        rest_block_codes = tuple(
+            c
+            for c in self.codes
+            if self.index.shifts[c].state == "rest" or self.index.counts_as_rest_day(c)
+        )
+        placeholder_codes = tuple(self.index.oncall_only_codes)
+        work_codes = tuple(self.index.work_codes)
+        by_slot: dict[str, tuple[str, ...]] = {
+            slot: tuple(c for c in self.oncall_codes if self.index.shifts[c].slot == slot)
+            for slot in ("standby", "oncall_tier2", "oncall_tier3")
+        }
+        allow_t2_t3 = self.problem.model.emergency_allow_tier2_tier3
+
+        # Precompute overlapping pairs involving at least one on-call shift.
+        same_day_oc_pairs: list[tuple[str, str]] = []
+        for idx_a, ca in enumerate(self.oncall_codes):
+            for cb in self.oncall_codes[idx_a + 1 :]:
+                if self._shifts_overlap(ca, cb, 0):
+                    same_day_oc_pairs.append((ca, cb))
+        same_day_prim_oc: list[tuple[str, str]] = [
+            (cp, co)
+            for cp in work_codes
+            for co in self.oncall_codes
+            if self._shifts_overlap(cp, co, 0)
+        ]
+        next_day_pairs: list[tuple[tuple[str, bool], tuple[str, bool]]] = []
+        for cp in work_codes:
+            for co in self.oncall_codes:
+                if self._shifts_overlap(cp, co, 1):
+                    next_day_pairs.append(((cp, True), (co, False)))
+                if self._shifts_overlap(co, cp, 1):
+                    next_day_pairs.append(((co, False), (cp, True)))
+        for co1 in self.oncall_codes:
+            for co2 in self.oncall_codes:
+                if self._shifts_overlap(co1, co2, 1):
+                    next_day_pairs.append(((co1, False), (co2, False)))
+
+        for staff_id in self.staff_ids:
+            for i in range(self.n):
+                all_oc = [
+                    v
+                    for c in self.oncall_codes
+                    if (v := self.oncall_var(staff_id, i, c)) is not None
+                ]
+                if not all_oc:
+                    for ph in placeholder_codes:
+                        if (v := self.var(staff_id, i, ph)) is not None:
+                            self.model.add(v == 0)
+                    continue
+
+                # Per-slot at most one on-call shift
+                slot_vars: dict[str, list[cp_model.IntVar]] = {}
+                for slot, codes in by_slot.items():
+                    vs = [v for c in codes if (v := self.oncall_var(staff_id, i, c)) is not None]
+                    slot_vars[slot] = vs
+                    if len(vs) > 1:
+                        self.model.add(sum(vs) <= 1)
+
+                # has_oncall[s, i] == 1 iff any on-call shift is active
+                has_oc = self.model.new_bool_var(f"has_oc[{staff_id},{i}]")
+                for v in all_oc:
+                    self.model.add(has_oc >= v)
+                self.model.add(has_oc <= sum(all_oc))
+
+                # Forward: any on-call forbids rest-day primary shifts
+                for rc in rest_block_codes:
+                    if (rv := self.var(staff_id, i, rc)) is not None:
+                        self.model.add(has_oc + rv <= 1)
+
+                # Backward: ONCALL_ONLY placeholder requires at least one on-call shift
+                for ph in placeholder_codes:
+                    if (pv := self.var(staff_id, i, ph)) is not None:
+                        self.model.add(pv <= has_oc)
+
+                # Whitelist & emergency toggle
+                work_vs = [v for c in work_codes if (v := self.var(staff_id, i, c)) is not None]
+                sb_vs = slot_vars["standby"]
+                t2_vs = slot_vars["oncall_tier2"]
+                t3_vs = slot_vars["oncall_tier3"]
+                if work_vs and t3_vs:
+                    self.model.add(sum(work_vs) + sum(t3_vs) <= 1)
+                if sb_vs and t3_vs:
+                    self.model.add(sum(sb_vs) + sum(t3_vs) <= 1)
+                if not allow_t2_t3 and t2_vs and t3_vs:
+                    self.model.add(sum(t2_vs) + sum(t3_vs) <= 1)
+                # At most 2 active work/on-call assignments per day
+                self.model.add(sum(work_vs) + sum(all_oc) <= 2)
+
+                # Same-day segment overlaps
+                for cp, co in same_day_prim_oc:
+                    vp = self.var(staff_id, i, cp)
+                    vo = self.oncall_var(staff_id, i, co)
+                    if vp is not None and vo is not None:
+                        self.model.add(vp + vo <= 1)
+                for ca, cb in same_day_oc_pairs:
+                    va = self.oncall_var(staff_id, i, ca)
+                    vb = self.oncall_var(staff_id, i, cb)
+                    if va is not None and vb is not None:
+                        self.model.add(va + vb <= 1)
+
+                # Cross-midnight (day i vs day i+1) segment overlaps
+                if i + 1 < self.n:
+                    for (c1, is_p1), (c2, is_p2) in next_day_pairs:
+                        v1 = (
+                            self.var(staff_id, i, c1) if is_p1 else self.oncall_var(staff_id, i, c1)
+                        )
+                        v2 = (
+                            self.var(staff_id, i + 1, c2)
+                            if is_p2
+                            else self.oncall_var(staff_id, i + 1, c2)
+                        )
+                        if v1 is not None and v2 is not None:
+                            self.model.add(v1 + v2 <= 1)
 
     # -- constraint helpers -------------------------------------------------------------------
 

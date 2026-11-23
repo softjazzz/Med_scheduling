@@ -64,21 +64,41 @@ class ProblemIndex:
         return self.tail.get((staff_id, when))
 
     @property
+    def primary_codes(self) -> frozenset[str]:
+        return frozenset(c for c, s in self.shifts.items() if s.slot == "primary")
+
+    @property
+    def oncall_codes(self) -> frozenset[str]:
+        return frozenset(c for c, s in self.shifts.items() if s.slot != "primary")
+
+    @property
+    def oncall_only_codes(self) -> frozenset[str]:
+        return frozenset(c for c, s in self.shifts.items() if s.state == "oncall_only")
+
+    @property
     def work_codes(self) -> frozenset[str]:
-        return frozenset(c for c, s in self.shifts.items() if s.state == "work")
+        return frozenset(
+            c for c, s in self.shifts.items() if s.slot == "primary" and s.state == "work"
+        )
 
     @property
     def rest_like_codes(self) -> frozenset[str]:
-        return frozenset(c for c, s in self.shifts.items() if s.state != "work")
+        return frozenset(
+            c for c, s in self.shifts.items() if s.slot == "primary" and s.state != "work"
+        )
 
     def counts_as_work_day(self, code: str) -> bool:
         shift = self.shifts[code]
+        if shift.state == "oncall_only" or shift.slot != "primary":
+            return False
         if shift.counts_as_work_day is not None:
             return shift.counts_as_work_day
         return shift.state == "work"
 
     def counts_as_rest_day(self, code: str) -> bool:
         shift = self.shifts[code]
+        if shift.state == "oncall_only" or shift.slot != "primary":
+            return False
         if shift.counts_as_rest_day is not None:
             return shift.counts_as_rest_day
         return shift.state == "rest"

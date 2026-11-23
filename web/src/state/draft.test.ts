@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canLegacySave,
   canRedo,
   canUndo,
   changedCells,
@@ -70,5 +71,12 @@ describe("draft", () => {
   it("exports locks as staff/date pairs", () => {
     const d = toggleLock(load(base, [], dates), "S002", 2);
     expect(d.locks).toEqual([{ staff: "S002", date: "2026-12-09" }]);
+  });
+
+  it("blocks legacy cells save when roster has multi-assignments (S26 AC-03)", () => {
+    expect(canLegacySave(null)).toBe(false);
+    expect(canLegacySave({ has_multi_assignments: true })).toBe(false);
+    expect(canLegacySave({ has_multi_assignments: false })).toBe(true);
+    expect(canLegacySave({})).toBe(true);
   });
 });
