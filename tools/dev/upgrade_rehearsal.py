@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0013", version == [{"version_num": "0013"}])
+        self.check("upgraded_to_0014", version == [{"version_num": "0014"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0013"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0014"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -438,33 +438,59 @@ class Rehearsal:
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
 
-        db = "rehearsal_down_0013"
+        db = "rehearsal_down_0014"
         self.restore(maintained, db)
-        dept_id, staff_id, preg_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        tmpl_id, gov_id = uuid.uuid4(), uuid.uuid4()
         with self.connect(db) as conn:
             conn.execute(
-                "INSERT INTO department (id, tenant_id, code, name) "
-                "VALUES (%s, %s, 'DEPT_REHEARSAL', '合成演练大科')",
-                (dept_id, t),
+                "INSERT INTO hospital_shift_template "
+                "(id, tenant_id, code, display_name, state, paid_minutes) "
+                "VALUES (%s, %s, 'TMPL_REHEARSAL', '合成演练模板', 'work', 480)",
+                (tmpl_id, t),
             )
             conn.execute(
-                "INSERT INTO staff (id, tenant_id, ward_id, code, employee_no, name) "
-                "VALUES (%s, %s, %s, 'S901', 'E9001', '合成演练护士')",
-                (staff_id, t, w),
-            )
-            conn.execute(
-                "INSERT INTO staff_pregnancy_lactation "
-                "(id, tenant_id, ward_id, staff_id, status_type, start_date, end_date, "
-                "recorded_by) VALUES (%s, %s, %s, %s, 'pregnancy', '2026-11-01', '2027-03-01', %s)",
-                (preg_id, t, w, staff_id, head),
+                "INSERT INTO rule_governance_switch "
+                "(id, tenant_id, scope_level, scope_id, night_interval_hours) "
+                "VALUES (%s, %s, 'tenant', %s, 48)",
+                (gov_id, t, t),
             )
         self.refused(
             db,
-            "0013->0012",
-            "0012",
-            "SELECT d.id AS dept_id, p.id AS preg_id "
-            "FROM department d, staff_pregnancy_lactation p",
+            "0014->0013",
+            "0013",
+            "SELECT h.id AS tmpl_id, g.id AS gov_id "
+            "FROM hospital_shift_template h, rule_governance_switch g",
         )
+
+        db = "rehearsal_down_0013"
+        self.restore(maintained, db)
+        if self.downgrade(db, "0013"):
+            dept_id, staff_id, preg_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO department (id, tenant_id, code, name) "
+                    "VALUES (%s, %s, 'DEPT_REHEARSAL', '合成演练大科')",
+                    (dept_id, t),
+                )
+                conn.execute(
+                    "INSERT INTO staff (id, tenant_id, ward_id, code, employee_no, name) "
+                    "VALUES (%s, %s, %s, 'S901', 'E9001', '合成演练护士')",
+                    (staff_id, t, w),
+                )
+                conn.execute(
+                    "INSERT INTO staff_pregnancy_lactation "
+                    "(id, tenant_id, ward_id, staff_id, status_type, start_date, end_date, "
+                    "recorded_by) VALUES "
+                    "(%s, %s, %s, %s, 'pregnancy', '2026-11-01', '2027-03-01', %s)",
+                    (preg_id, t, w, staff_id, head),
+                )
+            self.refused(
+                db,
+                "0013->0012",
+                "0012",
+                "SELECT d.id AS dept_id, p.id AS preg_id "
+                "FROM department d, staff_pregnancy_lactation p",
+            )
 
         db = "rehearsal_down_0012"
         self.restore(maintained, db)

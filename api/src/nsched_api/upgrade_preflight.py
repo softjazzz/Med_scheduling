@@ -26,8 +26,8 @@ from nsched_api.privacy_maintenance import (
 from nsched_api.settings import parse_privacy_keys
 
 SCHEMA = "nsched-upgrade-preflight/v1"
-HEAD_REVISION = "0013"
-REVISIONS = frozenset({"0007", "0008", "0009", "0010", "0011", "0012", HEAD_REVISION})
+HEAD_REVISION = "0014"
+REVISIONS = frozenset({"0007", "0008", "0009", "0010", "0011", "0012", "0013", HEAD_REVISION})
 
 
 class PreflightError(Exception):

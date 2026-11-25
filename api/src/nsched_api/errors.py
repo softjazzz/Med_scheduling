@@ -21,6 +21,10 @@ UNIQUE_CONSTRAINTS = {
     "staff_code": ("STAFF_CODE_TAKEN", "该代号已被本科室的人员使用"),
     "staff_employee_no_active": ("EMPLOYEE_NO_TAKEN", "该工号已存在"),
     "shift_type_code_active": ("SHIFT_CODE_TAKEN", "该班种代码已存在"),
+    "hospital_shift_template_tenant_id_code_key": (
+        "SHIFT_TEMPLATE_CODE_TAKEN",
+        "该班种模板代码已存在",
+    ),
     "rule_set_version_pkey": ("VERSION_CONFLICT", "规则集已被他人修改，请刷新后重试"),
     "solve_job_one_active": ("JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务"),
     "roster_version_period_id_version_key": ("VERSION_CONFLICT", "班表已被他人修改，请刷新后重试"),

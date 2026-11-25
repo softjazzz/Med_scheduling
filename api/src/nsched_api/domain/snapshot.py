@@ -182,7 +182,7 @@ def build(
             "timezone": ward["timezone"],
             "holidays": sorted(d.isoformat() for d in period["holidays"]),
         },
-        "shift_types": [engine_shift(s) for s in shifts],
+        "shift_types": [engine_shift(s, on_date=period["start_date"]) for s in shifts],
         "staff": [engine_staff(s) for s in staff],
         "rules": rules,
         "history": {

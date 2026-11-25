@@ -354,6 +354,7 @@ def validate_cells(
                 principal=scope.principal,
                 topology=topology,
                 ward_departments=ward_depts,
+                period_start=period["start_date"],
             )
             cells = project_primary_cells(resolved, dates, sorted(staff_codes))
             if body.cells is not None:
@@ -412,6 +413,7 @@ def save_manual_version(
                 incoming_cells=body.cells,
                 dates=dates,
                 shift_by_code=shift_by_code,
+                period_start=period["start_date"],
             )
             cells = body.cells
             assignments = assignments_from_cells(
@@ -420,6 +422,7 @@ def save_manual_version(
                 scope.ward_id,
                 shift_by_code,
                 parent_assignments=parent.get("assignments") if parent else None,
+                period_start=period["start_date"],
             )
             has_multi = False
         else:
@@ -435,6 +438,7 @@ def save_manual_version(
                 topology=topology,
                 ward_departments=ward_depts,
                 parent_assignments=parent.get("assignments") if parent else None,
+                period_start=period["start_date"],
             )
             cells = project_primary_cells(assignments, dates, sorted(staff_codes))
             if body.cells is not None:

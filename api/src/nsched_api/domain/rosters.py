@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 
 from nsched_api.auth import Principal
 from nsched_api.db import Conn
+from nsched_api.domain.config import effective_shift_segments
 from nsched_api.domain.org import WardTopology
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
@@ -157,8 +158,10 @@ def assignments_from_cells(
     source: str = "manual",
     parent_assignments: Sequence[Mapping[str, Any]] | None = None,
     deterministic_ids: bool = False,
+    period_start: date | None = None,
 ) -> list[Assignment]:
     """Build normalized primary assignments from a legacy ``cells`` grid."""
+    effective_date = period_start if period_start is not None else (dates[0] if dates else None)
     ward_scope = {"level": "ward", "id": str(ward_id)}
     reused = _parent_index(parent_assignments)
     items: list[Assignment] = []
@@ -185,7 +188,11 @@ def assignments_from_cells(
                     "shift_code": code,
                     "shift_version": shift.get("version") if shift else None,
                     "service_scope": ward_scope,
-                    "segments": _normalize_segments(shift.get("segments")) if shift else [],
+                    "segments": (
+                        _normalize_segments(effective_shift_segments(shift, effective_date))
+                        if shift
+                        else []
+                    ),
                     "paid_minutes": int(shift.get("paid_minutes", 0)) if shift else 0,
                     "source": source,
                 }
@@ -227,8 +234,10 @@ def resolve_assignments(
     ward_departments: Mapping[uuid.UUID, uuid.UUID | None] | None = None,
     parent_assignments: Sequence[Mapping[str, Any]] | None = None,
     source: str = "manual",
+    period_start: date | None = None,
 ) -> list[Assignment]:
     """Validate and enrich client assignments from trusted server templates and org scopes."""
+    effective_date = period_start if period_start is not None else (dates[0] if dates else None)
     allowed_dates = {d.isoformat() for d in dates}
     ward_scope = {"level": "ward", "id": str(ward_id)}
     reused = _parent_index(parent_assignments)
@@ -368,7 +377,7 @@ def resolve_assignments(
                 "shift_code": code,
                 "shift_version": shift.get("version"),
                 "service_scope": scope_out,
-                "segments": _normalize_segments(shift.get("segments")),
+                "segments": _normalize_segments(effective_shift_segments(shift, effective_date)),
                 "paid_minutes": int(shift.get("paid_minutes", 0)),
                 "source": source,
             }
@@ -392,8 +401,10 @@ def check_legacy_cells_write_lossless(
     incoming_cells: Mapping[str, list[str]],
     dates: list[date],
     shift_by_code: Mapping[str, Mapping[str, Any]],
+    period_start: date | None = None,
 ) -> None:
     """Reject a legacy ``cells``-only write if it cannot losslessly represent the base version."""
+    effective_date = period_start if period_start is not None else (dates[0] if dates else None)
     if parent is not None:
         if parent.get("has_multi_assignments"):
             raise ApiError(
@@ -446,7 +457,7 @@ def check_legacy_cells_write_lossless(
         frozen_ver = item.get("shift_version")
         cur_ver = current.get("version")
         frozen_segs = _normalize_segments(item.get("segments"))
-        cur_segs = _normalize_segments(current.get("segments"))
+        cur_segs = _normalize_segments(effective_shift_segments(current, effective_date))
         frozen_paid = int(item.get("paid_minutes", 0))
         cur_paid = int(current.get("paid_minutes", 0))
         if (frozen_ver is not None and frozen_ver != cur_ver) or (
