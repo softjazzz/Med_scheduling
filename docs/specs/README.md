@@ -41,7 +41,7 @@
 | S25 | UI4 极光玻璃工作台 | F4、F9、F10 | S08、S21、S22、S24 | M3 | **已完成（2026-11-17）**：`ad4bb8f` full门禁engine625/API556/Web12+532/harness8通过；选定图、主题/本地字体、标签/短周期铺满、390px，保留原功能；D盘WSL入口可配置。[完成报告](S25-aurora-workbench/report.md)保留节电限帧调查和清理边界；暂不推送 |
 | S26 | 同日多班兼容性（采购 1B，路线 A） | PRD §17.2、§17.3 | S07、S08、S10、S14 | 采购阶段一 | **已实现（2026-11-23，专项门禁提交）**：路线 A 主班 T01 + 独立听班安排，完成迁移 `0012`、往返/无损/归属守卫、发布拦截与完整 `assignments` 授权、引擎 `ONCALL_ONLY` 充要语义与随机交叉验证、7 条旧路径兼容与前端防误写（[报告](S26-multi-assignment-compatibility/report.md)）；未跑全量门禁，暂不推送 |
 | S27 | 组织、人员与授权（采购 1A） | PRD §17.1、§17.5、§17.9 | S03、S10、S19、S23、S26 | 采购阶段一 | **已实现（2026-11-23，专项门禁提交）**：完成院区→大科→病区组织树、迁移 `0013` 与 24 表双层 fail-closed RLS、S23 升至 `0013`、五角色统一 `load_principal` 与专员授权/撤销降级、S26 `service_scope` 真实鉴权、人员编辑/孕哺生命周期与全量 nurse 脱敏侧信道封堵（[报告](S27-org-staff-authorization/report.md)）；未跑全量门禁，暂不推送 |
-| S28 | 合成验收基准与双线演示种子包（采购 1C） | PRD §17.8、§17.9 | S07、S14、S26、S27 | 采购阶段一 | **规格已定稿（待开工）**：30 人跨月周可行/可解释硬冲突基准、52 人 ICU 多病区结构与 80 人摸底夹具（强制来源标注）、7 点计时与指纹观测器、SaaS 双线护理演示种子包（原生支持纯代号免真名模式）及阶段一 1A+1B+1C 贯通收口（[规格](S28-synthetic-acceptance-benchmarks/spec.md)） |
+| S28 | 合成验收基准与双线演示种子包（采购 1C） | PRD §17.8、§17.9 | S07、S14、S26、S27 | 采购阶段一 | **已完成（2026-11-25，阶段一全量门禁收口）**：固化 30 人跨月可行/硬冲突基准、52 人 ICU（`26+26`）与 80 人四病区多病区来源契约、7 点计时观测产物（[基线 JSON](../results/s28-stage1-procurement-baseline.json)）；零迁移打通公开 API ↔ 引擎路线 A 校验桥接；交付 3 套 SaaS 双线护理演示科室种子包（默认 `code_only` 纯代号模式）并完成阶段一 1A+1B+1C 端到端贯通（[报告](S28-synthetic-acceptance-benchmarks/report.md)）；未推送 |
 
 S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；44 个旧 JSON 的 Git 字节保真见[独立报告](S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)。不改历史实验结论或生产预算。
 

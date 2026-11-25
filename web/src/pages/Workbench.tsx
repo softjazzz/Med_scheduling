@@ -57,13 +57,18 @@ export function Workbench() {
   const { message, modal } = App.useApp();
   const base = wardPath(session);
   const canWrite = session.canWrite;
+  const isNurse = session.me.role === "nurse";
 
   const staffQ = useLoad(() => api.get<Staff[]>(`${base}/staff?include_archived=true`), [base]);
   const shiftsQ = useLoad(() => api.get<ShiftType[]>(`${base}/shift-types`), [base]);
   const periodsQ = useLoad(() => api.get<Period[]>(`${base}/periods`), [base]);
   const periods = periodsQ.data ?? [];
   const reloadPeriods = periodsQ.reload;
-  const period = periods.find((p) => p.id === session.periodId) ?? periods[0] ?? null;
+  const period =
+    periods.find((p) => p.id === session.periodId) ??
+    (isNurse ? periods.find((p) => p.published_version !== null) : undefined) ??
+    periods[0] ??
+    null;
   const pbase = period ? `${base}/periods/${period.id}` : null;
   const { setPeriodId } = session;
   useEffect(() => {
@@ -72,10 +77,12 @@ export function Workbench() {
 
   const [versions, setVersions] = useState<VersionSummary[]>([]);
   // The viewed version belongs to a period: keyed by period so a switch never asks one
-  // period for another period's version number. Default: the period's current version.
+  // period for another period's version number. Default: the period's current version
+  // (or published version for nurses, who cannot read unpublished drafts after S27).
   const [viewingBy, setViewingBy] = useState<Record<string, number>>({});
   const viewing = period
-    ? (viewingBy[period.id] ?? (period.roster_version > 0 ? period.roster_version : null))
+    ? (viewingBy[period.id] ??
+      (isNurse ? period.published_version : period.roster_version > 0 ? period.roster_version : null))
     : null;
   const currentPeriodId = period?.id;
   const setViewing = useCallback(
@@ -134,17 +141,19 @@ export function Workbench() {
     setVersions([]);
     if (!pbase) return;
     void loadVersions();
-    api
-      .get<Job[]>(`${pbase}/solve-jobs`)
-      .then((jobs) => {
-        const latest = jobs.find(
-          (item) => item.kind === "generate" && (item.status === "queued" || item.status === "running"),
-        );
-        if (latest) setJob(latest);
-      })
-      .catch(() => undefined);
+    if (!isNurse) {
+      api
+        .get<Job[]>(`${pbase}/solve-jobs`)
+        .then((jobs) => {
+          const latest = jobs.find(
+            (item) => item.kind === "generate" && (item.status === "queued" || item.status === "running"),
+          );
+          if (latest) setJob(latest);
+        })
+        .catch(() => undefined);
+    }
     // reset only when the period itself changes
-  }, [pbase]);
+  }, [pbase, isNurse]);
 
   useEffect(() => {
     if (!pbase || viewing === null) return;
@@ -167,14 +176,16 @@ export function Workbench() {
         setRosterSource(pbase);
       })
       .catch((err: unknown) => message.error(errorText(err)));
-    api
-      .get<Quality>(`${pbase}/rosters/${viewing}/quality`)
-      .then((q) => !cancelled && setQuality(q))
-      .catch(() => undefined);
+    if (!isNurse) {
+      api
+        .get<Quality>(`${pbase}/rosters/${viewing}/quality`)
+        .then((q) => !cancelled && setQuality(q))
+        .catch(() => undefined);
+    }
     return () => {
       cancelled = true;
     };
-  }, [pbase, viewing, message]);
+  }, [pbase, viewing, isNurse, message]);
 
   useEffect(() => {
     if (!roster) return;
@@ -182,7 +193,7 @@ export function Workbench() {
     for (const code of activeCodes) {
       if (!cells[code]) cells[code] = roster.dates.map(() => "");
     }
-    setDraft(load(cells, roster.locks, roster.dates));
+    setDraft(load(cells, roster.locks ?? [], roster.dates));
   }, [roster, activeCodes]);
 
   // -- instant validation (server side, latest request wins) ------------------------------
@@ -190,7 +201,7 @@ export function Workbench() {
   const seq = useRef(0);
   const draftCells = draft?.cells;
   useEffect(() => {
-    if (!pbase || !draftCells || !roster) return;
+    if (!pbase || !draftCells || !roster || isNurse) return;
     const id = ++seq.current;
     setValidating(true);
     const timer = setTimeout(() => {
@@ -201,7 +212,7 @@ export function Workbench() {
         .finally(() => id === seq.current && setValidating(false));
     }, VALIDATE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [pbase, draftCells, roster, message]);
+  }, [pbase, draftCells, roster, isNurse, message]);
 
   // -- job polling -------------------------------------------------------------------------
 
@@ -460,7 +471,7 @@ export function Workbench() {
       .sort()
       .map((code) => {
         const s = byCode.get(code);
-        return { code, name: s?.name ?? code, level: s?.labels.find((l) => /^N\d$/.test(l)) ?? "" };
+        return { code, name: s?.name ?? code, level: s?.labels?.find((l) => /^N\d$/.test(l)) ?? "" };
       });
   }, [roster, draft?.cells, staffQ.data]);
   const changed = useMemo(
@@ -499,10 +510,17 @@ export function Workbench() {
             <Tag color="orange">已发布的是第 {period.published_version} 版</Tag>
           )}
           {draft.dirty && <Tag color="gold">有 {changedCells(draft).length} 格未保存</Tag>}
-          {validation && (
+          {validation ? (
             <Tag color={validation.hard_violations ? "red" : "green"}>
               {validating ? "校验中…" : `当前违规 ${validation.hard_violations} 处`}
             </Tag>
+          ) : (
+            isNurse &&
+            roster && (
+              <Tag color={roster.hard_violations ? "red" : "green"}>
+                {`当前违规 ${roster.hard_violations} 处`}
+              </Tag>
+            )
           )}
           {!isHead && head && (
             <span>
@@ -708,7 +726,7 @@ export function Workbench() {
                   <Button type="primary" icon={<SaveOutlined />} disabled={!draft.dirty} loading={saving} onClick={() => void save()}>
                     保存
                   </Button>
-                  <Button disabled={!draft.dirty} onClick={() => setDraft(load(draft.saved.cells, roster.locks, roster.dates))}>
+                  <Button disabled={!draft.dirty} onClick={() => setDraft(load(draft.saved.cells, roster.locks ?? [], roster.dates))}>
                     放弃修改
                   </Button>
                 </Space>

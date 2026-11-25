@@ -63,7 +63,7 @@ export function StaffSelectorEditor({
   allowAll?: boolean;
 }) {
   const mode = staffMode(value);
-  const labels = [...new Set(staff.flatMap((s) => s.labels))].sort();
+  const labels = [...new Set(staff.flatMap((s) => s.labels ?? []))].sort();
   const people = staff.map((s) => ({ value: s.code, label: `${s.name}（${s.code}）` }));
   const exclude = arr(value?.exclude_ids);
   const withExclude = (base: Selector): Selector => (exclude.length ? { ...base, exclude_ids: exclude } : base);

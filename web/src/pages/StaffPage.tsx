@@ -125,9 +125,9 @@ export function StaffPage() {
           { title: "代号", dataIndex: "code", width: 70 },
           { title: "姓名", dataIndex: "name" },
           { title: "工号", dataIndex: "employee_no" },
-          { title: "层级与技能", render: (_, s) => s.labels.map((l) => <Tag key={l}>{l}</Tag>) },
-          { title: "人员池", render: (_, s) => s.pools.map((p) => POOL_TEXT[p] ?? p).join("、") },
-          { title: "可去院区", render: (_, s) => (s.sites.length ? s.sites.join("、") : "全部") },
+          { title: "层级与技能", render: (_, s) => (s.labels ?? []).map((l) => <Tag key={l}>{l}</Tag>) },
+          { title: "人员池", render: (_, s) => (s.pools ?? []).map((p) => POOL_TEXT[p] ?? p).join("、") },
+          { title: "可去院区", render: (_, s) => ((s.sites ?? []).length ? (s.sites ?? []).join("、") : "全部") },
           {
             title: "在册",
             render: (_, s) =>

@@ -58,6 +58,7 @@ include = [
     "../tools/bench/s18_two_phase.py",
     "../tools/bench/s18_spike.py",
     "../tools/bench/s18_large_team.py",
+    "../tools/bench/s28_procurement_baseline.py",
 ]
 extraPaths = ["tests", "../tools/synth", "../tools/bench"]
 pythonVersion = "3.12"

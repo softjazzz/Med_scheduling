@@ -1,0 +1,1435 @@
+"""S28 (1C) procurement synthetic acceptance benchmarks & standardized observer.
+
+Pure, de-identified library structures (no personal names, no phone numbers, no
+tenant/DB dependencies) shared by engine tests, the standalone baseline CLI, and
+API demo-seed services.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import platform
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
+from datetime import time as dt_time
+from typing import Any, Literal
+
+import ortools
+import pydantic
+from pydantic import Field
+
+from nsched_engine.check import Roster, evaluate
+from nsched_engine.problem import fingerprint, parse_problem
+from nsched_engine.problem.models import (
+    MINUTES_PER_DAY,
+    EngineModel,
+    Ident,
+    Segment,
+    ShiftCode,
+    Slot,
+    State,
+    StrSet,
+)
+from nsched_engine.solve import SolveOptions, solve
+
+SourceKind = Literal[
+    "hospital_frozen_baseline",
+    "dev_synthetic_assumption",
+    "pending_hospital_input",
+]
+ServiceLevel = Literal["ward", "department", "campus"]
+StaffLevel = Literal["N0", "N1", "N2", "N3", "N4"]
+
+EXPECTED_TIMING_POINT_KEYS: tuple[str, ...] = (
+    "parse_and_validate_s",
+    "model_compile_s",
+    "first_feasible_wall_s",
+    "solver_wall_s",
+    "diagnose_wall_s",
+    "independent_check_s",
+    "end_to_end_wall_s",
+)
+
+# 30-nurse cross-month benchmark calendar anchors (S28-Q2)
+WARD30_LEDGER_AS_OF = date(2026, 10, 13)
+WARD30_HISTORY_START = date(2026, 10, 14)
+WARD30_HISTORY_END = date(2026, 10, 27)
+WARD30_HORIZON_START = date(2026, 10, 28)
+WARD30_HORIZON_END = date(2026, 11, 3)
+
+_WARD30_ROTATION_CYCLE: tuple[str, ...] = ("休", "N", "夜下", "休", "A", "A", "P")
+
+_ENGINE_IMPLEMENTED_RULES: tuple[str, ...] = (
+    "T01_one_primary_state",
+    "T02_ward_coverage",
+    "T03_eligibility",
+    "T04_availability",
+    "T05_min_rest_and_sequence",
+    "T06_rolling_work_and_rest",
+    "T10_fairness_with_ledgers",
+    "route_a_oncall_slots_and_cross_midnight_overlap",
+)
+
+_DEFERRED_TO_SLICES: dict[str, str] = {
+    "nursing_dept_locked_templates": "2A",
+    "mentor_1_to_2_capacity": "2B",
+    "exact_48h_night_gap": "2B",
+    "cross_month_effective_night_dedup": "2B",
+    "weekly_three_state_approval": "2C",
+    "joint_cross_ward_solve": "3A",
+    "department_total_floor": "3A",
+    "two_week_split_approval": "3B",
+}
+
+
+class SourceTag(EngineModel):
+    source_kind: SourceKind
+    note: str = Field(min_length=1, max_length=300)
+
+
+class ScenarioProvenance(EngineModel):
+    overall_source: SourceKind
+    prd_refs: tuple[str, ...] = Field(min_length=1)
+    field_sources: dict[str, SourceTag] = Field(min_length=1)
+    implemented_in_engine: tuple[str, ...] = _ENGINE_IMPLEMENTED_RULES
+    deferred_to_slices: dict[str, str] = Field(default_factory=lambda: dict(_DEFERRED_TO_SLICES))
+
+
+class ProcurementHorizon(EngineModel):
+    start: date
+    end: date
+    approval_unit_days: int = Field(default=7, ge=1, le=31)
+
+
+class WardSpec(EngineModel):
+    code: Ident
+    display_name: str = Field(min_length=1, max_length=64)
+    staff_count: int = Field(ge=1)
+
+
+class OrganizationTopology(EngineModel):
+    campus_code: Ident
+    department_code: Ident
+    wards: tuple[WardSpec, ...] = Field(min_length=1)
+
+
+class ProcurementShiftSpec(EngineModel):
+    code: ShiftCode
+    display_name: str = Field(min_length=1, max_length=32)
+    slot: Slot = "primary"
+    service_level: ServiceLevel = "ward"
+    segments: tuple[Segment, ...] = ()
+    paid_minutes: int = Field(default=0, ge=0, le=MINUTES_PER_DAY)
+    is_night: bool = False
+    state: State = "work"
+    tags: StrSet = frozenset()
+    counts_as_work_day: bool | None = None
+    counts_as_rest_day: bool | None = None
+
+
+class ProcurementStaffSpec(EngineModel):
+    code: Ident
+    level: StaffLevel
+    home_ward: Ident
+    floatable_wards: tuple[Ident, ...] = ()
+    mentor_qualified: bool = False
+    is_intern: bool = False
+    pregnancy_restricted: bool = False
+    independent_night_qualified: bool = True
+    tier2_qualified: bool = False
+    tier3_qualified: bool = False
+
+
+class WardCoverageSpec(EngineModel):
+    ward_code: Ident
+    shift_code: ShiftCode
+    min_staff: int = Field(ge=0)
+    min_senior: int = Field(default=0, ge=0)
+    slot: Slot = "primary"
+
+
+class ProcurementMultiWardScenario(EngineModel):
+    scenario_id: Ident
+    title: str = Field(min_length=1, max_length=120)
+    evaluation_only: bool = False
+    horizon: ProcurementHorizon
+    organization: OrganizationTopology
+    shift_defs: tuple[ProcurementShiftSpec, ...] = Field(min_length=1)
+    staff_pool: tuple[ProcurementStaffSpec, ...] = Field(min_length=1)
+    ward_coverage: tuple[WardCoverageSpec, ...] = Field(min_length=1)
+    department_total_floor: int | None = None
+    provenance: ScenarioProvenance
+
+
+@dataclass(frozen=True)
+class ProcurementBenchmarkCase:
+    scenario_id: str
+    title: str
+    evaluation_only: bool
+    problem_payload: dict[str, Any]
+    provenance: ScenarioProvenance
+    witness_roster: Roster | None = None
+    prior_month_effective_nights: dict[str, int] = field(default_factory=dict)
+    expected_status: tuple[str, ...] = ("optimal", "feasible", "time_limit")
+    source_multi_ward: ProcurementMultiWardScenario | None = None
+
+
+def runtime_dependencies() -> dict[str, str]:
+    return {
+        "ortools": ortools.__version__,
+        "pydantic": pydantic.__version__,
+        "python": platform.python_version(),
+    }
+
+
+def _sha256_json(payload: Any) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def scenario_sha256(
+    target: ProcurementBenchmarkCase | ProcurementMultiWardScenario | Mapping[str, Any],
+) -> str:
+    if isinstance(target, ProcurementMultiWardScenario):
+        return _sha256_json(target.model_dump(mode="json"))
+    if isinstance(target, ProcurementBenchmarkCase):
+        doc: dict[str, Any] = {
+            "scenario_id": target.scenario_id,
+            "evaluation_only": target.evaluation_only,
+            "provenance": target.provenance.model_dump(mode="json"),
+            "prior_month_effective_nights": target.prior_month_effective_nights,
+            "problem_payload": target.problem_payload,
+        }
+        if target.source_multi_ward is not None:
+            doc["source_multi_ward"] = target.source_multi_ward.model_dump(mode="json")
+        return _sha256_json(doc)
+    return _sha256_json(dict(target))
+
+
+def _date_span(start: date, end: date) -> list[date]:
+    return [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
+
+
+# ---------------------------------------------------------------------------
+# 30-nurse cross-month benchmark pure-data helpers & builders (AC-01 / AC-02)
+# ---------------------------------------------------------------------------
+
+
+def ward30_staff_specs() -> list[dict[str, Any]]:
+    """30 de-identified staff: 2 fixed_admin + 28 rotating (7 phase groups x 4, 7 N3/N4)."""
+    staff: list[dict[str, Any]] = [
+        {"id": "W30-01", "labels": ["N2", "admin"], "pools": ["fixed_admin"]},
+        {"id": "W30-02", "labels": ["N2", "admin"], "pools": ["fixed_admin"]},
+    ]
+    idx = 3
+    for group in range(7):
+        levels = (
+            "N4" if group < 2 else "N3",
+            "N2",
+            "N1",
+            "N1" if group < 4 else "N0",
+        )
+        for level in levels:
+            labels = [level]
+            if level in ("N3", "N4"):
+                labels.append("senior")
+            staff.append(
+                {
+                    "id": f"W30-{idx:02d}",
+                    "labels": labels,
+                    "pools": ["rotating"],
+                }
+            )
+            idx += 1
+    return staff
+
+
+def ward30_shift_specs() -> list[dict[str, Any]]:
+    """Engine-valid shift types for the 30-nurse cross-month benchmark."""
+    return [
+        {
+            "code": "A",
+            "display_name": "白班",
+            "state": "work",
+            "segments": [{"start": "08:00", "end": "16:00", "day_offset": 0}],
+            "paid_minutes": 480,
+            "tags": ["day"],
+        },
+        {
+            "code": "P",
+            "display_name": "小夜",
+            "state": "work",
+            "segments": [{"start": "16:00", "end": "00:00", "day_offset": 0}],
+            "paid_minutes": 480,
+            "tags": ["evening"],
+        },
+        {
+            "code": "N",
+            "display_name": "大夜",
+            "state": "work",
+            "segments": [{"start": "00:00", "end": "08:00", "day_offset": 0}],
+            "paid_minutes": 480,
+            "tags": ["night"],
+        },
+        {
+            "code": "办",
+            "display_name": "行政白班",
+            "state": "work",
+            "segments": [{"start": "08:00", "end": "16:00", "day_offset": 0}],
+            "paid_minutes": 480,
+            "tags": ["day", "admin"],
+        },
+        {
+            "code": "夜下",
+            "display_name": "夜下",
+            "state": "rest",
+            "segments": [],
+            "paid_minutes": 0,
+            "tags": ["post_night"],
+            "counts_as_work_day": False,
+            "counts_as_rest_day": False,
+        },
+        {
+            "code": "休",
+            "display_name": "休息",
+            "state": "rest",
+            "segments": [],
+            "paid_minutes": 0,
+            "tags": ["off"],
+            "counts_as_work_day": False,
+            "counts_as_rest_day": True,
+        },
+        {
+            "code": "假",
+            "display_name": "请假",
+            "state": "leave",
+            "segments": [],
+            "paid_minutes": 0,
+            "tags": ["leave"],
+            "counts_as_work_day": False,
+            "counts_as_rest_day": False,
+        },
+    ]
+
+
+def ward30_rule_entries() -> list[dict[str, Any]]:
+    """Shared rule set for both feasible and conflict 30-nurse benchmarks."""
+    return [
+        {
+            "id": "cov-A",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "白班每日至少 8 人",
+            "params": {"shifts": {"codes": ["A"]}, "min": 8},
+        },
+        {
+            "id": "cov-P",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "小夜每日至少 4 人",
+            "params": {"shifts": {"codes": ["P"]}, "min": 4},
+        },
+        {
+            "id": "cov-N",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "大夜每日至少 4 人",
+            "params": {"shifts": {"codes": ["N"]}, "min": 4},
+        },
+        {
+            "id": "cov-N-senior",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "大夜每日至少 1 名 N3 及以上",
+            "params": {
+                "staff": {"labels_any": ["N3", "N4"]},
+                "shifts": {"codes": ["N"]},
+                "min": 1,
+            },
+        },
+        {
+            "id": "cov-admin-weekday",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "工作日行政白班至少 2 人",
+            "params": {
+                "staff": {"pools_any": ["fixed_admin"]},
+                "shifts": {"codes": ["办"]},
+                "dates": {"weekdays": [0, 1, 2, 3, 4]},
+                "min": 2,
+            },
+        },
+        {
+            "id": "elig-admin-only",
+            "template": "T03",
+            "priority": "hard",
+            "business_label": "行政白班池仅排行政白班或休假",
+            "params": {
+                "staff": {"pools_any": ["fixed_admin"]},
+                "shifts": {"codes": ["办", "休", "假"]},
+                "mode": "only",
+            },
+        },
+        {
+            "id": "elig-rotating-no-admin",
+            "template": "T03",
+            "priority": "hard",
+            "business_label": "轮转池不排行政白班",
+            "params": {
+                "staff": {"pools_any": ["rotating"]},
+                "shifts": {"codes": ["办"]},
+                "mode": "deny",
+            },
+        },
+        {
+            "id": "min-rest-11h",
+            "template": "T05",
+            "priority": "hard",
+            "business_label": "相邻班次至少间隔 11 小时",
+            "params": {"kind": "min_rest", "min_rest_hours": 11},
+        },
+        {
+            "id": "n-seq",
+            "template": "T05",
+            "priority": "hard",
+            "business_label": "大夜后夜下再休息",
+            "params": {
+                "kind": "sequence",
+                "steps": [{"codes": ["N"]}, {"codes": ["夜下"]}, {"codes": ["休"]}],
+            },
+        },
+        {
+            "id": "post-night-only-after-n",
+            "template": "T05",
+            "priority": "hard",
+            "business_label": "夜下只能排在大夜之后",
+            "params": {
+                "kind": "forbid",
+                "from_shifts": {"codes": ["A", "P", "办", "夜下", "休", "假"]},
+                "to_shifts": {"codes": ["夜下"]},
+            },
+        },
+        {
+            "id": "max-5-work",
+            "template": "T06",
+            "priority": "hard",
+            "business_label": "任意连续 6 天最多工作 5 天",
+            "params": {
+                "basis": "work_days",
+                "window": "rolling",
+                "window_days": 6,
+                "max": 5,
+            },
+        },
+        {
+            "id": "min-2-off",
+            "template": "T06",
+            "priority": "hard",
+            "business_label": "任意连续 7 天至少休息 2 天",
+            "params": {
+                "basis": "rest_days",
+                "window": "rolling",
+                "window_days": 7,
+                "min": 2,
+            },
+        },
+        {
+            "id": "fair-nights",
+            "template": "T10",
+            "priority": "normal",
+            "weight": 5,
+            "business_label": "轮转池大夜次数均衡",
+            "params": {
+                "staff": {"pools_any": ["rotating"]},
+                "shifts": {"codes": ["N"]},
+                "ledger_key": "nights",
+                "max_spread": 1,
+            },
+        },
+        {
+            "id": "fair-weekends",
+            "template": "T10",
+            "priority": "low",
+            "weight": 2,
+            "business_label": "轮转池周末班次均衡",
+            "params": {
+                "staff": {"pools_any": ["rotating"]},
+                "shifts": {"states": ["work"]},
+                "dates": {"weekdays": [5, 6]},
+                "max_spread": 2,
+            },
+        },
+    ]
+
+
+def _ward30_shift_for_day(staff_idx: int, day: date) -> str:
+    """Deterministic 7-phase rotation spanning both 14d history and 7d horizon."""
+    if staff_idx < 2:
+        return "办" if day.weekday() < 5 else "休"
+    group = (staff_idx - 2) // 4
+    offset = (day - WARD30_HISTORY_START).days
+    return _WARD30_ROTATION_CYCLE[(offset + group) % 7]
+
+
+def ward30_history_cells() -> list[dict[str, Any]]:
+    """14-day cross-month history.tail (2026-10-14..2026-10-27) for 30 staff."""
+    staff = ward30_staff_specs()
+    cells: list[dict[str, Any]] = []
+    for day in _date_span(WARD30_HISTORY_START, WARD30_HISTORY_END):
+        day_iso = day.isoformat()
+        for idx, member in enumerate(staff):
+            cells.append(
+                {
+                    "staff_id": member["id"],
+                    "date": day_iso,
+                    "shift_code": _ward30_shift_for_day(idx, day),
+                }
+            )
+    return cells
+
+
+def ward30_prior_month_effective_nights() -> dict[str, int]:
+    """Effective published night counts in 2026-10-01..2026-10-13 for 2B reuse."""
+    staff = ward30_staff_specs()
+    counts: dict[str, int] = {}
+    for idx, member in enumerate(staff):
+        if idx < 2:
+            counts[member["id"]] = 0
+        else:
+            group = (idx - 2) // 4
+            counts[member["id"]] = 2 if group % 2 == 0 else 1
+    return counts
+
+
+def ward30_ledger_opening() -> dict[str, dict[str, int]]:
+    """Opening ledger counts as of 2026-10-13."""
+    prior = ward30_prior_month_effective_nights()
+    nights: dict[str, int] = {}
+    for idx, member in enumerate(ward30_staff_specs()):
+        sid = member["id"]
+        nights[sid] = 0 if idx < 2 else 10 + prior[sid]
+    return {"nights": nights}
+
+
+def ward30_witness_roster() -> Roster:
+    """Deterministic non-solver feasible witness roster for 2026-10-28..2026-11-03."""
+    staff = ward30_staff_specs()
+    roster: Roster = {}
+    for day in _date_span(WARD30_HORIZON_START, WARD30_HORIZON_END):
+        for idx, member in enumerate(staff):
+            roster[(member["id"], day)] = _ward30_shift_for_day(idx, day)
+    return roster
+
+
+def _ward30_provenance(*, conflict: bool) -> ScenarioProvenance:
+    field_sources: dict[str, SourceTag] = {
+        "horizon": SourceTag(
+            source_kind="hospital_frozen_baseline",
+            note="Cross-month week 2026-10-28..2026-11-03 with 14d tail per procurement review #2",
+        ),
+        "staff_pool": SourceTag(
+            source_kind="dev_synthetic_assumption",
+            note="30 de-identified nurses (2 fixed_admin + 28 rotating across 7 phase groups)",
+        ),
+        "shift_types": SourceTag(
+            source_kind="dev_synthetic_assumption",
+            note="Standard A/P/N/admin/post-night/off/leave shifts for 30-nurse general ward",
+        ),
+        "rules": SourceTag(
+            source_kind="dev_synthetic_assumption",
+            note="Shared coverage/rest/sequence/fairness rules with cov-N-senior(min=1)",
+        ),
+        "prior_month_effective_nights": SourceTag(
+            source_kind="dev_synthetic_assumption",
+            note="2026-10-01..2026-10-13 opening effective nights reserved for slice 2B dedup",
+        ),
+    }
+    if conflict:
+        field_sources["conflict_injection"] = SourceTag(
+            source_kind="dev_synthetic_assumption",
+            note="Approved leave (T04) on 2026-11-01 for all 7 N3/N4 staff vs cov-N-senior(min=1)",
+        )
+    return ScenarioProvenance(
+        overall_source="dev_synthetic_assumption",
+        prd_refs=("PRD-17.8",),
+        field_sources=field_sources,
+    )
+
+
+def _ward30_base_payload() -> dict[str, Any]:
+    return {
+        "schema_version": "nsched-problem/v1",
+        "horizon": {
+            "start": WARD30_HORIZON_START.isoformat(),
+            "end": WARD30_HORIZON_END.isoformat(),
+            "timezone": "Asia/Shanghai",
+            "holidays": [],
+        },
+        "shift_types": ward30_shift_specs(),
+        "staff": ward30_staff_specs(),
+        "rules": ward30_rule_entries(),
+        "fixed": [],
+        "baseline": [],
+        "history": {
+            "tail": ward30_history_cells(),
+            "ledgers": ward30_ledger_opening(),
+        },
+    }
+
+
+def build_ward30_feasible_case() -> ProcurementBenchmarkCase:
+    return ProcurementBenchmarkCase(
+        scenario_id="ward30_cross_month_feasible",
+        title="30-nurse general ward cross-month feasible benchmark (2026-10-28..11-03)",
+        evaluation_only=False,
+        problem_payload=_ward30_base_payload(),
+        provenance=_ward30_provenance(conflict=False),
+        witness_roster=ward30_witness_roster(),
+        prior_month_effective_nights=ward30_prior_month_effective_nights(),
+        expected_status=("optimal", "feasible", "time_limit"),
+    )
+
+
+def build_ward30_conflict_case() -> ProcurementBenchmarkCase:
+    payload = _ward30_base_payload()
+    payload["rules"] = [
+        *payload["rules"],
+        {
+            "id": "leave-senior-2026-11-01",
+            "template": "T04",
+            "priority": "hard",
+            "business_label": "高年资 2026-11-01 集中休假",
+            "params": {
+                "staff": {"labels_any": ["N3", "N4"]},
+                "ranges": [{"start": "2026-11-01", "end": "2026-11-01"}],
+                "kind": "leave",
+            },
+        },
+    ]
+    return ProcurementBenchmarkCase(
+        scenario_id="ward30_cross_month_conflict",
+        title="30-nurse general ward cross-month explainable hard-conflict benchmark",
+        evaluation_only=False,
+        problem_payload=payload,
+        provenance=_ward30_provenance(conflict=True),
+        witness_roster=None,
+        prior_month_effective_nights=ward30_prior_month_effective_nights(),
+        expected_status=("infeasible",),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 52-nurse ICU multi-ward scenario & ICU-A 26-nurse dev projection (AC-03)
+# ---------------------------------------------------------------------------
+
+
+def _icu_shift_defs() -> tuple[ProcurementShiftSpec, ...]:
+    return (
+        ProcurementShiftSpec(
+            code="A",
+            display_name="白班",
+            slot="primary",
+            service_level="ward",
+            segments=(Segment(start=dt_time(8, 0), end=dt_time(16, 0), day_offset=0),),
+            paid_minutes=480,
+            is_night=False,
+            state="work",
+            tags=frozenset({"day"}),
+        ),
+        ProcurementShiftSpec(
+            code="P",
+            display_name="小夜",
+            slot="primary",
+            service_level="ward",
+            segments=(Segment(start=dt_time(16, 0), end=dt_time(22, 0), day_offset=0),),
+            paid_minutes=360,
+            is_night=False,
+            state="work",
+            tags=frozenset({"evening"}),
+        ),
+        ProcurementShiftSpec(
+            code="N",
+            display_name="跨夜一值",
+            slot="primary",
+            service_level="ward",
+            segments=(Segment(start=dt_time(22, 0), end=dt_time(8, 0), day_offset=0),),
+            paid_minutes=600,
+            is_night=True,
+            state="work",
+            tags=frozenset({"night"}),
+        ),
+        ProcurementShiftSpec(
+            code="SB",
+            display_name="病区备班",
+            slot="standby",
+            service_level="ward",
+            segments=(Segment(start=dt_time(8, 0), end=dt_time(12, 0), day_offset=0),),
+            paid_minutes=0,
+            is_night=False,
+            state="work",
+            tags=frozenset({"standby"}),
+            counts_as_work_day=False,
+            counts_as_rest_day=False,
+        ),
+        ProcurementShiftSpec(
+            code="T2",
+            display_name="大科二值",
+            slot="oncall_tier2",
+            service_level="department",
+            segments=(Segment(start=dt_time(18, 0), end=dt_time(8, 0), day_offset=0),),
+            paid_minutes=0,
+            is_night=True,
+            state="work",
+            tags=frozenset({"oncall_tier2"}),
+            counts_as_work_day=False,
+            counts_as_rest_day=False,
+        ),
+        ProcurementShiftSpec(
+            code="T3",
+            display_name="院区三值",
+            slot="oncall_tier3",
+            service_level="campus",
+            segments=(Segment(start=dt_time(22, 0), end=dt_time(8, 0), day_offset=0),),
+            paid_minutes=0,
+            is_night=True,
+            state="work",
+            tags=frozenset({"oncall_tier3"}),
+            counts_as_work_day=False,
+            counts_as_rest_day=False,
+        ),
+        ProcurementShiftSpec(
+            code="夜下",
+            display_name="夜下",
+            slot="primary",
+            service_level="ward",
+            segments=(),
+            paid_minutes=0,
+            is_night=False,
+            state="rest",
+            tags=frozenset({"post_night"}),
+            counts_as_work_day=False,
+            counts_as_rest_day=False,
+        ),
+        ProcurementShiftSpec(
+            code="休",
+            display_name="休息",
+            slot="primary",
+            service_level="ward",
+            segments=(),
+            paid_minutes=0,
+            is_night=False,
+            state="rest",
+            tags=frozenset({"off"}),
+            counts_as_work_day=False,
+            counts_as_rest_day=True,
+        ),
+    )
+
+
+def _build_icu_ward_staff(ward_code: str, peer_ward: str) -> list[ProcurementStaffSpec]:
+    specs: list[ProcurementStaffSpec] = []
+    # 26 nurses per ICU ward: 1 N4, 5 N3, 10 N2, 6 N1, 4 N0 (interns)
+    level_counts: tuple[tuple[StaffLevel, int], ...] = (
+        ("N4", 1),
+        ("N3", 5),
+        ("N2", 10),
+        ("N1", 6),
+        ("N0", 4),
+    )
+    levels: list[StaffLevel] = [lvl for lvl, count in level_counts for _ in range(count)]
+    for idx, level in enumerate(levels, start=1):
+        is_senior = level in ("N3", "N4")
+        is_intern = level == "N0"
+        pregnancy_restricted = level == "N1" and idx == 22
+        independent_night = not is_intern and not pregnancy_restricted
+        floatable = (peer_ward,) if (is_senior or (level == "N2" and idx <= 10)) else ()
+        specs.append(
+            ProcurementStaffSpec(
+                code=f"{ward_code}-{idx:02d}",
+                level=level,
+                home_ward=ward_code,
+                floatable_wards=floatable,
+                mentor_qualified=is_senior or (level == "N2" and idx <= 10),
+                is_intern=is_intern,
+                pregnancy_restricted=pregnancy_restricted,
+                independent_night_qualified=independent_night,
+                tier2_qualified=is_senior or (level == "N2" and idx <= 10),
+                tier3_qualified=is_senior and idx <= 2,
+            )
+        )
+    return specs
+
+
+def build_icu52_multi_ward_scenario() -> ProcurementMultiWardScenario:
+    staff_pool = tuple(
+        _build_icu_ward_staff("ICU-A", "ICU-B") + _build_icu_ward_staff("ICU-B", "ICU-A")
+    )
+    ward_coverage: list[WardCoverageSpec] = []
+    for ward_code in ("ICU-A", "ICU-B"):
+        ward_coverage.extend(
+            [
+                WardCoverageSpec(
+                    ward_code=ward_code, shift_code="A", min_staff=6, min_senior=1, slot="primary"
+                ),
+                WardCoverageSpec(
+                    ward_code=ward_code, shift_code="P", min_staff=3, min_senior=1, slot="primary"
+                ),
+                WardCoverageSpec(
+                    ward_code=ward_code, shift_code="N", min_staff=3, min_senior=1, slot="primary"
+                ),
+                WardCoverageSpec(
+                    ward_code=ward_code,
+                    shift_code="SB",
+                    min_staff=1,
+                    min_senior=0,
+                    slot="standby",
+                ),
+                WardCoverageSpec(
+                    ward_code=ward_code,
+                    shift_code="T2",
+                    min_staff=1,
+                    min_senior=1,
+                    slot="oncall_tier2",
+                ),
+            ]
+        )
+    provenance = ScenarioProvenance(
+        overall_source="dev_synthetic_assumption",
+        prd_refs=("PRD-17.8", "PRD-17.9"),
+        field_sources={
+            "organization": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="Dual-ward ICU topology (ICU-A 26 + ICU-B 26 = 52) under DEPT-ICU",
+            ),
+            "shift_defs": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="Primary A/P/N (cross-midnight 22:00-08:00) plus standby/tier2/tier3 slots",
+            ),
+            "staff_pool": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="52 de-identified nurses with mentor/intern/night/tier2/tier3 flags",
+            ),
+            "ward_coverage": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="Per-ward daily minimums (A=6, P=3, N=3, SB=1, T2=1) with senior floors",
+            ),
+            "cross_ward_float_whitelist": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="Selected N2/N3/N4 nurses authorized to float between ICU-A and ICU-B",
+            ),
+            "department_total_floor": SourceTag(
+                source_kind="pending_hospital_input",
+                note="Department-wide minimum total headcount pending hospital confirmation",
+            ),
+            "timing_boundary": SourceTag(
+                source_kind="pending_hospital_input",
+                note="Hospital acceptance solve-time threshold pending real ward confirmation",
+            ),
+        },
+    )
+    return ProcurementMultiWardScenario(
+        scenario_id="icu52_14d_multi_ward",
+        title="52-nurse 14-day dual-ward ICU multi-ward benchmark (ICU-A 26 + ICU-B 26)",
+        evaluation_only=False,
+        horizon=ProcurementHorizon(
+            start=date(2026, 11, 2),
+            end=date(2026, 11, 15),
+            approval_unit_days=7,
+        ),
+        organization=OrganizationTopology(
+            campus_code="CAMPUS-MAIN",
+            department_code="DEPT-ICU",
+            wards=(
+                WardSpec(code="ICU-A", display_name="重症医学科A区", staff_count=26),
+                WardSpec(code="ICU-B", display_name="重症医学科B区", staff_count=26),
+            ),
+        ),
+        shift_defs=_icu_shift_defs(),
+        staff_pool=staff_pool,
+        ward_coverage=tuple(ward_coverage),
+        department_total_floor=None,
+        provenance=provenance,
+    )
+
+
+def icu_a26_staff_specs() -> list[dict[str, Any]]:
+    """Engine-valid staff list for the ICU-A 26-nurse single-ward projection."""
+    icu = build_icu52_multi_ward_scenario()
+    out: list[dict[str, Any]] = []
+    for member in icu.staff_pool:
+        if member.home_ward != "ICU-A":
+            continue
+        labels = [member.level]
+        if member.level in ("N3", "N4"):
+            labels.append("senior")
+        if member.mentor_qualified:
+            labels.append("mentor")
+        if member.is_intern:
+            labels.append("intern")
+        if member.independent_night_qualified:
+            labels.append("independent_night")
+        else:
+            labels.append("no_night")
+        if member.tier2_qualified:
+            labels.append("tier2_qualified")
+        if member.tier3_qualified:
+            labels.append("tier3_qualified")
+        out.append({"id": member.code, "labels": labels, "pools": ["rotating", "ICU-A"]})
+    return out
+
+
+def icu_a26_shift_specs() -> list[dict[str, Any]]:
+    """Engine-valid primary shifts for the ICU-A 26-nurse single-ward projection."""
+    icu = build_icu52_multi_ward_scenario()
+    shifts: list[dict[str, Any]] = []
+    for spec in icu.shift_defs:
+        if spec.slot != "primary":
+            continue
+        entry: dict[str, Any] = {
+            "code": spec.code,
+            "display_name": spec.display_name,
+            "state": spec.state,
+            "segments": [
+                {
+                    "start": seg.start.strftime("%H:%M"),
+                    "end": seg.end.strftime("%H:%M"),
+                    "day_offset": seg.day_offset,
+                }
+                for seg in spec.segments
+            ],
+            "paid_minutes": spec.paid_minutes,
+            "tags": sorted(spec.tags),
+        }
+        if spec.counts_as_work_day is not None:
+            entry["counts_as_work_day"] = spec.counts_as_work_day
+        if spec.counts_as_rest_day is not None:
+            entry["counts_as_rest_day"] = spec.counts_as_rest_day
+        shifts.append(entry)
+    shifts.append(
+        {
+            "code": "假",
+            "display_name": "请假",
+            "state": "leave",
+            "segments": [],
+            "paid_minutes": 0,
+            "tags": ["leave"],
+            "counts_as_work_day": False,
+            "counts_as_rest_day": False,
+        }
+    )
+    return shifts
+
+
+def icu_a26_rule_entries() -> list[dict[str, Any]]:
+    """Engine-valid rules for the ICU-A 26-nurse 14-day single-ward projection."""
+    return [
+        {
+            "id": "cov-A",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "ICU-A 白班每日至少 6 人",
+            "params": {"shifts": {"codes": ["A"]}, "min": 6},
+        },
+        {
+            "id": "cov-P",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "ICU-A 小夜每日至少 3 人",
+            "params": {"shifts": {"codes": ["P"]}, "min": 3},
+        },
+        {
+            "id": "cov-N",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "ICU-A 跨夜一值每日至少 3 人",
+            "params": {"shifts": {"codes": ["N"]}, "min": 3},
+        },
+        {
+            "id": "cov-N-senior",
+            "template": "T02",
+            "priority": "hard",
+            "business_label": "ICU-A 跨夜一值每日至少 1 名 N3 及以上",
+            "params": {
+                "staff": {"labels_any": ["N3", "N4"]},
+                "shifts": {"codes": ["N"]},
+                "min": 1,
+            },
+        },
+        {
+            "id": "elig-no-night",
+            "template": "T03",
+            "priority": "hard",
+            "business_label": "无独立夜班资质人员不排跨夜一值",
+            "params": {
+                "staff": {"labels_any": ["no_night"]},
+                "shifts": {"codes": ["N"]},
+                "mode": "deny",
+            },
+        },
+        {
+            "id": "min-rest-11h",
+            "template": "T05",
+            "priority": "hard",
+            "business_label": "相邻班次至少间隔 11 小时",
+            "params": {"kind": "min_rest", "min_rest_hours": 11},
+        },
+        {
+            "id": "n-seq",
+            "template": "T05",
+            "priority": "hard",
+            "business_label": "跨夜一值后夜下再休息",
+            "params": {
+                "kind": "sequence",
+                "steps": [{"codes": ["N"]}, {"codes": ["夜下"]}, {"codes": ["休"]}],
+            },
+        },
+        {
+            "id": "post-night-only-after-n",
+            "template": "T05",
+            "priority": "hard",
+            "business_label": "夜下只能排在跨夜一值之后",
+            "params": {
+                "kind": "forbid",
+                "from_shifts": {"codes": ["A", "P", "夜下", "休", "假"]},
+                "to_shifts": {"codes": ["夜下"]},
+            },
+        },
+        {
+            "id": "max-5-work",
+            "template": "T06",
+            "priority": "hard",
+            "business_label": "任意连续 6 天最多工作 5 天",
+            "params": {
+                "basis": "work_days",
+                "window": "rolling",
+                "window_days": 6,
+                "max": 5,
+            },
+        },
+        {
+            "id": "min-2-off",
+            "template": "T06",
+            "priority": "hard",
+            "business_label": "任意连续 7 天至少休息 2 天",
+            "params": {
+                "basis": "rest_days",
+                "window": "rolling",
+                "window_days": 7,
+                "min": 2,
+            },
+        },
+        {
+            "id": "fair-nights",
+            "template": "T10",
+            "priority": "normal",
+            "weight": 5,
+            "business_label": "可值夜班人员跨夜次数均衡",
+            "params": {
+                "staff": {"labels_any": ["independent_night"]},
+                "shifts": {"codes": ["N"]},
+                "max_spread": 2,
+            },
+        },
+    ]
+
+
+def build_icu52_dev_projection() -> ProcurementBenchmarkCase:
+    icu = build_icu52_multi_ward_scenario()
+    payload: dict[str, Any] = {
+        "schema_version": "nsched-problem/v1",
+        "horizon": {
+            "start": icu.horizon.start.isoformat(),
+            "end": icu.horizon.end.isoformat(),
+            "timezone": "Asia/Shanghai",
+            "holidays": [],
+        },
+        "shift_types": icu_a26_shift_specs(),
+        "staff": icu_a26_staff_specs(),
+        "rules": icu_a26_rule_entries(),
+        "fixed": [],
+        "baseline": [],
+        "history": {"tail": [], "ledgers": {}},
+    }
+    return ProcurementBenchmarkCase(
+        scenario_id="icu52_14d_dev_projection",
+        title="ICU-A 26-nurse x 14-day single-ward engine projection from icu52_14d_multi_ward",
+        evaluation_only=False,
+        problem_payload=payload,
+        provenance=icu.provenance,
+        witness_roster=None,
+        expected_status=("optimal", "feasible", "time_limit"),
+        source_multi_ward=icu,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 80-nurse 4-ward surgery research probe (AC-03, evaluation_only=True)
+# ---------------------------------------------------------------------------
+
+
+def build_surgery80_multi_ward_scenario() -> ProcurementMultiWardScenario:
+    ward_codes = ("SURG-1", "SURG-2", "SURG-3", "SURG-4")
+    wards = tuple(
+        WardSpec(code=code, display_name=f"外科大科{idx}病区", staff_count=20)
+        for idx, code in enumerate(ward_codes, start=1)
+    )
+    staff_pool: list[ProcurementStaffSpec] = []
+    ward_coverage: list[WardCoverageSpec] = []
+    # 20 nurses per ward: 1 N4, 4 N3, 7 N2, 5 N1, 3 N0
+    per_ward_counts: tuple[tuple[StaffLevel, int], ...] = (
+        ("N4", 1),
+        ("N3", 4),
+        ("N2", 7),
+        ("N1", 5),
+        ("N0", 3),
+    )
+    per_ward_levels: list[StaffLevel] = [
+        lvl for lvl, count in per_ward_counts for _ in range(count)
+    ]
+    for w_idx, ward_code in enumerate(ward_codes):
+        peer = ward_codes[(w_idx + 1) % len(ward_codes)]
+        for s_idx, level in enumerate(per_ward_levels, start=1):
+            is_senior = level in ("N3", "N4")
+            is_intern = level == "N0"
+            staff_pool.append(
+                ProcurementStaffSpec(
+                    code=f"{ward_code}-{s_idx:02d}",
+                    level=level,
+                    home_ward=ward_code,
+                    floatable_wards=(peer,) if is_senior or (level == "N2" and s_idx <= 8) else (),
+                    mentor_qualified=is_senior,
+                    is_intern=is_intern,
+                    pregnancy_restricted=False,
+                    independent_night_qualified=not is_intern,
+                    tier2_qualified=is_senior,
+                    tier3_qualified=level == "N4",
+                )
+            )
+        ward_coverage.extend(
+            [
+                WardCoverageSpec(
+                    ward_code=ward_code, shift_code="A", min_staff=5, min_senior=1, slot="primary"
+                ),
+                WardCoverageSpec(
+                    ward_code=ward_code, shift_code="P", min_staff=2, min_senior=0, slot="primary"
+                ),
+                WardCoverageSpec(
+                    ward_code=ward_code, shift_code="N", min_staff=2, min_senior=1, slot="primary"
+                ),
+                WardCoverageSpec(
+                    ward_code=ward_code,
+                    shift_code="SB",
+                    min_staff=1,
+                    min_senior=0,
+                    slot="standby",
+                ),
+            ]
+        )
+
+    provenance = ScenarioProvenance(
+        overall_source="dev_synthetic_assumption",
+        prd_refs=("PRD-17.8", "PRD-17.9"),
+        field_sources={
+            "organization": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="4 surgical wards x 20 nurses = 80 nurses research scale probe",
+            ),
+            "shift_defs": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="Shared primary + standby/tier2/tier3 shift structure with cross-midnight N",
+            ),
+            "staff_pool": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="80 de-identified nurses across 4 wards",
+            ),
+            "ward_coverage": SourceTag(
+                source_kind="dev_synthetic_assumption",
+                note="Per-ward daily minimums (A=5, P=2, N=2, SB=1) for research probe",
+            ),
+            "department_total_floor": SourceTag(
+                source_kind="pending_hospital_input",
+                note="Department-level floor pending hospital input",
+            ),
+            "timing_boundary": SourceTag(
+                source_kind="pending_hospital_input",
+                note=(
+                    "Evaluation-only probe; no hard 120s acceptance gate "
+                    "until hospital rules freeze"
+                ),
+            ),
+        },
+    )
+    return ProcurementMultiWardScenario(
+        scenario_id="surgery80_4ward_probe",
+        title="80-nurse 14-day 4-ward surgery department research scale probe (evaluation_only)",
+        evaluation_only=True,
+        horizon=ProcurementHorizon(
+            start=date(2026, 11, 2),
+            end=date(2026, 11, 15),
+            approval_unit_days=7,
+        ),
+        organization=OrganizationTopology(
+            campus_code="CAMPUS-MAIN",
+            department_code="DEPT-SURGERY",
+            wards=wards,
+        ),
+        shift_defs=_icu_shift_defs(),
+        staff_pool=tuple(staff_pool),
+        ward_coverage=tuple(ward_coverage),
+        department_total_floor=None,
+        provenance=provenance,
+    )
+
+
+def build_surgery80_probe_case() -> ProcurementBenchmarkCase:
+    surg = build_surgery80_multi_ward_scenario()
+    staff_entries: list[dict[str, Any]] = []
+    for member in surg.staff_pool:
+        labels = [member.level]
+        if member.level in ("N3", "N4"):
+            labels.append("senior")
+        if member.independent_night_qualified:
+            labels.append("independent_night")
+        else:
+            labels.append("no_night")
+        staff_entries.append(
+            {
+                "id": member.code,
+                "labels": labels,
+                "pools": [member.home_ward, "rotating"],
+            }
+        )
+
+    rules: list[dict[str, Any]] = []
+    for ward in surg.organization.wards:
+        rules.extend(
+            [
+                {
+                    "id": f"cov-{ward.code}-A",
+                    "template": "T02",
+                    "priority": "hard",
+                    "business_label": f"{ward.code} 白班至少 5 人",
+                    "params": {
+                        "staff": {"pools_any": [ward.code]},
+                        "shifts": {"codes": ["A"]},
+                        "min": 5,
+                    },
+                },
+                {
+                    "id": f"cov-{ward.code}-P",
+                    "template": "T02",
+                    "priority": "hard",
+                    "business_label": f"{ward.code} 小夜至少 2 人",
+                    "params": {
+                        "staff": {"pools_any": [ward.code]},
+                        "shifts": {"codes": ["P"]},
+                        "min": 2,
+                    },
+                },
+                {
+                    "id": f"cov-{ward.code}-N",
+                    "template": "T02",
+                    "priority": "hard",
+                    "business_label": f"{ward.code} 夜班至少 2 人",
+                    "params": {
+                        "staff": {"pools_any": [ward.code]},
+                        "shifts": {"codes": ["N"]},
+                        "min": 2,
+                    },
+                },
+                {
+                    "id": f"cov-{ward.code}-N-senior",
+                    "template": "T02",
+                    "priority": "hard",
+                    "business_label": f"{ward.code} 夜班至少 1 名 N3 及以上",
+                    "params": {
+                        "staff": {"pools_any": [ward.code], "labels_any": ["N3", "N4"]},
+                        "shifts": {"codes": ["N"]},
+                        "min": 1,
+                    },
+                },
+            ]
+        )
+    rules.extend(
+        [
+            {
+                "id": "elig-no-night",
+                "template": "T03",
+                "priority": "hard",
+                "business_label": "实习生不排跨夜一值",
+                "params": {
+                    "staff": {"labels_any": ["no_night"]},
+                    "shifts": {"codes": ["N"]},
+                    "mode": "deny",
+                },
+            },
+            {
+                "id": "min-rest-11h",
+                "template": "T05",
+                "priority": "hard",
+                "business_label": "相邻班次至少间隔 11 小时",
+                "params": {"kind": "min_rest", "min_rest_hours": 11},
+            },
+            {
+                "id": "n-seq",
+                "template": "T05",
+                "priority": "hard",
+                "business_label": "跨夜一值后夜下再休息",
+                "params": {
+                    "kind": "sequence",
+                    "steps": [{"codes": ["N"]}, {"codes": ["夜下"]}, {"codes": ["休"]}],
+                },
+            },
+            {
+                "id": "max-5-work",
+                "template": "T06",
+                "priority": "hard",
+                "business_label": "任意连续 6 天最多工作 5 天",
+                "params": {
+                    "basis": "work_days",
+                    "window": "rolling",
+                    "window_days": 6,
+                    "max": 5,
+                },
+            },
+            {
+                "id": "min-2-off",
+                "template": "T06",
+                "priority": "hard",
+                "business_label": "任意连续 7 天至少休息 2 天",
+                "params": {
+                    "basis": "rest_days",
+                    "window": "rolling",
+                    "window_days": 7,
+                    "min": 2,
+                },
+            },
+        ]
+    )
+
+    payload: dict[str, Any] = {
+        "schema_version": "nsched-problem/v1",
+        "horizon": {
+            "start": surg.horizon.start.isoformat(),
+            "end": surg.horizon.end.isoformat(),
+            "timezone": "Asia/Shanghai",
+            "holidays": [],
+        },
+        "shift_types": icu_a26_shift_specs(),
+        "staff": staff_entries,
+        "rules": rules,
+        "fixed": [],
+        "baseline": [],
+        "history": {"tail": [], "ledgers": {}},
+    }
+    return ProcurementBenchmarkCase(
+        scenario_id="surgery80_4ward_probe",
+        title="80-nurse 14-day 4-ward surgery probe (evaluation_only)",
+        evaluation_only=True,
+        problem_payload=payload,
+        provenance=surg.provenance,
+        witness_roster=None,
+        expected_status=("optimal", "feasible", "time_limit", "unknown"),
+        source_multi_ward=surg,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Standardized 7-point timing observer (AC-04, S28-Q5)
+# ---------------------------------------------------------------------------
+
+
+def _round_opt(value: float | None) -> float | None:
+    return None if value is None else round(value, 6)
+
+
+def observe_benchmark_case(
+    case: ProcurementBenchmarkCase,
+    options: SolveOptions | None = None,
+) -> dict[str, Any]:
+    """Run one benchmark case and record standardized 7-point timings & fingerprints."""
+    solve_opts = replace(options or SolveOptions(), capture_trace=True)
+    e2e_started = time.perf_counter()
+
+    parse_started = time.perf_counter()
+    parsed = parse_problem(case.problem_payload)
+    parse_and_validate_s = time.perf_counter() - parse_started
+    if not parsed.ok or parsed.problem is None:
+        raise ValueError(f"benchmark case {case.scenario_id} failed validation: {parsed.issues}")
+
+    problem = parsed.problem
+    problem_fp = fingerprint(problem)
+    case_sha = scenario_sha256(case)
+
+    witness_hard_violations: int | None = None
+    if case.witness_roster is not None:
+        witness_hard_violations = len(evaluate(problem, case.witness_roster).violations)
+
+    result = solve(problem, solve_opts)
+
+    independent_hard_violations: int | None = None
+    independent_check_s = 0.0
+    if result.roster is not None:
+        check_started = time.perf_counter()
+        independent_eval = evaluate(problem, result.roster)
+        independent_check_s = time.perf_counter() - check_started
+        independent_hard_violations = len(independent_eval.violations)
+
+    end_to_end_wall_s = time.perf_counter() - e2e_started
+
+    first_feasible_wall_s: float | None = None
+    if result.trace is not None and result.trace.solver_calls:
+        first_call = result.trace.solver_calls[0]
+        if first_call.phase == "feasibility":
+            first_feasible_wall_s = first_call.first_solution_wall_time_s
+
+    diagnosis = result.diagnosis
+    diagnosis_summary = diagnosis.summary if diagnosis is not None else None
+    diagnosis_gap_count = len(diagnosis.gaps) if diagnosis is not None else 0
+    diagnosis_conflict_verified = (
+        bool(diagnosis.conflict.verified)
+        if diagnosis is not None and diagnosis.conflict is not None
+        else None
+    )
+
+    return {
+        "scenario_id": case.scenario_id,
+        "title": case.title,
+        "evaluation_only": case.evaluation_only,
+        "dependencies": runtime_dependencies(),
+        "scenario_sha256": case_sha,
+        "problem_fingerprint": problem_fp,
+        "staff_count": len(problem.staff),
+        "horizon_days": (problem.horizon.end - problem.horizon.start).days + 1,
+        "provenance": case.provenance.model_dump(mode="json"),
+        "implemented_in_engine": list(case.provenance.implemented_in_engine),
+        "deferred_to_slices": dict(case.provenance.deferred_to_slices),
+        "timing_points_s": {
+            "parse_and_validate_s": round(parse_and_validate_s, 6),
+            "model_compile_s": round(float(result.stats.get("build_time_s", 0.0)), 6),
+            "first_feasible_wall_s": _round_opt(first_feasible_wall_s),
+            "solver_wall_s": round(float(result.stats.get("solver_wall_time_s", 0.0)), 6),
+            "diagnose_wall_s": round(float(result.stats.get("diagnosis_wall_time_s", 0.0)), 6),
+            "independent_check_s": round(independent_check_s, 6),
+            "end_to_end_wall_s": round(end_to_end_wall_s, 6),
+        },
+        "model_size": {
+            "assignment_variables": int(result.stats.get("assignment_variables", 0)),
+            "model_variables_total": int(result.stats.get("model_variables_total", 0)),
+            "model_boolean_variables": int(result.stats.get("model_boolean_variables", 0)),
+            "model_integer_variables": int(result.stats.get("model_integer_variables", 0)),
+            "model_constraints_total": int(result.stats.get("model_constraints_total", 0)),
+        },
+        "status": result.status,
+        "publishable": result.publishable,
+        "independent_hard_violations": independent_hard_violations,
+        "witness_hard_violations": witness_hard_violations,
+        "diagnosis_summary": diagnosis_summary,
+        "diagnosis_gap_count": diagnosis_gap_count,
+        "diagnosis_conflict_verified": diagnosis_conflict_verified,
+    }

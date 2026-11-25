@@ -56,6 +56,18 @@ def engine_staff(row: dict) -> dict[str, Any]:
     return member
 
 
+def _shift_slot(tags: list[str] | tuple[str, ...] | set[str]) -> str | None:
+    """Map conventional Route-A shift tags to engine ``ShiftType.slot`` (S28-Q4)."""
+    tag_set = set(tags)
+    if "standby" in tag_set:
+        return "standby"
+    if "oncall_tier2" in tag_set or "tier2" in tag_set:
+        return "oncall_tier2"
+    if "oncall_tier3" in tag_set or "tier3" in tag_set:
+        return "oncall_tier3"
+    return None
+
+
 def engine_shift(row: dict) -> dict[str, Any]:
     shift: dict[str, Any] = {
         "code": row["code"],
@@ -65,6 +77,9 @@ def engine_shift(row: dict) -> dict[str, Any]:
         "paid_minutes": row["paid_minutes"],
         "tags": sorted(row["tags"]),
     }
+    slot = _shift_slot(row["tags"])
+    if slot is not None:
+        shift["slot"] = slot
     for field in ("site", "counts_as_rest_day", "counts_as_work_day"):
         if row[field] is not None:
             shift[field] = row[field]

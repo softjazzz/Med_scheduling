@@ -339,6 +339,7 @@ def validate_cells(
         if body.base_version:
             load_version(conn, period_id, body.base_version)
         dates = period_dates(period["start_date"], period["end_date"])
+        resolved: list[dict[str, Any]] | None = None
         if body.assignments is not None:
             staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
             shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
@@ -364,7 +365,7 @@ def validate_cells(
             _check_cells(body.cells, len(dates))
             cells = body.cells
         problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
-    return validation(problem, cells_to_roster(cells, period["start_date"]))
+    return validation(problem, cells_to_roster(cells, period["start_date"]), assignments=resolved)
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/rosters", status_code=201)
@@ -500,7 +501,9 @@ def save_manual_version(
             detail="请先修正配置",
         )
         problem = validated(snap, "请先修正配置")
-        checked = validation(problem, cells_to_roster(cells, period["start_date"]))
+        checked = validation(
+            problem, cells_to_roster(cells, period["start_date"]), assignments=assignments
+        )
         if unlocked or unlocked_assign:
             audit.record(
                 conn,

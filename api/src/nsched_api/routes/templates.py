@@ -6,12 +6,13 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
 from nsched_api.auth import CurrentPrincipal, WriteScope
 from nsched_api.db import Conn
 from nsched_api.domain.config import load_shift_types
+from nsched_api.domain.demo_seeds import DemoSeedId, apply_demo_seed, list_demo_seeds
 from nsched_api.domain.rules import RuleEntry
 from nsched_api.domain.templates import TEMPLATES
 from nsched_api.domain.wards import bump_config_version, lock_config
@@ -28,6 +29,15 @@ class ApplyTemplate(BaseModel):
 
     template: Literal["apn", "long_day_night", "apcn", "icu"]
     expected_version: int  # rule set version (0 for a new ward)
+
+
+class ApplyDemoSeed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seed_id: DemoSeedId
+    code_only: bool = True
+    expected_config_version: int = Field(default=0, ge=0)
+    expected_rule_set_version: int = Field(default=0, ge=0)
 
 
 @router.get("/ward-templates")
@@ -82,5 +92,38 @@ def apply_template(
             "rule_set_version": version,
             "warnings": warnings,
         }
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+
+
+@router.get("/demo-seeds")
+def get_demo_seeds(principal: CurrentPrincipal) -> list[dict[str, Any]]:
+    return list_demo_seeds()
+
+
+@router.post("/wards/{ward_id}/apply-demo-seed", status_code=201)
+def post_apply_demo_seed(
+    request: Request, scope: WriteScope, key: IdempotencyKey, body: ApplyDemoSeed
+) -> JSONResponse:
+    def operation(conn: Conn) -> tuple[int, Any]:
+        return 201, apply_demo_seed(
+            conn,
+            request,
+            scope,
+            seed_id=body.seed_id,
+            code_only=body.code_only,
+            expected_config_version=body.expected_config_version,
+            expected_rule_set_version=body.expected_rule_set_version,
+            persist_rules=lambda entries, note: save_rule_set(
+                conn,
+                request,
+                scope,
+                body.expected_rule_set_version,
+                entries,
+                note,
+                action="rule_set.apply_demo_seed",
+                public_note=True,
+            ),
+        )
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)

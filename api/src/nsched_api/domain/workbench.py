@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import io
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
+from typing import Any, cast
 
 from nsched_engine.check import evaluate
+from nsched_engine.check.checker import evaluate_schedule
 from nsched_engine.index import ProblemIndex
-from nsched_engine.problem.validate import ValidatedProblem
+from nsched_engine.problem.models import OncallAssignment, OncallSlot
+from nsched_engine.problem.validate import ValidatedProblem, parse_problem
 from nsched_engine.selectors import horizon_dates
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -19,6 +22,7 @@ from nsched_api.domain.quality import staff_stats, violation_out
 
 MAX_VIOLATIONS = 500
 WEEKDAYS = "一二三四五六日"
+ONCALL_ONLY_CODE = "__ONCALL_ONLY__"
 
 
 def rule_labels(problem: ValidatedProblem) -> dict[str, str]:
@@ -33,13 +37,62 @@ def _span(dates: tuple[date, ...]) -> list[date]:
     return [first + timedelta(days=i) for i in range((last - first).days + 1)]
 
 
-def validation(problem: ValidatedProblem, roster: Mapping[tuple[str, date], str]) -> dict:
-    """Hard violations with per-cell and per-day marks; soft measures (S08 AC-01).
+def validation(
+    problem: ValidatedProblem,
+    roster: Mapping[tuple[str, date], str],
+    assignments: Sequence[Mapping[str, Any]] | None = None,
+) -> dict:
+    """Hard violations with per-cell and per-day marks; soft measures (S08 AC-01, S28-Q4).
 
     Also each work shift's head count per day and each person's nights and paid
     minutes, taken from the quality report's own figures (S24 AC-01, AC-02).
     """
-    evaluation = evaluate(problem, roster)
+    non_primary = [a for a in (assignments or ()) if a.get("slot") != "primary"]
+    if non_primary:
+        payload = problem.model.model_dump(mode="json")
+        if not any(s.get("code") == ONCALL_ONLY_CODE for s in payload["shift_types"]):
+            payload["shift_types"].append(
+                {
+                    "code": ONCALL_ONLY_CODE,
+                    "display_name": "仅听班无主班",
+                    "state": "oncall_only",
+                    "counts_as_work_day": False,
+                    "counts_as_rest_day": False,
+                    "paid_minutes": 0,
+                }
+            )
+        parsed = parse_problem(payload)
+        assert parsed.problem is not None, parsed.issues
+        eval_roster = dict(roster)
+        oncall: list[OncallAssignment] = []
+        for item in non_primary:
+            staff_id = str(item["staff"])
+            raw_day = item["date"]
+            day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+            slot = cast(OncallSlot, str(item["slot"]))
+            shift_code = str(item["shift_code"])
+            scope_raw = item.get("service_scope")
+            service_scope = (
+                str(scope_raw["id"])
+                if isinstance(scope_raw, Mapping) and scope_raw.get("id")
+                else None
+            )
+            oncall.append(
+                OncallAssignment(
+                    staff_id=staff_id,
+                    date=day,
+                    shift_code=shift_code,
+                    slot=slot,
+                    service_scope=service_scope,
+                )
+            )
+            if not eval_roster.get((staff_id, day)):
+                eval_roster[(staff_id, day)] = ONCALL_ONLY_CODE
+        evaluation = evaluate_schedule(
+            parsed.problem, eval_roster, oncall_assignments=tuple(oncall)
+        )
+    else:
+        evaluation = evaluate(problem, roster)
     labels = rule_labels(problem)
     horizon = (problem.horizon.start, problem.horizon.end)
     cell_marks: dict[str, dict[str, list[str]]] = {}

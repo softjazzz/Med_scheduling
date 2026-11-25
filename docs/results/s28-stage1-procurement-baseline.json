@@ -1,0 +1,510 @@
+{
+  "schema_version": "s28-procurement-baseline/v1",
+  "generated_at": "2026-11-25T09:38:08+00:00",
+  "dependencies": {
+    "ortools": "9.15.6755",
+    "pydantic": "2.13.5",
+    "python": "3.12.15"
+  },
+  "machine": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "cpu_count": 18
+  },
+  "solver_options": {
+    "workers": 8,
+    "seed": 0,
+    "time_limit_s": 15.0,
+    "include_probe_80": false
+  },
+  "multi_ward_contracts": [
+    {
+      "scenario_id": "icu52_14d_multi_ward",
+      "evaluation_only": false,
+      "scenario_sha256": "sha256:3f709decfb007addd282c2004853855c0067cd5d742cb37dbc7e5c4f0a42d7d7",
+      "wards": [
+        {
+          "code": "ICU-A",
+          "display_name": "重症医学科A区",
+          "staff_count": 26
+        },
+        {
+          "code": "ICU-B",
+          "display_name": "重症医学科B区",
+          "staff_count": 26
+        }
+      ],
+      "staff_count": 52,
+      "horizon_days": 14,
+      "provenance": {
+        "overall_source": "dev_synthetic_assumption",
+        "prd_refs": [
+          "PRD-17.8",
+          "PRD-17.9"
+        ],
+        "field_sources": {
+          "organization": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Dual-ward ICU topology (ICU-A 26 + ICU-B 26 = 52) under DEPT-ICU"
+          },
+          "shift_defs": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Primary A/P/N (cross-midnight 22:00-08:00) plus standby/tier2/tier3 slots"
+          },
+          "staff_pool": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "52 de-identified nurses with mentor/intern/night/tier2/tier3 flags"
+          },
+          "ward_coverage": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Per-ward daily minimums (A=6, P=3, N=3, SB=1, T2=1) with senior floors"
+          },
+          "cross_ward_float_whitelist": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Selected N2/N3/N4 nurses authorized to float between ICU-A and ICU-B"
+          },
+          "department_total_floor": {
+            "source_kind": "pending_hospital_input",
+            "note": "Department-wide minimum total headcount pending hospital confirmation"
+          },
+          "timing_boundary": {
+            "source_kind": "pending_hospital_input",
+            "note": "Hospital acceptance solve-time threshold pending real ward confirmation"
+          }
+        },
+        "implemented_in_engine": [
+          "T01_one_primary_state",
+          "T02_ward_coverage",
+          "T03_eligibility",
+          "T04_availability",
+          "T05_min_rest_and_sequence",
+          "T06_rolling_work_and_rest",
+          "T10_fairness_with_ledgers",
+          "route_a_oncall_slots_and_cross_midnight_overlap"
+        ],
+        "deferred_to_slices": {
+          "nursing_dept_locked_templates": "2A",
+          "mentor_1_to_2_capacity": "2B",
+          "exact_48h_night_gap": "2B",
+          "cross_month_effective_night_dedup": "2B",
+          "weekly_three_state_approval": "2C",
+          "joint_cross_ward_solve": "3A",
+          "department_total_floor": "3A",
+          "two_week_split_approval": "3B"
+        }
+      }
+    },
+    {
+      "scenario_id": "surgery80_4ward_probe",
+      "evaluation_only": true,
+      "scenario_sha256": "sha256:6703ee89beb8409f1199021966a86c520d6bc76520296fe8ed3ed05557079ba5",
+      "wards": [
+        {
+          "code": "SURG-1",
+          "display_name": "外科大科1病区",
+          "staff_count": 20
+        },
+        {
+          "code": "SURG-2",
+          "display_name": "外科大科2病区",
+          "staff_count": 20
+        },
+        {
+          "code": "SURG-3",
+          "display_name": "外科大科3病区",
+          "staff_count": 20
+        },
+        {
+          "code": "SURG-4",
+          "display_name": "外科大科4病区",
+          "staff_count": 20
+        }
+      ],
+      "staff_count": 80,
+      "horizon_days": 14,
+      "provenance": {
+        "overall_source": "dev_synthetic_assumption",
+        "prd_refs": [
+          "PRD-17.8",
+          "PRD-17.9"
+        ],
+        "field_sources": {
+          "organization": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "4 surgical wards x 20 nurses = 80 nurses research scale probe"
+          },
+          "shift_defs": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Shared primary + standby/tier2/tier3 shift structure with cross-midnight N"
+          },
+          "staff_pool": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "80 de-identified nurses across 4 wards"
+          },
+          "ward_coverage": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Per-ward daily minimums (A=5, P=2, N=2, SB=1) for research probe"
+          },
+          "department_total_floor": {
+            "source_kind": "pending_hospital_input",
+            "note": "Department-level floor pending hospital input"
+          },
+          "timing_boundary": {
+            "source_kind": "pending_hospital_input",
+            "note": "Evaluation-only probe; no hard 120s acceptance gate until hospital rules freeze"
+          }
+        },
+        "implemented_in_engine": [
+          "T01_one_primary_state",
+          "T02_ward_coverage",
+          "T03_eligibility",
+          "T04_availability",
+          "T05_min_rest_and_sequence",
+          "T06_rolling_work_and_rest",
+          "T10_fairness_with_ledgers",
+          "route_a_oncall_slots_and_cross_midnight_overlap"
+        ],
+        "deferred_to_slices": {
+          "nursing_dept_locked_templates": "2A",
+          "mentor_1_to_2_capacity": "2B",
+          "exact_48h_night_gap": "2B",
+          "cross_month_effective_night_dedup": "2B",
+          "weekly_three_state_approval": "2C",
+          "joint_cross_ward_solve": "3A",
+          "department_total_floor": "3A",
+          "two_week_split_approval": "3B"
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "scenario_id": "ward30_cross_month_feasible",
+      "title": "30-nurse general ward cross-month feasible benchmark (2026-10-28..11-03)",
+      "evaluation_only": false,
+      "dependencies": {
+        "ortools": "9.15.6755",
+        "pydantic": "2.13.5",
+        "python": "3.12.15"
+      },
+      "scenario_sha256": "sha256:e34d3d60d071789d1d995b15e01d79f1d2a27cafc703e64dc8baca8220529b8e",
+      "problem_fingerprint": "sha256:73cfd90cb5c8e84959b6d6d40a16177ed4c199165958d9775a5594ed5a1bfcce",
+      "staff_count": 30,
+      "horizon_days": 7,
+      "provenance": {
+        "overall_source": "dev_synthetic_assumption",
+        "prd_refs": [
+          "PRD-17.8"
+        ],
+        "field_sources": {
+          "horizon": {
+            "source_kind": "hospital_frozen_baseline",
+            "note": "Cross-month week 2026-10-28..2026-11-03 with 14d tail per procurement review #2"
+          },
+          "staff_pool": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "30 de-identified nurses (2 fixed_admin + 28 rotating across 7 phase groups)"
+          },
+          "shift_types": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Standard A/P/N/admin/post-night/off/leave shifts for 30-nurse general ward"
+          },
+          "rules": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Shared coverage/rest/sequence/fairness rules with cov-N-senior(min=1)"
+          },
+          "prior_month_effective_nights": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "2026-10-01..2026-10-13 opening effective nights reserved for slice 2B dedup"
+          }
+        },
+        "implemented_in_engine": [
+          "T01_one_primary_state",
+          "T02_ward_coverage",
+          "T03_eligibility",
+          "T04_availability",
+          "T05_min_rest_and_sequence",
+          "T06_rolling_work_and_rest",
+          "T10_fairness_with_ledgers",
+          "route_a_oncall_slots_and_cross_midnight_overlap"
+        ],
+        "deferred_to_slices": {
+          "nursing_dept_locked_templates": "2A",
+          "mentor_1_to_2_capacity": "2B",
+          "exact_48h_night_gap": "2B",
+          "cross_month_effective_night_dedup": "2B",
+          "weekly_three_state_approval": "2C",
+          "joint_cross_ward_solve": "3A",
+          "department_total_floor": "3A",
+          "two_week_split_approval": "3B"
+        }
+      },
+      "implemented_in_engine": [
+        "T01_one_primary_state",
+        "T02_ward_coverage",
+        "T03_eligibility",
+        "T04_availability",
+        "T05_min_rest_and_sequence",
+        "T06_rolling_work_and_rest",
+        "T10_fairness_with_ledgers",
+        "route_a_oncall_slots_and_cross_midnight_overlap"
+      ],
+      "deferred_to_slices": {
+        "nursing_dept_locked_templates": "2A",
+        "mentor_1_to_2_capacity": "2B",
+        "exact_48h_night_gap": "2B",
+        "cross_month_effective_night_dedup": "2B",
+        "weekly_three_state_approval": "2C",
+        "joint_cross_ward_solve": "3A",
+        "department_total_floor": "3A",
+        "two_week_split_approval": "3B"
+      },
+      "timing_points_s": {
+        "parse_and_validate_s": 0.00279,
+        "model_compile_s": 0.062,
+        "first_feasible_wall_s": 0.185477,
+        "solver_wall_s": 0.460086,
+        "diagnose_wall_s": 0.0,
+        "independent_check_s": 0.003538,
+        "end_to_end_wall_s": 0.621555
+      },
+      "model_size": {
+        "assignment_variables": 1232,
+        "model_variables_total": 1294,
+        "model_boolean_variables": 1232,
+        "model_integer_variables": 62,
+        "model_constraints_total": 1757
+      },
+      "status": "optimal",
+      "publishable": true,
+      "independent_hard_violations": 0,
+      "witness_hard_violations": 0,
+      "diagnosis_summary": null,
+      "diagnosis_gap_count": 0,
+      "diagnosis_conflict_verified": null
+    },
+    {
+      "scenario_id": "ward30_cross_month_conflict",
+      "title": "30-nurse general ward cross-month explainable hard-conflict benchmark",
+      "evaluation_only": false,
+      "dependencies": {
+        "ortools": "9.15.6755",
+        "pydantic": "2.13.5",
+        "python": "3.12.15"
+      },
+      "scenario_sha256": "sha256:9e8f221fc86ee1b2e817dc231b114f03f49561c3c6fee086e442a679fa253cab",
+      "problem_fingerprint": "sha256:5d56e3153ffc08ce8a6b648dc22fef075e761869d4df017e435e98da7ac9d8ce",
+      "staff_count": 30,
+      "horizon_days": 7,
+      "provenance": {
+        "overall_source": "dev_synthetic_assumption",
+        "prd_refs": [
+          "PRD-17.8"
+        ],
+        "field_sources": {
+          "horizon": {
+            "source_kind": "hospital_frozen_baseline",
+            "note": "Cross-month week 2026-10-28..2026-11-03 with 14d tail per procurement review #2"
+          },
+          "staff_pool": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "30 de-identified nurses (2 fixed_admin + 28 rotating across 7 phase groups)"
+          },
+          "shift_types": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Standard A/P/N/admin/post-night/off/leave shifts for 30-nurse general ward"
+          },
+          "rules": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Shared coverage/rest/sequence/fairness rules with cov-N-senior(min=1)"
+          },
+          "prior_month_effective_nights": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "2026-10-01..2026-10-13 opening effective nights reserved for slice 2B dedup"
+          },
+          "conflict_injection": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Approved leave (T04) on 2026-11-01 for all 7 N3/N4 staff vs cov-N-senior(min=1)"
+          }
+        },
+        "implemented_in_engine": [
+          "T01_one_primary_state",
+          "T02_ward_coverage",
+          "T03_eligibility",
+          "T04_availability",
+          "T05_min_rest_and_sequence",
+          "T06_rolling_work_and_rest",
+          "T10_fairness_with_ledgers",
+          "route_a_oncall_slots_and_cross_midnight_overlap"
+        ],
+        "deferred_to_slices": {
+          "nursing_dept_locked_templates": "2A",
+          "mentor_1_to_2_capacity": "2B",
+          "exact_48h_night_gap": "2B",
+          "cross_month_effective_night_dedup": "2B",
+          "weekly_three_state_approval": "2C",
+          "joint_cross_ward_solve": "3A",
+          "department_total_floor": "3A",
+          "two_week_split_approval": "3B"
+        }
+      },
+      "implemented_in_engine": [
+        "T01_one_primary_state",
+        "T02_ward_coverage",
+        "T03_eligibility",
+        "T04_availability",
+        "T05_min_rest_and_sequence",
+        "T06_rolling_work_and_rest",
+        "T10_fairness_with_ledgers",
+        "route_a_oncall_slots_and_cross_midnight_overlap"
+      ],
+      "deferred_to_slices": {
+        "nursing_dept_locked_templates": "2A",
+        "mentor_1_to_2_capacity": "2B",
+        "exact_48h_night_gap": "2B",
+        "cross_month_effective_night_dedup": "2B",
+        "weekly_three_state_approval": "2C",
+        "joint_cross_ward_solve": "3A",
+        "department_total_floor": "3A",
+        "two_week_split_approval": "3B"
+      },
+      "timing_points_s": {
+        "parse_and_validate_s": 0.001207,
+        "model_compile_s": 0.031,
+        "first_feasible_wall_s": null,
+        "solver_wall_s": 0.000801,
+        "diagnose_wall_s": 0.25,
+        "independent_check_s": 0.0,
+        "end_to_end_wall_s": 0.319195
+      },
+      "model_size": {
+        "assignment_variables": 1211,
+        "model_variables_total": 1273,
+        "model_boolean_variables": 1211,
+        "model_integer_variables": 62,
+        "model_constraints_total": 1701
+      },
+      "status": "infeasible",
+      "publishable": false,
+      "independent_hard_violations": null,
+      "witness_hard_violations": null,
+      "diagnosis_summary": "1 coverage gap(s); conflicting rules: 大夜每日至少 1 名 N3 及以上, 高年资 2026-11-01 集中休假",
+      "diagnosis_gap_count": 1,
+      "diagnosis_conflict_verified": true
+    },
+    {
+      "scenario_id": "icu52_14d_dev_projection",
+      "title": "ICU-A 26-nurse x 14-day single-ward engine projection from icu52_14d_multi_ward",
+      "evaluation_only": false,
+      "dependencies": {
+        "ortools": "9.15.6755",
+        "pydantic": "2.13.5",
+        "python": "3.12.15"
+      },
+      "scenario_sha256": "sha256:41d0e004952300220551cba0b95afb27f35b2a983208d35e874f618e69488458",
+      "problem_fingerprint": "sha256:4c7e9c92e8023a957906b0f06c560c9b69e041383596c64ea1a6c6ff489fb5c0",
+      "staff_count": 26,
+      "horizon_days": 14,
+      "provenance": {
+        "overall_source": "dev_synthetic_assumption",
+        "prd_refs": [
+          "PRD-17.8",
+          "PRD-17.9"
+        ],
+        "field_sources": {
+          "organization": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Dual-ward ICU topology (ICU-A 26 + ICU-B 26 = 52) under DEPT-ICU"
+          },
+          "shift_defs": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Primary A/P/N (cross-midnight 22:00-08:00) plus standby/tier2/tier3 slots"
+          },
+          "staff_pool": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "52 de-identified nurses with mentor/intern/night/tier2/tier3 flags"
+          },
+          "ward_coverage": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Per-ward daily minimums (A=6, P=3, N=3, SB=1, T2=1) with senior floors"
+          },
+          "cross_ward_float_whitelist": {
+            "source_kind": "dev_synthetic_assumption",
+            "note": "Selected N2/N3/N4 nurses authorized to float between ICU-A and ICU-B"
+          },
+          "department_total_floor": {
+            "source_kind": "pending_hospital_input",
+            "note": "Department-wide minimum total headcount pending hospital confirmation"
+          },
+          "timing_boundary": {
+            "source_kind": "pending_hospital_input",
+            "note": "Hospital acceptance solve-time threshold pending real ward confirmation"
+          }
+        },
+        "implemented_in_engine": [
+          "T01_one_primary_state",
+          "T02_ward_coverage",
+          "T03_eligibility",
+          "T04_availability",
+          "T05_min_rest_and_sequence",
+          "T06_rolling_work_and_rest",
+          "T10_fairness_with_ledgers",
+          "route_a_oncall_slots_and_cross_midnight_overlap"
+        ],
+        "deferred_to_slices": {
+          "nursing_dept_locked_templates": "2A",
+          "mentor_1_to_2_capacity": "2B",
+          "exact_48h_night_gap": "2B",
+          "cross_month_effective_night_dedup": "2B",
+          "weekly_three_state_approval": "2C",
+          "joint_cross_ward_solve": "3A",
+          "department_total_floor": "3A",
+          "two_week_split_approval": "3B"
+        }
+      },
+      "implemented_in_engine": [
+        "T01_one_primary_state",
+        "T02_ward_coverage",
+        "T03_eligibility",
+        "T04_availability",
+        "T05_min_rest_and_sequence",
+        "T06_rolling_work_and_rest",
+        "T10_fairness_with_ledgers",
+        "route_a_oncall_slots_and_cross_midnight_overlap"
+      ],
+      "deferred_to_slices": {
+        "nursing_dept_locked_templates": "2A",
+        "mentor_1_to_2_capacity": "2B",
+        "exact_48h_night_gap": "2B",
+        "cross_month_effective_night_dedup": "2B",
+        "weekly_three_state_approval": "2C",
+        "joint_cross_ward_solve": "3A",
+        "department_total_floor": "3A",
+        "two_week_split_approval": "3B"
+      },
+      "timing_points_s": {
+        "parse_and_validate_s": 0.000414,
+        "model_compile_s": 0.093,
+        "first_feasible_wall_s": 0.114271,
+        "solver_wall_s": 0.277603,
+        "diagnose_wall_s": 0.0,
+        "independent_check_s": 0.003804,
+        "end_to_end_wall_s": 0.435291
+      },
+      "model_size": {
+        "assignment_variables": 2114,
+        "model_variables_total": 2138,
+        "model_boolean_variables": 2114,
+        "model_integer_variables": 24,
+        "model_constraints_total": 2633
+      },
+      "status": "optimal",
+      "publishable": true,
+      "independent_hard_violations": 0,
+      "witness_hard_violations": null,
+      "diagnosis_summary": null,
+      "diagnosis_gap_count": 0,
+      "diagnosis_conflict_verified": null
+    }
+  ]
+}

@@ -27,7 +27,8 @@ import { hours } from "../labels";
 import { errorText, useLoad } from "../useLoad";
 
 interface StaffTotals {
-  paid_minutes: number;
+  paid_minutes?: number;
+  scheduled_minutes?: number;
   work_days: number;
   rest_days: number;
   nights: number;
@@ -158,7 +159,7 @@ export function Statistics() {
         locale={{ emptyText: <Empty description="没有数据" /> }}
         columns={[
           { title: "姓名", fixed: "left", render: (_, r) => `${names.get(r.code) ?? r.code}（${r.code}）` },
-          { title: "工时(时)", render: (_, r) => (r.totals ? hours(r.totals.paid_minutes) : "—") },
+          { title: "工时(时)", render: (_, r) => (r.totals ? hours(r.totals.paid_minutes ?? r.totals.scheduled_minutes ?? 0) : "—") },
           { title: "上班", render: (_, r) => r.totals?.work_days ?? "—" },
           { title: "休息", render: (_, r) => r.totals?.rest_days ?? "—" },
           { title: "夜班", render: (_, r) => r.totals?.nights ?? "—" },
