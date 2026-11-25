@@ -42,6 +42,7 @@
 | S26 | 同日多班兼容性（采购 1B，路线 A） | PRD §17.2、§17.3 | S07、S08、S10、S14 | 采购阶段一 | **已实现（2026-11-23，专项门禁提交）**：路线 A 主班 T01 + 独立听班安排，完成迁移 `0012`、往返/无损/归属守卫、发布拦截与完整 `assignments` 授权、引擎 `ONCALL_ONLY` 充要语义与随机交叉验证、7 条旧路径兼容与前端防误写（[报告](S26-multi-assignment-compatibility/report.md)）；未跑全量门禁，暂不推送 |
 | S27 | 组织、人员与授权（采购 1A） | PRD §17.1、§17.5、§17.9 | S03、S10、S19、S23、S26 | 采购阶段一 | **已实现（2026-11-23，专项门禁提交）**：完成院区→大科→病区组织树、迁移 `0013` 与 24 表双层 fail-closed RLS、S23 升至 `0013`、五角色统一 `load_principal` 与专员授权/撤销降级、S26 `service_scope` 真实鉴权、人员编辑/孕哺生命周期与全量 nurse 脱敏侧信道封堵（[报告](S27-org-staff-authorization/report.md)）；未跑全量门禁，暂不推送 |
 | S28 | 合成验收基准与双线演示种子包（采购 1C） | PRD §17.8、§17.9 | S07、S14、S26、S27 | 采购阶段一 | **已完成（2026-11-25，阶段一全量门禁收口）**：固化 30 人跨月可行/硬冲突基准、52 人 ICU（`26+26`）与 80 人四病区多病区来源契约、7 点计时观测产物（[基线 JSON](../results/s28-stage1-procurement-baseline.json)）；零迁移打通公开 API ↔ 引擎路线 A 校验桥接；交付 3 套 SaaS 双线护理演示科室种子包（默认 `code_only` 纯代号模式）并完成阶段一 1A+1B+1C 端到端贯通（[报告](S28-synthetic-acceptance-benchmarks/report.md)）；未推送 |
+| S29 | 护理部锁定模板、冬夏基准、规则开关授权与护理规则芯片（采购 2A） | PRD §17.1、§17.2、§17.4、§17.9 | S13、S15、S23、S26、S27、S28 | 采购阶段二 | **规格已定稿（待开工）**：[规格](S29-templates-rules-governance/spec.md)、[计划](S29-templates-rules-governance/plan.md)、[任务](S29-templates-rules-governance/tasks.md) |
 
 S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；44 个旧 JSON 的 Git 字节保真见[独立报告](S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)。不改历史实验结论或生产预算。
 
