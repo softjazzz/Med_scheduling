@@ -25,6 +25,10 @@ UNIQUE_CONSTRAINTS = {
         "SHIFT_TEMPLATE_CODE_TAKEN",
         "该班种模板代码已存在",
     ),
+    "rule_governance_switch_tenant_id_scope_level_scope_id_key": (
+        "VERSION_CONFLICT",
+        "规则治理配置已被他人修改，请刷新后重试",
+    ),
     "rule_set_version_pkey": ("VERSION_CONFLICT", "规则集已被他人修改，请刷新后重试"),
     "solve_job_one_active": ("JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务"),
     "roster_version_period_id_version_key": ("VERSION_CONFLICT", "班表已被他人修改，请刷新后重试"),

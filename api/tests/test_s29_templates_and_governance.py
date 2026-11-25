@@ -924,3 +924,479 @@ def test_template_update_boundary_summer_freeze_and_published_history(
     stats_after = head.get(f"/wards/{world.ward}/statistics?from=2026-01-05&to=2026-01-11").json()
     assert p1_after["assignments"] == p1_before["assignments"]
     assert stats_after == stats_before
+
+
+# -- AC-04: Rule governance switches, multi-campus inheritance, RBAC, redaction, audit -------
+
+
+def test_rule_governance_defaults_bounds_and_soft_objective_order(
+    client: TestClient, owner: psycopg.Connection, world: World, head: Api, nurse: Api
+) -> None:
+    """AC-04: soft objective order, 9 defaults, 5 parameter bounds, delegatable guard, OCC."""
+    roles = _seed_roles(owner, world)
+    nursing = Api(client, roles["nursing"][1])
+    dept_head = Api(client, roles["dept_head"][1])
+    spec = Api(client, roles["spec"][1])
+
+    # Fixed soft objective order is readable by all authenticated roles and immutable
+    expected_order = [
+        {"rank": 1, "key": "department_load_balance", "label": "大科内各病区负荷均衡"},
+        {"rank": 2, "key": "cross_period_fairness", "label": "跨周期公平（夜班/周末/节假日）"},
+        {"rank": 3, "key": "personal_preferences", "label": "个人意愿满足"},
+    ]
+    for actor in (nurse, head, nursing, spec, dept_head):
+        order_resp = actor.get("/rule-governance/soft-objective-order")
+        assert order_resp.status_code == 200, order_resp.text
+        order_body = order_resp.json()
+        assert order_body["immutable"] is True
+        assert order_body["soft_objective_order"] == expected_order
+
+    assert_problem(
+        nursing.put("/rule-governance/soft-objective-order", {"order": []}),
+        405,
+        "METHOD_NOT_ALLOWED",
+    )
+    assert_problem(
+        nursing.post("/rule-governance/soft-objective-order", {"order": []}),
+        405,
+        "METHOD_NOT_ALLOWED",
+    )
+
+    # Default effective governance before any rows exist
+    gov_resp = nursing.get(f"/wards/{world.ward}/rule-governance")
+    assert gov_resp.status_code == 200, gov_resp.text
+    gov = gov_resp.json()
+    assert gov["ward_overridable_keys"] == []
+    assert gov["ward_record_version"] == 0
+    assert gov["can_edit_ward_governance"] is True
+    assert gov["soft_objective_order"] == expected_order
+    expected_defaults = {
+        "pregnancy_prohibition_enabled": True,
+        "independent_duty_check_enabled": True,
+        "department_load_balance_enabled": True,
+        "emergency_tier2_tier3_enabled": False,
+        "night_interval_hours": 48,
+        "monthly_night_max": 8,
+        "daily_work_minutes_max": 720,
+        "consecutive_night_max": 3,
+        "mentor_capacity": 2,
+    }
+    assert set(gov["effective"]) == set(expected_defaults)
+    for k, val in expected_defaults.items():
+        assert gov["effective"][k]["value"] == val
+        assert gov["effective"][k]["source_level"] == "default"
+        assert gov["effective"][k]["locked_for_ward"] is True
+
+    # Head nurse, dept_head_nurse, specialist cannot edit when whitelist is empty
+    assert head.get(f"/wards/{world.ward}/rule-governance").json()["can_edit_ward_governance"] is (
+        False
+    )
+    assert (
+        dept_head.get(f"/wards/{world.ward}/rule-governance").json()["can_edit_ward_governance"]
+        is False
+    )
+    assert (
+        spec.get(f"/wards/{world.ward}/rule-governance").json()["can_edit_ward_governance"] is False
+    )
+
+    # Missing Idempotency-Key -> 400
+    assert_problem(
+        nursing.put(
+            f"/rule-governance/scopes/tenant/{world.tenant}",
+            {"expected_version": 0, "night_interval_hours": 36},
+            key=None,
+        ),
+        400,
+        "IDEMPOTENCY_KEY_REQUIRED",
+    )
+
+    # Parameter bounds validation (all 5 numeric params out of range -> 422)
+    invalid_bounds = [
+        {"night_interval_hours": 11},
+        {"night_interval_hours": 97},
+        {"monthly_night_max": 0},
+        {"monthly_night_max": 32},
+        {"daily_work_minutes_max": 239},
+        {"daily_work_minutes_max": 1441},
+        {"consecutive_night_max": 0},
+        {"consecutive_night_max": 8},
+        {"mentor_capacity": 0},
+        {"mentor_capacity": 6},
+    ]
+    for bad in invalid_bounds:
+        assert_problem(
+            nursing.put(
+                f"/rule-governance/scopes/tenant/{world.tenant}",
+                {"expected_version": 0, **bad},
+            ),
+            422,
+            "VALIDATION_FAILED",
+        )
+
+    # 3 hard safety switches can NEVER be added to ward_overridable_keys -> 422
+    for forbidden_key in (
+        "pregnancy_prohibition_enabled",
+        "independent_duty_check_enabled",
+        "emergency_tier2_tier3_enabled",
+        "unknown_switch_key",
+    ):
+        assert_problem(
+            nursing.put(
+                f"/rule-governance/scopes/tenant/{world.tenant}",
+                {"expected_version": 0, "ward_overridable_keys": [forbidden_key]},
+            ),
+            422,
+            "VALIDATION_FAILED",
+        )
+
+    # Valid boundary min values + all 4 hard switches -> 200
+    r_min = nursing.put(
+        f"/rule-governance/scopes/tenant/{world.tenant}",
+        {
+            "expected_version": 0,
+            "pregnancy_prohibition_enabled": False,
+            "independent_duty_check_enabled": False,
+            "department_load_balance_enabled": False,
+            "emergency_tier2_tier3_enabled": True,
+            "night_interval_hours": 12,
+            "monthly_night_max": 1,
+            "daily_work_minutes_max": 240,
+            "consecutive_night_max": 1,
+            "mentor_capacity": 1,
+        },
+    )
+    assert r_min.status_code == 200, r_min.text
+    assert r_min.json()["version"] == 1
+
+    # Stale expected_version -> 409 VERSION_CONFLICT
+    conflict = assert_problem(
+        nursing.put(
+            f"/rule-governance/scopes/tenant/{world.tenant}",
+            {"expected_version": 0, "night_interval_hours": 96},
+        ),
+        409,
+        "VERSION_CONFLICT",
+    )
+    assert conflict["current_version"] == 1
+
+    # Valid boundary max values -> 200
+    r_max = nursing.put(
+        f"/rule-governance/scopes/tenant/{world.tenant}",
+        {
+            "expected_version": 1,
+            "night_interval_hours": 96,
+            "monthly_night_max": 31,
+            "daily_work_minutes_max": 1440,
+            "consecutive_night_max": 7,
+            "mentor_capacity": 5,
+        },
+    )
+    assert r_max.status_code == 200, r_max.text
+    assert r_max.json()["version"] == 2
+    assert r_max.json()["values"]["night_interval_hours"] == 96
+    assert r_max.json()["values"]["mentor_capacity"] == 5
+
+
+def test_rule_governance_multi_campus_deterministic_inheritance_and_audit(
+    client: TestClient, owner: psycopg.Connection, world: World
+) -> None:
+    """AC-04: deterministic chain tenant -> other campuses -> primary campus -> dept -> ward."""
+    # Create two campuses with deterministic UUID ordering so primary campus has the SMALLER UUID.
+    # This proves department.campus_id wins over non-primary campuses regardless of UUID sort order.
+    c1 = admin.create_site(owner, world.tenant, "C_MAIN", "主院区")
+    c2 = admin.create_site(owner, world.tenant, "C_SUB", "东院区")
+    primary_campus, other_campus = (c1, c2) if c1 < c2 else (c2, c1)
+
+    dept = admin.create_department(
+        owner, world.tenant, "DEPT_CARDIO", "心内大科", campus_id=primary_campus
+    )
+    multi_ward = admin.create_ward(
+        owner,
+        world.tenant,
+        "W_MULTI",
+        "多院区病区",
+        site_ids=[primary_campus, other_campus],
+        department_id=dept,
+    )
+    nursing_id = admin.create_user(owner, world.tenant, "合成护理部", "nursing_dept")
+    nursing = Api(client, admin.issue_token(owner, nursing_id))
+
+    # 1. Tenant level
+    assert (
+        nursing.put(
+            f"/rule-governance/scopes/tenant/{world.tenant}",
+            {
+                "expected_version": 0,
+                "night_interval_hours": 36,
+                "monthly_night_max": 10,
+                "daily_work_minutes_max": 660,
+                "pregnancy_prohibition_enabled": False,
+                "ward_overridable_keys": ["night_interval_hours", "mentor_capacity"],
+            },
+        ).status_code
+        == 200
+    )
+
+    # 2. Non-primary campus (larger UUID): sets monthly_night_max=9 & consecutive_night_max=4,
+    #    does NOT pass ward_overridable_keys (must preserve tenant's whitelist).
+    assert (
+        nursing.put(
+            f"/rule-governance/scopes/campus/{other_campus}",
+            {
+                "expected_version": 0,
+                "monthly_night_max": 9,
+                "consecutive_night_max": 4,
+            },
+        ).status_code
+        == 200
+    )
+
+    # 3. Primary campus (smaller UUID, department.campus_id): sets monthly_night_max=7
+    assert (
+        nursing.put(
+            f"/rule-governance/scopes/campus/{primary_campus}",
+            {
+                "expected_version": 0,
+                "monthly_night_max": 7,
+            },
+        ).status_code
+        == 200
+    )
+
+    # 4. Department level: sets daily_work_minutes_max=600
+    assert (
+        nursing.put(
+            f"/rule-governance/scopes/department/{dept}",
+            {
+                "expected_version": 0,
+                "daily_work_minutes_max": 600,
+            },
+        ).status_code
+        == 200
+    )
+
+    # 5. Ward level: sets night_interval_hours=24
+    assert (
+        nursing.put(
+            f"/rule-governance/scopes/ward/{multi_ward}",
+            {
+                "expected_version": 0,
+                "night_interval_hours": 24,
+            },
+        ).status_code
+        == 200
+    )
+
+    # Verify effective resolution on multi_ward
+    eff_resp = nursing.get(f"/wards/{multi_ward}/rule-governance")
+    assert eff_resp.status_code == 200, eff_resp.text
+    body = eff_resp.json()
+    eff = body["effective"]
+
+    assert eff["night_interval_hours"]["value"] == 24
+    assert eff["night_interval_hours"]["source_level"] == "ward"
+    assert eff["night_interval_hours"]["source_scope_id"] == str(multi_ward)
+    assert eff["night_interval_hours"]["locked_for_ward"] is False
+
+    assert eff["daily_work_minutes_max"]["value"] == 600
+    assert eff["daily_work_minutes_max"]["source_level"] == "department"
+    assert eff["daily_work_minutes_max"]["source_scope_id"] == str(dept)
+    assert eff["daily_work_minutes_max"]["locked_for_ward"] is True
+
+    # Primary campus deterministically wins over other_campus (even when primary < other)
+    assert eff["monthly_night_max"]["value"] == 7
+    assert eff["monthly_night_max"]["source_level"] == "campus"
+    assert eff["monthly_night_max"]["source_scope_id"] == str(primary_campus)
+
+    assert eff["consecutive_night_max"]["value"] == 4
+    assert eff["consecutive_night_max"]["source_level"] == "campus"
+    assert eff["consecutive_night_max"]["source_scope_id"] == str(other_campus)
+
+    assert eff["pregnancy_prohibition_enabled"]["value"] is False
+    assert eff["pregnancy_prohibition_enabled"]["source_level"] == "tenant"
+    assert eff["pregnancy_prohibition_enabled"]["locked_for_ward"] is True
+
+    assert eff["independent_duty_check_enabled"]["value"] is True
+    assert eff["independent_duty_check_enabled"]["source_level"] == "default"
+    assert eff["independent_duty_check_enabled"]["source_scope_id"] is None
+
+    assert body["ward_overridable_keys"] == ["mentor_capacity", "night_interval_hours"]
+    assert body["ward_record_version"] == 1
+
+    # Clearing ward override (setting to null) falls back to tenant value
+    clear_resp = nursing.put(
+        f"/rule-governance/scopes/ward/{multi_ward}",
+        {"expected_version": 1, "night_interval_hours": None},
+    )
+    assert clear_resp.status_code == 200, clear_resp.text
+    after_clear = nursing.get(f"/wards/{multi_ward}/rule-governance").json()
+    assert after_clear["effective"]["night_interval_hours"]["value"] == 36
+    assert after_clear["effective"]["night_interval_hours"]["source_level"] == "tenant"
+
+    # Verify audit_event recorded for every write with before/after diff
+    audits = owner.execute(
+        "SELECT action, target_type, ward_id, detail FROM audit_event "
+        "WHERE tenant_id = %s AND action = 'rule_governance.upsert' ORDER BY id",
+        (world.tenant,),
+    ).fetchall()
+    assert len(audits) == 6
+    assert audits[-1][2] == multi_ward
+    assert audits[-1][3]["before"]["night_interval_hours"] == 24
+    assert audits[-1][3]["after"]["night_interval_hours"] is None
+
+
+def test_rule_governance_role_authorization_whitelist_and_nurse_redaction(
+    client: TestClient, owner: psycopg.Connection, world: World, head: Api, nurse: Api
+) -> None:
+    """AC-04: RBAC, head_nurse whitelist enforcement, nurse redaction, and cross-scope 403."""
+    roles = _seed_roles(owner, world)
+    nursing = Api(client, roles["nursing"][1])
+    dept_head = Api(client, roles["dept_head"][1])
+    spec = Api(client, roles["spec"][1])
+    foreign_nursing = Api(client, roles["foreign_nursing"][1])
+
+    # Nursing dept enables whitelist on tenant
+    assert (
+        nursing.put(
+            f"/rule-governance/scopes/tenant/{world.tenant}",
+            {
+                "expected_version": 0,
+                "night_interval_hours": 36,
+                "ward_overridable_keys": ["night_interval_hours", "mentor_capacity"],
+            },
+        ).status_code
+        == 200
+    )
+
+    # head_nurse sees can_edit_ward_governance=True and unlocked whitelisted keys
+    head_view = head.get(f"/wards/{world.ward}/rule-governance")
+    assert head_view.status_code == 200, head_view.text
+    hv = head_view.json()
+    assert hv["can_edit_ward_governance"] is True
+    assert hv["effective"]["night_interval_hours"]["locked_for_ward"] is False
+    assert hv["effective"]["mentor_capacity"]["locked_for_ward"] is False
+    assert hv["effective"]["monthly_night_max"]["locked_for_ward"] is True
+    assert hv["effective"]["pregnancy_prohibition_enabled"]["locked_for_ward"] is True
+
+    # head_nurse can update whitelisted keys on own ward
+    hn_ok = head.put(
+        f"/rule-governance/scopes/ward/{world.ward}",
+        {"expected_version": 0, "night_interval_hours": 24, "mentor_capacity": 3},
+    )
+    assert hn_ok.status_code == 200, hn_ok.text
+    assert hn_ok.json()["version"] == 1
+    assert hn_ok.json()["values"]["night_interval_hours"] == 24
+    assert hn_ok.json()["values"]["mentor_capacity"] == 3
+
+    # head_nurse audit_event recorded with ward_id = world.ward
+    hn_audit = owner.execute(
+        "SELECT ward_id, detail FROM audit_event "
+        "WHERE tenant_id = %s AND actor_user_id = %s AND action = 'rule_governance.upsert'",
+        (world.tenant, world.head_nurse),
+    ).fetchall()
+    assert len(hn_audit) == 1
+    assert hn_audit[0][0] == world.ward
+
+    # head_nurse rejected with 403 GOVERNANCE_SWITCH_LOCKED on non-whitelisted key
+    locked_err = assert_problem(
+        head.put(
+            f"/rule-governance/scopes/ward/{world.ward}",
+            {"expected_version": 1, "monthly_night_max": 6, "pregnancy_prohibition_enabled": False},
+        ),
+        403,
+        "GOVERNANCE_SWITCH_LOCKED",
+    )
+    assert sorted(e["path"] for e in locked_err["errors"]) == [
+        "monthly_night_max",
+        "pregnancy_prohibition_enabled",
+    ]
+
+    # head_nurse cannot modify ward_overridable_keys -> 403 ROLE_FORBIDDEN
+    assert_problem(
+        head.put(
+            f"/rule-governance/scopes/ward/{world.ward}",
+            {"expected_version": 1, "ward_overridable_keys": ["monthly_night_max"]},
+        ),
+        403,
+        "ROLE_FORBIDDEN",
+    )
+
+    # head_nurse cannot write tenant/department/campus -> 403 ROLE_FORBIDDEN
+    assert_problem(
+        head.put(
+            f"/rule-governance/scopes/tenant/{world.tenant}",
+            {"expected_version": 1, "night_interval_hours": 24},
+        ),
+        403,
+        "ROLE_FORBIDDEN",
+    )
+
+    # head_nurse cannot write or read sibling_ward -> 403 ORG_SCOPE_FORBIDDEN
+    assert_problem(
+        head.put(
+            f"/rule-governance/scopes/ward/{world.sibling_ward}",
+            {"expected_version": 0, "night_interval_hours": 24},
+        ),
+        403,
+        "ORG_SCOPE_FORBIDDEN",
+    )
+    assert_problem(
+        head.get(f"/rule-governance/scopes/ward/{world.sibling_ward}"),
+        403,
+        "ORG_SCOPE_FORBIDDEN",
+    )
+
+    # scheduler_specialist, dept_head_nurse, nurse all rejected on PUT -> 403 ROLE_FORBIDDEN
+    for forbidden_actor in (spec, dept_head, nurse):
+        assert_problem(
+            forbidden_actor.put(
+                f"/rule-governance/scopes/ward/{world.ward}",
+                {"expected_version": 1, "night_interval_hours": 30},
+            ),
+            403,
+            "ROLE_FORBIDDEN",
+        )
+
+    # nurse read redaction: only scalar effective + soft_objective_order
+    nurse_view = nurse.get(f"/wards/{world.ward}/rule-governance")
+    assert nurse_view.status_code == 200, nurse_view.text
+    nv = nurse_view.json()
+    assert set(nv.keys()) == {"effective", "soft_objective_order"}
+    assert nv["effective"]["night_interval_hours"] == 24
+    assert nv["effective"]["mentor_capacity"] == 3
+    assert nv["effective"]["pregnancy_prohibition_enabled"] is True
+    assert "ward_overridable_keys" not in nv
+    assert "ward_record_version" not in nv
+    assert "can_edit_ward_governance" not in nv
+
+    # nurse cross-ward -> 403 WARD_FORBIDDEN; nurse scope endpoint -> 403 ROLE_FORBIDDEN
+    assert_problem(
+        nurse.get(f"/wards/{world.sibling_ward}/rule-governance"),
+        403,
+        "WARD_FORBIDDEN",
+    )
+    assert_problem(
+        nurse.get(f"/rule-governance/scopes/ward/{world.ward}"),
+        403,
+        "ROLE_FORBIDDEN",
+    )
+    assert_problem(
+        nurse.get(f"/rule-governance/scopes/tenant/{world.tenant}"),
+        403,
+        "ROLE_FORBIDDEN",
+    )
+
+    # Cross-tenant isolation: foreign_nursing cannot read or write world.tenant / world.ward
+    assert_problem(
+        foreign_nursing.get(f"/rule-governance/scopes/tenant/{world.tenant}"),
+        403,
+        "ORG_SCOPE_FORBIDDEN",
+    )
+    assert_problem(
+        foreign_nursing.put(
+            f"/rule-governance/scopes/ward/{world.ward}",
+            {"expected_version": 1, "night_interval_hours": 20},
+        ),
+        403,
+        "ORG_SCOPE_FORBIDDEN",
+    )
