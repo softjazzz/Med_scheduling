@@ -1,0 +1,173 @@
+{
+  "schema_version": "s30-icu52-scale-observation/v1",
+  "generated_at": "2026-11-25T16:20:54+00:00",
+  "data_source": "dev_synthetic_assumption",
+  "data_source_note": "合成开发夹具（dev_synthetic_assumption），仅用于 S30 2B 完整日期约束规模观测，非院方验收输入或正式性能签收基线。",
+  "dependencies": {
+    "ortools": "9.15.6755",
+    "pydantic": "2.13.5",
+    "python": "3.12.15"
+  },
+  "machine": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "cpu_count": 18
+  },
+  "solver_options": {
+    "workers": 8,
+    "seed": 0,
+    "time_limit_s": 30.0
+  },
+  "scenario_id": "icu52_14d_s30_scale_fixture",
+  "title": "52-nurse x 14-day ICU full-S30 (2B) synthetic dev scale fixture (ICU-A 26 + ICU-B 26, per-ward pools)",
+  "evaluation_only": false,
+  "scenario_sha256": "sha256:951c491b8f7ba16240812b7d2739a3d41a30779438756360c577536332cdd204",
+  "problem_fingerprint": "sha256:f5f05be6fe68aa3f5955586b48d5cd6804cbaf3b613c7e364b58c8d254f44102",
+  "staff_count": 52,
+  "horizon_days": 14,
+  "provenance": {
+    "overall_source": "dev_synthetic_assumption",
+    "prd_refs": [
+      "PRD-17.1",
+      "PRD-17.2",
+      "PRD-17.3",
+      "PRD-17.4",
+      "PRD-17.8",
+      "PRD-17.9"
+    ],
+    "field_sources": {
+      "organization": {
+        "source_kind": "dev_synthetic_assumption",
+        "note": "Synthetic dev fixture: 52 nurses (ICU-A 26 + ICU-B 26) x 14 days, per-ward pools"
+      },
+      "s30_2b_constraints": {
+        "source_kind": "dev_synthetic_assumption",
+        "note": "Full S30 2B rule set: timeline overlap, Route A oncall, intern coverage exclusion, T08 mentor 1:2 capacity, date-ranged T03, daily 720m cap, 48h night interval, and natural-month external night cap with dedup"
+      },
+      "joint_cross_ward_solve": {
+        "source_kind": "pending_hospital_input",
+        "note": "Cross-ward floating and joint multi-ward optimization deferred to slice 3A"
+      },
+      "department_total_floor": {
+        "source_kind": "pending_hospital_input",
+        "note": "Department-wide minimum headcount floor deferred to slice 3A"
+      },
+      "timing_boundary": {
+        "source_kind": "pending_hospital_input",
+        "note": "Synthetic dev scale observation only; not hospital acceptance sign-off"
+      }
+    },
+    "implemented_in_engine": [
+      "T01_one_primary_state",
+      "T02_ward_coverage",
+      "T03_eligibility",
+      "T04_availability",
+      "T05_min_rest_and_sequence",
+      "T06_rolling_work_and_rest",
+      "T10_fairness_with_ledgers",
+      "route_a_oncall_slots_and_cross_midnight_overlap",
+      "T02_intern_coverage_exclusion",
+      "T03_date_ranged_eligibility_and_oncall",
+      "T05_exact_48h_night_interval",
+      "T06_daily_work_minutes_cap",
+      "T06_cross_month_effective_night_cap",
+      "T08_mentor_1_to_2_capacity"
+    ],
+    "deferred_to_slices": {
+      "weekly_three_state_approval": "2C",
+      "joint_cross_ward_solve": "3A",
+      "department_total_floor": "3A",
+      "two_week_split_approval": "3B"
+    }
+  },
+  "implemented_in_engine": [
+    "T01_one_primary_state",
+    "T02_ward_coverage",
+    "T03_eligibility",
+    "T04_availability",
+    "T05_min_rest_and_sequence",
+    "T06_rolling_work_and_rest",
+    "T10_fairness_with_ledgers",
+    "route_a_oncall_slots_and_cross_midnight_overlap",
+    "T02_intern_coverage_exclusion",
+    "T03_date_ranged_eligibility_and_oncall",
+    "T05_exact_48h_night_interval",
+    "T06_daily_work_minutes_cap",
+    "T06_cross_month_effective_night_cap",
+    "T08_mentor_1_to_2_capacity"
+  ],
+  "deferred_to_slices": {
+    "weekly_three_state_approval": "2C",
+    "joint_cross_ward_solve": "3A",
+    "department_total_floor": "3A",
+    "two_week_split_approval": "3B"
+  },
+  "timing_points_s": {
+    "parse_and_validate_s": 0.001318,
+    "model_compile_s": 0.25,
+    "first_feasible_wall_s": 1.524103,
+    "solver_wall_s": 2.073749,
+    "diagnose_wall_s": 0.0,
+    "independent_check_s": 0.020737,
+    "end_to_end_wall_s": 2.630391
+  },
+  "model_size": {
+    "assignment_variables": 4966,
+    "oncall_variables": 1064,
+    "model_variables_total": 6803,
+    "model_boolean_variables": 6758,
+    "model_integer_variables": 45,
+    "model_constraints_total": 15585,
+    "template_deltas": [
+      {
+        "template": "T02",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 228
+      },
+      {
+        "template": "T03",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 0
+      },
+      {
+        "template": "T05",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 7330
+      },
+      {
+        "template": "T06",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 926
+      },
+      {
+        "template": "T08",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 56
+      },
+      {
+        "template": "T10",
+        "model_variables_total": 45,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 45,
+        "model_constraints_total": 45
+      }
+    ]
+  },
+  "status": "optimal",
+  "publishable": true,
+  "independent_hard_violations": 0,
+  "witness_hard_violations": null,
+  "diagnosis_summary": null,
+  "diagnosis_gap_count": 0,
+  "diagnosis_conflict_verified": null
+}
