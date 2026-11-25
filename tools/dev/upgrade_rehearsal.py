@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0014", version == [{"version_num": "0014"}])
+        self.check("upgraded_to_0015", version == [{"version_num": "0015"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0014"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0015"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -438,29 +438,44 @@ class Rehearsal:
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
 
+        db = "rehearsal_down_0015"
+        self.restore(maintained, db)
+        down_0015_ok = (
+            self.downgrade(db, "0014")
+            and self.rows(db, "SELECT version_num FROM alembic_version")
+            == [{"version_num": "0014"}]
+            and not self.rows(
+                db,
+                "SELECT proname FROM pg_proc WHERE proname IN "
+                "('effective_ward_restriction_windows', 'published_external_night_assignments')",
+            )
+        )
+        self.check("downgrade_0015_to_0014_lossless", down_0015_ok)
+
         db = "rehearsal_down_0014"
         self.restore(maintained, db)
-        tmpl_id, gov_id = uuid.uuid4(), uuid.uuid4()
-        with self.connect(db) as conn:
-            conn.execute(
-                "INSERT INTO hospital_shift_template "
-                "(id, tenant_id, code, display_name, state, paid_minutes) "
-                "VALUES (%s, %s, 'TMPL_REHEARSAL', '合成演练模板', 'work', 480)",
-                (tmpl_id, t),
+        if self.downgrade(db, "0014"):
+            tmpl_id, gov_id = uuid.uuid4(), uuid.uuid4()
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO hospital_shift_template "
+                    "(id, tenant_id, code, display_name, state, paid_minutes) "
+                    "VALUES (%s, %s, 'TMPL_REHEARSAL', '合成演练模板', 'work', 480)",
+                    (tmpl_id, t),
+                )
+                conn.execute(
+                    "INSERT INTO rule_governance_switch "
+                    "(id, tenant_id, scope_level, scope_id, night_interval_hours) "
+                    "VALUES (%s, %s, 'tenant', %s, 48)",
+                    (gov_id, t, t),
+                )
+            self.refused(
+                db,
+                "0014->0013",
+                "0013",
+                "SELECT h.id AS tmpl_id, g.id AS gov_id "
+                "FROM hospital_shift_template h, rule_governance_switch g",
             )
-            conn.execute(
-                "INSERT INTO rule_governance_switch "
-                "(id, tenant_id, scope_level, scope_id, night_interval_hours) "
-                "VALUES (%s, %s, 'tenant', %s, 48)",
-                (gov_id, t, t),
-            )
-        self.refused(
-            db,
-            "0014->0013",
-            "0013",
-            "SELECT h.id AS tmpl_id, g.id AS gov_id "
-            "FROM hospital_shift_template h, rule_governance_switch g",
-        )
 
         db = "rehearsal_down_0013"
         self.restore(maintained, db)

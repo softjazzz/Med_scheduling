@@ -15,6 +15,11 @@ STRUCTURAL_REASONS = {
     "staff.employment_window": "不在册",
     "staff.long_absence": "长期不可用",
     "fixed": "已锁定为其他班次",
+    "route_a.overlap": "班次时段存在物理重叠",
+    "route_a.whitelist": "同日岗位组合不符合白名单",
+    "route_a.emergency_required": "同日二值与三值需开启应急开关",
+    "route_a.oncall_not_rest": "听班不可与休息班同日叠加",
+    "route_a.placeholder_without_oncall": "仅听班占位缺少有效听班安排",
 }
 MAX_SUGGESTIONS = 3
 

@@ -202,7 +202,7 @@ def test_legacy_records_need_maintenance_and_unclassified_copies_stay_blocked(
             "status_code, body) VALUES (%s, %s, %s, 'h', 200, '{}')",
             (db.tenant, db.user, marker),
         )
-    migrate.upgrade(db.url, "0014")
+    migrate.upgrade(db.url, "0015")
     with psycopg.connect(db.dsn) as conn:
         before = conn.execute("SELECT row_to_json(r) FROM rule_set_version r").fetchall()
     result, report, text = _resume(db, tmp_path, {"current": os.urandom(32)}, "legacy")
@@ -281,7 +281,7 @@ def test_preview_and_dispatch_envelopes_need_every_key_they_were_sealed_with(
     upgrade_database: UpgradeDatabase, tmp_path: Path, keep_old_key: bool
 ) -> None:
     db = upgrade_database
-    migrate.upgrade(db.url, "0014")
+    migrate.upgrade(db.url, "0015")
     old, current = os.urandom(32), os.urandom(32)
     sealed_old = PrivacyCipher(active_key_id="old", keys={"old": old})
     sealed_current = PrivacyCipher(active_key_id="current", keys={"current": current})
@@ -304,7 +304,7 @@ def test_a_tampered_preview_blocks_resume(
     upgrade_database: UpgradeDatabase, tmp_path: Path
 ) -> None:
     db = upgrade_database
-    migrate.upgrade(db.url, "0014")
+    migrate.upgrade(db.url, "0015")
     key = os.urandom(32)
     _seed_preview(
         db, PrivacyCipher(active_key_id="k", keys={"k": key}), _seed_session(db), tamper=True
@@ -319,7 +319,7 @@ def test_an_unconfirmed_dispatch_requires_recovery_and_legacy_sessions_are_only_
     upgrade_database: UpgradeDatabase, tmp_path: Path
 ) -> None:
     db = upgrade_database
-    migrate.upgrade(db.url, "0014")
+    migrate.upgrade(db.url, "0015")
     key = os.urandom(32)
     preview = _seed_preview(
         db, PrivacyCipher(active_key_id="k", keys={"k": key}), _seed_session(db), dispatched=True
@@ -346,7 +346,7 @@ def test_rule_envelopes_sealed_with_a_historical_key_need_that_key(
     upgrade_database: UpgradeDatabase, tmp_path: Path, keep_old_key: bool
 ) -> None:
     db = upgrade_database
-    migrate.upgrade(db.url, "0014")
+    migrate.upgrade(db.url, "0015")
     old, current = os.urandom(32), os.urandom(32)
     with connect_dicts(
         db.dsn, privacy=PrivacyCipher(active_key_id="old", keys={"old": old})
@@ -419,7 +419,7 @@ def test_before_upgrade_reports_structure_ready_without_resuming_or_writing(
         assert conn.execute("SELECT count(*) FROM audit_event").fetchone() == (0,)
 
 
-@pytest.mark.parametrize("revision", ["0007", "0011", "0012", "0013", "0014"])
+@pytest.mark.parametrize("revision", ["0007", "0011", "0012", "0013", "0014", "0015"])
 def test_resume_requires_the_current_schema_and_verified_storage(
     upgrade_database: UpgradeDatabase, tmp_path, revision: str
 ) -> None:
@@ -429,11 +429,11 @@ def test_resume_requires_the_current_schema_and_verified_storage(
     result = preflight(db, "before-resume", path)
     assert path.exists(), (result.stdout, result.stderr)
     report = json.loads(path.read_text(encoding="utf-8"))
-    assert result.returncode == (0 if revision == "0014" else 2)
-    assert report["can_resume"] is (revision == "0014")
+    assert result.returncode == (0 if revision == "0015" else 2)
+    assert report["can_resume"] is (revision == "0015")
     assert report["can_upgrade"] is False
-    assert report["privacy_checked"] is (revision == "0014")
-    if revision != "0014":
+    assert report["privacy_checked"] is (revision == "0015")
+    if revision != "0015":
         assert "PREFLIGHT_SCHEMA_UPGRADE_REQUIRED" in report["blockers"]
     with psycopg.connect(db.dsn) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == (revision,)

@@ -224,6 +224,7 @@ def resolve_effective_governance(
         "effective": effective,
         "ward_overridable_keys": overridable,
         "ward_record_version": int(ward_row["version"]) if ward_row is not None else 0,
+        "has_configured_row": bool(rows_by_key),
         "soft_objective_order": soft_objective_order_list(),
     }
 

@@ -22,6 +22,8 @@ SHIFT_COLUMNS = (
     "template_id, template_version, sort_order, version, archived_at"
 )
 NON_PERF_TAGS = frozenset({"off", "leave", "training", "public_holiday"})
+NON_COVERAGE_LABELS = frozenset({"intern", "trainee", "实习生", "进修生"})
+NON_INDEPENDENT_LABELS = NON_COVERAGE_LABELS | frozenset({"no_night"})
 _MMDD_RE = re.compile(r"^(\d{2})-(\d{2})$")
 
 
@@ -165,6 +167,8 @@ def engine_staff(row: dict) -> dict[str, Any]:
         member["employment_end"] = _iso(row["employment_end"])
     if row["target_minutes"] is not None:
         member["params"] = {"target_minutes": row["target_minutes"]}
+    if set(row["labels"]) & NON_COVERAGE_LABELS:
+        member["counts_for_coverage"] = False
     return member
 
 

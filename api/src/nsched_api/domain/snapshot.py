@@ -7,6 +7,8 @@ codes go in: no names, employee numbers or leave reasons (AC-04).
 
 from __future__ import annotations
 
+import calendar
+import math
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -17,9 +19,17 @@ from nsched_engine.problem.validate import MAX_HISTORY_DAYS
 from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
 
 from nsched_api.db import Conn
-from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
+from nsched_api.domain.config import (
+    NON_COVERAGE_LABELS,
+    NON_INDEPENDENT_LABELS,
+    engine_shift,
+    engine_staff,
+    load_shift_types,
+    load_staff,
+)
 from nsched_api.domain.ledgers import balances, definitions, engine_key
 from nsched_api.domain.rosters import cells_to_roster, load_head_cells
+from nsched_api.domain.rule_governance import resolve_effective_governance
 from nsched_api.domain.rule_memory import for_period
 from nsched_api.domain.rules import head_entries
 
@@ -32,6 +42,7 @@ class Snapshot:
     requests_version: int
     # Rules applied to the whole period although valid for part of it (S05-Q11).
     notices: list[dict[str, Any]] = field(default_factory=list)
+    governance_effective: dict[str, bool | int] = field(default_factory=dict)
 
 
 def request_rules(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -133,6 +144,70 @@ def history_tail(
     ]
 
 
+def _normalize_external_segments(raw: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return out
+    for seg in raw:
+        if not isinstance(seg, dict) or "start" not in seg or "end" not in seg:
+            continue
+        item: dict[str, Any] = {"start": str(seg["start"]), "end": str(seg["end"])}
+        if seg.get("day_offset") is not None:
+            item["day_offset"] = int(seg["day_offset"])
+        out.append(item)
+    return out
+
+
+def _external_published_nights(
+    conn: Conn,
+    ward_id: uuid.UUID,
+    period: dict[str, Any],
+    codes: set[str],
+    night_interval_hours: int,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    margin_days = math.ceil(night_interval_hours / 24) + 2
+    start_d: date = period["start_date"]
+    end_d: date = period["end_date"]
+    first_month_start = start_d.replace(day=1)
+    last_month_end = date(end_d.year, end_d.month, calendar.monthrange(end_d.year, end_d.month)[1])
+    range_start = min(first_month_start, start_d - timedelta(days=margin_days))
+    range_end = max(last_month_end, end_d + timedelta(days=margin_days))
+    rows = conn.execute(
+        """
+        SELECT staff_code, assignment_id, work_date, shift_code, slot, segments,
+               source_ward_id, source_period_id, source_version
+          FROM published_external_night_assignments(%s, %s, %s)
+        """,
+        (ward_id, range_start, range_end),
+    ).fetchall()
+    period_id_str = str(period["id"])
+    external: list[dict[str, Any]] = []
+    replaced: set[str] = set()
+    for row in rows:
+        staff_code = str(row["staff_code"])
+        if staff_code not in codes:
+            continue
+        aid = str(row["assignment_id"])
+        source_pid = str(row["source_period_id"]) if row["source_period_id"] is not None else None
+        entry: dict[str, Any] = {
+            "assignment_id": aid,
+            "staff_id": staff_code,
+            "date": row["work_date"].isoformat(),
+            "shift_code": str(row["shift_code"]),
+            "slot": str(row["slot"] or "primary"),
+            "segments": _normalize_external_segments(row["segments"]),
+            "source_version": int(row["source_version"] or 1),
+        }
+        if row["source_ward_id"] is not None:
+            entry["source_ward_id"] = str(row["source_ward_id"])
+        if source_pid is not None:
+            entry["source_period_id"] = source_pid
+            if source_pid == period_id_str:
+                replaced.add(aid)
+        external.append(entry)
+    return external, sorted(replaced)
+
+
 def build(
     conn: Conn,
     ward_id: uuid.UUID,
@@ -140,12 +215,14 @@ def build(
     fixed: list[dict[str, Any]] | None = None,
     baseline: list[dict[str, Any]] | None = None,
     extra_rules: list[dict[str, Any]] | None = None,
+    *,
+    apply_default_governance: bool = False,
 ) -> Snapshot:
     """``fixed``: locked or published cells (S08, S10) as engine ``Fixed`` entries;
     ``baseline`` and ``extra_rules`` serve gap repair (S10). Cells of people or shift
     types no longer in the configuration are left out."""
     ward = conn.execute(
-        "SELECT timezone, config_version FROM ward WHERE id = %s", (ward_id,)
+        "SELECT tenant_id, timezone, config_version FROM ward WHERE id = %s", (ward_id,)
     ).fetchone()
     assert ward is not None
     shifts = load_shift_types(conn, ward_id)
@@ -170,9 +247,194 @@ def build(
     rules += site_rules(staff, shifts) + request_rules(requests) + list(extra_rules or [])
     codes = {s["code"] for s in staff}
     shift_codes = {s["code"] for s in shifts}
+    engine_shifts = [engine_shift(s, on_date=period["start_date"]) for s in shifts]
+
+    gov = resolve_effective_governance(conn, ward["tenant_id"], ward_id)
+    gov_values: dict[str, bool | int] = {k: item["value"] for k, item in gov["effective"].items()}
+    has_gov_config = bool(gov["has_configured_row"]) or apply_default_governance
+
+    night_codes = sorted(
+        {s["code"] for s in shifts if s.get("is_night") or "night" in (s.get("tags") or ())}
+    )
+    work_codes = sorted({s["code"] for s in shifts if s.get("state") == "work"})
+    high_risk_codes = {s["code"] for s in shifts if "high_risk" in (s.get("tags") or ())}
+    tier2_codes = {es["code"] for es in engine_shifts if es.get("slot") == "oncall_tier2"}
+    tier3_codes = {es["code"] for es in engine_shifts if es.get("slot") == "oncall_tier3"}
+    pregnancy_banned = sorted(set(night_codes) | tier2_codes | high_risk_codes)
+    independent_banned = sorted(set(night_codes) | tier2_codes | tier3_codes)
+
+    restricted_staff: set[str] = set()
+    if gov_values["pregnancy_prohibition_enabled"] and pregnancy_banned:
+        restriction_rows = conn.execute(
+            """
+            SELECT staff_code, start_date, end_date
+              FROM effective_ward_restriction_windows(%s, %s, %s)
+            """,
+            (ward_id, period["start_date"], period["end_date"]),
+        ).fetchall()
+        per_staff_idx: dict[str, int] = {}
+        for rrow in restriction_rows:
+            scode = str(rrow["staff_code"])
+            if scode not in codes:
+                continue
+            restricted_staff.add(scode)
+            idx = per_staff_idx.get(scode, 0) + 1
+            per_staff_idx[scode] = idx
+            rules.append(
+                {
+                    "id": f"gov-restrict-{scode[:44]}-{idx}",
+                    "template": "T03",
+                    "priority": "hard",
+                    "business_label": "受限班次禁排",
+                    "params": {
+                        "staff": {"ids": [scode]},
+                        "shifts": {"codes": pregnancy_banned},
+                        "mode": "deny",
+                        "ranges": [
+                            {
+                                "start": rrow["start_date"].isoformat(),
+                                "end": rrow["end_date"].isoformat(),
+                            }
+                        ],
+                    },
+                }
+            )
+
+    if gov_values["independent_duty_check_enabled"] and independent_banned:
+        non_independent = sorted(
+            s["code"] for s in staff if set(s["labels"]) & NON_INDEPENDENT_LABELS
+        )
+        if non_independent:
+            rules.append(
+                {
+                    "id": "gov-independent-duty",
+                    "template": "T03",
+                    "priority": "hard",
+                    "business_label": "无独立值班资质禁排夜班及听班",
+                    "params": {
+                        "staff": {"ids": non_independent},
+                        "shifts": {"codes": independent_banned},
+                        "mode": "deny",
+                    },
+                }
+            )
+
+    intern_codes = sorted(s["code"] for s in staff if set(s["labels"]) & NON_COVERAGE_LABELS)
+    if intern_codes and work_codes:
+        intern_set = set(intern_codes)
+        mentor_codes = sorted(
+            s["code"] for s in staff if s.get("mentor_qualified") and s["code"] not in intern_set
+        )
+        mentor_cap = int(gov_values["mentor_capacity"])
+        rules.append(
+            {
+                "id": "gov-mentor-capacity",
+                "template": "T08",
+                "priority": "hard",
+                "business_label": f"带教容量（1师最多带{mentor_cap}名实习生）",
+                "allow_empty": True,
+                "params": {
+                    "staff_a": {"ids": intern_codes},
+                    "staff_b": {"ids": mentor_codes},
+                    "shifts": {"codes": work_codes},
+                    "mode": "mentor",
+                    "max_mentees_per_mentor": mentor_cap,
+                },
+            }
+        )
+
+    external_nights: list[dict[str, Any]] = []
+    replaced_ids: list[str] = []
+    if has_gov_config:
+        if night_codes:
+            night_interval = int(gov_values["night_interval_hours"])
+            monthly_max = int(gov_values["monthly_night_max"])
+            consec_max = int(gov_values["consecutive_night_max"])
+            rules.append(
+                {
+                    "id": "gov-night-interval",
+                    "template": "T05",
+                    "priority": "hard",
+                    "business_label": f"夜班间隔不少于{night_interval}小时",
+                    "params": {
+                        "kind": "min_shift_interval",
+                        "shifts": {"codes": night_codes},
+                        "min_interval_hours": night_interval,
+                    },
+                }
+            )
+            rules.append(
+                {
+                    "id": "gov-monthly-night-max",
+                    "template": "T06",
+                    "priority": "hard",
+                    "business_label": f"自然月有效夜班上限（{monthly_max}个）",
+                    "params": {
+                        "basis": "shifts",
+                        "shifts": {"codes": night_codes},
+                        "window": "month",
+                        "max": monthly_max,
+                        "include_external_published_nights": True,
+                    },
+                }
+            )
+            rules.append(
+                {
+                    "id": "gov-consecutive-night-max",
+                    "template": "T07",
+                    "priority": "hard",
+                    "business_label": f"连续夜班上限（{consec_max}天）",
+                    "params": {
+                        "shifts": {"codes": night_codes},
+                        "max_run": consec_max,
+                    },
+                }
+            )
+            external_nights, replaced_ids = _external_published_nights(
+                conn, ward_id, period, codes, night_interval
+            )
+        if work_codes:
+            daily_max = int(gov_values["daily_work_minutes_max"])
+            rules.append(
+                {
+                    "id": "gov-daily-work-max",
+                    "template": "T06",
+                    "priority": "hard",
+                    "business_label": f"单日工时上限（{daily_max}分钟）",
+                    "params": {
+                        "basis": "minutes",
+                        "window": "day",
+                        "max": daily_max,
+                    },
+                }
+            )
+    elif restricted_staff and work_codes:
+        daily_max = int(gov_values["daily_work_minutes_max"])
+        rules.append(
+            {
+                "id": "gov-daily-work-max",
+                "template": "T06",
+                "priority": "hard",
+                "business_label": f"受限人员单日工时上限（{daily_max}分钟）",
+                "params": {
+                    "staff": {"ids": sorted(restricted_staff)},
+                    "basis": "minutes",
+                    "window": "day",
+                    "max": daily_max,
+                },
+            }
+        )
 
     def known(cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [c for c in cells if c["staff_id"] in codes and c["shift_code"] in shift_codes]
+
+    history: dict[str, Any] = {
+        "tail": history_tail(conn, ward_id, period["start_date"], codes, shift_codes)
+    }
+    if external_nights:
+        history["external_published_nights"] = external_nights
+    if replaced_ids:
+        history["replaced_assignment_ids"] = replaced_ids
 
     problem: dict[str, Any] = {
         "schema_version": "nsched-problem/v1",
@@ -182,15 +444,16 @@ def build(
             "timezone": ward["timezone"],
             "holidays": sorted(d.isoformat() for d in period["holidays"]),
         },
-        "shift_types": [engine_shift(s, on_date=period["start_date"]) for s in shifts],
+        "shift_types": engine_shifts,
         "staff": [engine_staff(s) for s in staff],
         "rules": rules,
-        "history": {
-            "tail": history_tail(
-                conn, ward_id, period["start_date"], codes, {s["code"] for s in shifts}
-            )
-        },
+        "history": history,
     }
+    if bool(gov_values["emergency_tier2_tier3_enabled"]):
+        problem["emergency_allow_tier2_tier3"] = True
+    if has_gov_config:
+        problem["enforce_segment_overlap"] = True
+
     ledger_defs, _conflicts = definitions(rules)
     if ledger_defs:
         found = balances(conn, ward_id, period["start_date"], ledger_defs, codes)
@@ -204,5 +467,10 @@ def build(
     if baseline:
         problem["baseline"] = known(baseline)
     return Snapshot(
-        problem, rule_set_version, ward["config_version"], period["requests_version"], notices
+        problem,
+        rule_set_version,
+        ward["config_version"],
+        period["requests_version"],
+        notices,
+        governance_effective=gov_values,
     )
