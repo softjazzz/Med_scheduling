@@ -62,6 +62,7 @@ class EligibilityParams(EngineModel):
     staff: StaffSelector
     shifts: ShiftSelector
     mode: Literal["deny", "only"] = "deny"
+    ranges: Annotated[tuple[DateRange, ...], Field(min_length=1)] | None = None
 
     def selectors(self) -> Iterator[tuple[str, Selector]]:
         yield "staff", self.staff
@@ -121,8 +122,22 @@ class TransitionSequence(EngineModel):
             yield f"steps[{i}]", step
 
 
+class TransitionMinShiftInterval(EngineModel):
+    """T05: any two selected shifts must be separated by at least ``min_interval_hours``."""
+
+    kind: Literal["min_shift_interval"]
+    staff: StaffSelector = StaffSelector()
+    shifts: ShiftSelector
+    min_interval_hours: int = Field(ge=1, le=96)
+
+    def selectors(self) -> Iterator[tuple[str, Selector]]:
+        yield "staff", self.staff
+        yield "shifts", self.shifts
+
+
 TransitionParams = Annotated[
-    TransitionForbid | TransitionMinRest | TransitionSequence, Field(discriminator="kind")
+    TransitionForbid | TransitionMinRest | TransitionSequence | TransitionMinShiftInterval,
+    Field(discriminator="kind"),
 ]
 
 
@@ -142,10 +157,11 @@ class CounterParams(EngineModel):
     staff: StaffSelector = StaffSelector()
     basis: Literal["shifts", "work_days", "rest_days", "minutes"] = "shifts"
     shifts: ShiftSelector | None = None
-    window: Literal["rolling", "week", "month", "horizon"]
+    window: Literal["day", "rolling", "week", "month", "horizon"]
     window_days: int | None = Field(default=None, ge=2, le=62)
     min: int | None = Field(default=None, ge=0, le=MAX_WINDOW_MINUTES)
     max: int | None = Field(default=None, ge=0, le=MAX_WINDOW_MINUTES)
+    include_external_published_nights: bool = False
 
     @model_validator(mode="after")
     def _consistency(self) -> Self:
@@ -158,6 +174,12 @@ class CounterParams(EngineModel):
             raise _out_of_range("shifts is only allowed when basis is 'shifts' or 'minutes'")
         if (self.window == "rolling") != (self.window_days is not None):
             raise _out_of_range("window_days is required exactly when window is 'rolling'")
+        if self.include_external_published_nights and not (
+            self.basis == "shifts" and self.window == "month"
+        ):
+            raise _out_of_range(
+                "include_external_published_nights requires basis='shifts' and window='month'"
+            )
         return self
 
     def selectors(self) -> Iterator[tuple[str, Selector]]:
@@ -200,6 +222,13 @@ class PairingParams(EngineModel):
     shifts: ShiftSelector
     dates: DateSelector = DateSelector()
     mode: Literal["apart", "together", "mentor"]
+    max_mentees_per_mentor: int | None = Field(default=None, ge=1, le=5)
+
+    @model_validator(mode="after")
+    def _mentor_capacity_mode(self) -> Self:
+        if self.max_mentees_per_mentor is not None and self.mode != "mentor":
+            raise _out_of_range("max_mentees_per_mentor is only allowed when mode is 'mentor'")
+        return self
 
     def selectors(self) -> Iterator[tuple[str, Selector]]:
         yield "staff_a", self.staff_a
@@ -305,6 +334,7 @@ TemplateParams = (
     | TransitionForbid
     | TransitionMinRest
     | TransitionSequence
+    | TransitionMinShiftInterval
     | CounterParams
     | RunLengthParams
     | PairingParams
@@ -336,7 +366,12 @@ RAW_SELECTOR_FIELDS: dict[str, dict[str, type[EngineModel]]] = {
     "T02": {"staff": StaffSelector, "shifts": ShiftSelector, "dates": DateSelector},
     "T03": {"staff": StaffSelector, "shifts": ShiftSelector},
     "T04": {"staff": StaffSelector},
-    "T05": {"staff": StaffSelector, "from_shifts": ShiftSelector, "to_shifts": ShiftSelector},
+    "T05": {
+        "staff": StaffSelector,
+        "from_shifts": ShiftSelector,
+        "to_shifts": ShiftSelector,
+        "shifts": ShiftSelector,
+    },
     "T06": {"staff": StaffSelector, "shifts": ShiftSelector},
     "T07": {"staff": StaffSelector, "shifts": ShiftSelector},
     "T08": {

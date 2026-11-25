@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from nsched_engine.index import ProblemIndex
+from nsched_engine.index import ProblemIndex, matches_external_night, shift_bounds
 from nsched_engine.problem.models import (
     MINUTES_PER_DAY,
     DateSelector,
@@ -42,6 +42,7 @@ from nsched_engine.templates.params import (
     TemplateParams,
     TransitionForbid,
     TransitionMinRest,
+    TransitionMinShiftInterval,
     TransitionSequence,
     WorkloadParams,
 )
@@ -93,6 +94,13 @@ def evaluate_schedule(
     violations.extend(_fixed(ctx))
     if oncall_assignments or ctx.index.oncall_codes or ctx.index.oncall_only_codes:
         violations.extend(_route_a(ctx))
+    if (
+        ctx.problem.model.enforce_segment_overlap
+        or oncall_assignments
+        or ctx.index.oncall_codes
+        or ctx.index.oncall_only_codes
+    ):
+        violations.extend(_timeline_overlap(ctx))
     measures: dict[str, int] = {}
     breaches: dict[str, tuple[Violation, ...]] = {}
     for rule in problem.rules:
@@ -161,6 +169,13 @@ class _Context:
     def is_work(self, staff_id: str, day: date) -> bool:
         shift = self.shift(staff_id, day)
         return shift is not None and shift.state == "work"
+
+    def has_shift(self, staff_id: str, day: date, code: str) -> bool:
+        if self.code(staff_id, day) == code:
+            return True
+        if day < self.start:
+            return any(a.shift_code == code for a in self.index.oncall_tail_for(staff_id, day))
+        return any(a.shift_code == code for a in self.oncall_by_cell.get((staff_id, day), ()))
 
 
 def _v(
@@ -302,7 +317,7 @@ def _route_a(ctx: _Context) -> Iterator[Violation]:
 
     allow_t2_t3 = ctx.problem.model.emergency_allow_tier2_tier3
     for staff_id in sorted(ctx.index.staff):
-        for i, day in enumerate(ctx.dates):
+        for day in ctx.dates:
             prim_code = ctx.roster.get((staff_id, day))
             prim_shift = ctx.index.shifts.get(prim_code) if prim_code is not None else None
             ocs = ctx.oncall_by_cell.get((staff_id, day), ())
@@ -399,85 +414,61 @@ def _route_a(ctx: _Context) -> Iterator[Violation]:
                     "at most 2 active work/on-call assignments per day",
                 )
 
-            # Same-day segment overlaps
-            if is_prim_work and prim_shift is not None:
-                for a, oc_shift in valid_ocs:
-                    if _shifts_overlap(prim_shift, oc_shift, 0):
-                        yield Violation(
-                            "route_a.overlap",
-                            "structural",
-                            staff_id,
-                            (day,),
-                            (prim_shift.code, a.shift_code),
-                            "primary and on-call segments overlap",
-                        )
-            for idx_a, (aa, sa) in enumerate(valid_ocs):
-                for ab, sb in valid_ocs[idx_a + 1 :]:
-                    if _shifts_overlap(sa, sb, 0):
-                        yield Violation(
-                            "route_a.overlap",
-                            "structural",
-                            staff_id,
-                            (day,),
-                            (aa.shift_code, ab.shift_code),
-                            "on-call segments overlap",
-                        )
 
-            # Cross-midnight (day i vs day i+1) segment overlaps involving at least one on-call
-            if i + 1 < len(ctx.dates):
-                next_day = ctx.dates[i + 1]
-                next_prim_code = ctx.roster.get((staff_id, next_day))
-                next_prim = (
-                    ctx.index.shifts.get(next_prim_code) if next_prim_code is not None else None
-                )
-                next_prim_work = (
-                    next_prim
-                    if next_prim is not None
-                    and next_prim.slot == "primary"
-                    and next_prim.state == "work"
-                    else None
-                )
-                next_ocs = [
-                    (a, s)
-                    for a in ctx.oncall_by_cell.get((staff_id, next_day), ())
-                    if (s := ctx.index.shifts.get(a.shift_code)) is not None and s.slot == a.slot
-                ]
-                if is_prim_work and prim_shift is not None:
-                    for a2, s2 in next_ocs:
-                        if _shifts_overlap(prim_shift, s2, 1):
-                            yield Violation(
-                                "route_a.overlap",
-                                "structural",
-                                staff_id,
-                                (day, next_day),
-                                (prim_shift.code, a2.shift_code),
-                                "cross-midnight overlap between primary and next-day on-call",
-                            )
-                for a1, s1 in valid_ocs:
-                    if next_prim_work is not None and _shifts_overlap(s1, next_prim_work, 1):
-                        yield Violation(
-                            "route_a.overlap",
-                            "structural",
-                            staff_id,
-                            (day, next_day),
-                            (a1.shift_code, next_prim_work.code),
-                            "cross-midnight overlap between on-call and next-day primary",
-                        )
-                    for a2, s2 in next_ocs:
-                        if _shifts_overlap(s1, s2, 1):
-                            yield Violation(
-                                "route_a.overlap",
-                                "structural",
-                                staff_id,
-                                (day, next_day),
-                                (a1.shift_code, a2.shift_code),
-                                "cross-midnight overlap between on-call shifts",
-                            )
+def _timeline_overlap(ctx: _Context) -> Iterator[Violation]:
+    """Independent full-timeline segment overlap check (day_delta 0..2 + history tail)."""
+    for staff_id in sorted(ctx.index.staff):
+        items: list[tuple[date, str, bool, bool, list[tuple[datetime, datetime]]]] = []
+        # History tail (start-2, start-1)
+        for hist_offset in (2, 1):
+            hday = ctx.start - timedelta(days=hist_offset)
+            tcode = ctx.index.tail_code(staff_id, hday)
+            if tcode is not None:
+                tshift = ctx.index.shifts.get(tcode)
+                if tshift is not None and tshift.slot == "primary" and tshift.state == "work":
+                    items.append((hday, tcode, True, False, list(_segment_bounds(tshift, hday))))
+            for oc in ctx.index.oncall_tail_for(staff_id, hday):
+                oshift = ctx.index.shifts.get(oc.shift_code)
+                if oshift is not None and oshift.slot == oc.slot and oshift.segments:
+                    items.append(
+                        (hday, oc.shift_code, False, False, list(_segment_bounds(oshift, hday)))
+                    )
+        # Horizon
+        for day in ctx.dates:
+            pcode = ctx.roster.get((staff_id, day))
+            pshift = ctx.index.shifts.get(pcode) if pcode is not None else None
+            if pshift is not None and pshift.slot == "primary" and pshift.state == "work":
+                items.append((day, pshift.code, True, True, list(_segment_bounds(pshift, day))))
+            for oc in ctx.oncall_by_cell.get((staff_id, day), ()):
+                oshift = ctx.index.shifts.get(oc.shift_code)
+                if oshift is not None and oshift.slot == oc.slot and oshift.segments:
+                    items.append(
+                        (day, oc.shift_code, False, True, list(_segment_bounds(oshift, day)))
+                    )
+        for idx_a, (da, ca, pa, in_ha, segs_a) in enumerate(items):
+            for db, cb, pb, in_hb, segs_b in items[idx_a + 1 :]:
+                if not in_ha and not in_hb:
+                    continue
+                if (db - da).days > 2:
+                    break
+                if da == db and pa and pb:
+                    continue
+                if any(ba < eb and bb < ea for ba, ea in segs_a for bb, eb in segs_b):
+                    yield Violation(
+                        "route_a.overlap",
+                        "structural",
+                        staff_id,
+                        (da,) if da == db else (da, db),
+                        (ca, cb),
+                        "shift segments overlap",
+                    )
 
 
 def _coverage(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
     assert isinstance(p, CoverageParams)
-    staff = resolve_staff(p.staff, ctx.problem)
+    staff = [
+        s for s in resolve_staff(p.staff, ctx.problem) if ctx.index.staff[s].counts_for_coverage
+    ]
     shifts = resolve_shifts(p.shifts, ctx.problem)
     codes = tuple(sorted(shifts))
     for day in resolve_dates(p.dates, ctx.problem):
@@ -514,17 +505,37 @@ def _eligibility(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterat
     shifts = resolve_shifts(p.shifts, ctx.problem)
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
         for day in ctx.dates:
-            shift = ctx.shift(staff_id, day)
-            if shift is None:
+            if p.ranges is not None and not any(r.contains(day) for r in p.ranges):
                 continue
-            if p.mode == "deny":
-                bad = shift.code in shifts
-            else:
-                bad = shift.state == "work" and shift.code not in shifts
-            if bad:
-                yield _v(
-                    rule, staff_id, (day,), (shift.code,), f"{shift.code} is not allowed ({p.mode})"
+            shift = ctx.shift(staff_id, day)
+            if shift is not None:
+                if p.mode == "deny":
+                    bad = shift.code in shifts
+                else:
+                    bad = shift.state == "work" and shift.code not in shifts
+                if bad:
+                    yield _v(
+                        rule,
+                        staff_id,
+                        (day,),
+                        (shift.code,),
+                        f"{shift.code} is not allowed ({p.mode})",
+                    )
+            for oc in ctx.oncall_by_cell.get((staff_id, day), ()):
+                oc_shift = ctx.index.shifts.get(oc.shift_code)
+                if oc_shift is None:
+                    continue
+                bad_oc = (
+                    oc_shift.code in shifts if p.mode == "deny" else oc_shift.code not in shifts
                 )
+                if bad_oc:
+                    yield _v(
+                        rule,
+                        staff_id,
+                        (day,),
+                        (oc_shift.code,),
+                        f"{oc_shift.code} is not allowed ({p.mode})",
+                    )
 
 
 def _availability(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
@@ -542,7 +553,9 @@ def _availability(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Itera
 
 
 def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[Violation]:
-    assert isinstance(p, TransitionForbid | TransitionMinRest | TransitionSequence)
+    assert isinstance(
+        p, TransitionForbid | TransitionMinRest | TransitionSequence | TransitionMinShiftInterval
+    )
     staff = sorted(resolve_staff(p.staff, ctx.problem))
     ext = ctx.index.ext_dates
     pairs = [(a, b) for a, b in zip(ext, ext[1:], strict=False) if b >= ctx.start]
@@ -579,6 +592,8 @@ def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
                         (first.code, second.code),
                         f"only {hours:g}h between shifts, {p.min_rest_hours}h required",
                     )
+    elif isinstance(p, TransitionMinShiftInterval):
+        yield from _transition_min_shift_interval(ctx, rule, p, staff)
     else:
         steps = [resolve_shifts(step, ctx.problem) for step in p.steps]
         for staff_id in staff:
@@ -598,6 +613,91 @@ def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
                             (code or "",),
                             f"step {k + 1} of the sequence is not satisfied",
                         )
+
+
+def _transition_min_shift_interval(
+    ctx: _Context,
+    rule: RuleInstance,
+    p: TransitionMinShiftInterval,
+    staff: list[str],
+) -> Iterator[Violation]:
+    limit = timedelta(hours=p.min_interval_hours)
+    night_codes = resolve_shifts(p.shifts, ctx.problem)
+    raw_ext_keys = {
+        (rec.staff_id, rec.date, rec.slot)
+        for rec in ctx.problem.model.history.external_published_nights
+    }
+    for staff_id in staff:
+        horizon_items: list[tuple[date, str, datetime, datetime]] = []
+        for day in ctx.dates:
+            pcode = ctx.code(staff_id, day)
+            if pcode in night_codes and pcode is not None:
+                pshift = ctx.index.shifts[pcode]
+                if pshift.segments:
+                    s_dt, e_dt = shift_bounds(pshift.segments, day)
+                    horizon_items.append((day, pcode, s_dt, e_dt))
+            for oc in ctx.oncall_by_cell.get((staff_id, day), ()):
+                if oc.shift_code in night_codes:
+                    oshift = ctx.index.shifts.get(oc.shift_code)
+                    if oshift is not None and oshift.segments:
+                        s_dt, e_dt = shift_bounds(oshift.segments, day)
+                        horizon_items.append((day, oc.shift_code, s_dt, e_dt))
+
+        ext_items: list[tuple[date, str, datetime, datetime]] = []
+        for rec in ctx.index.external_nights_for_staff(staff_id):
+            if not matches_external_night(rec, night_codes, ctx.index):
+                continue
+            segs = rec.segments or ctx.index.shifts[rec.shift_code].segments
+            if segs:
+                s_dt, e_dt = shift_bounds(segs, rec.date)
+                ext_items.append((rec.date, rec.shift_code, s_dt, e_dt))
+        for hday in ctx.index.history_dates:
+            tcode = ctx.index.tail_code(staff_id, hday)
+            if (
+                tcode in night_codes
+                and tcode is not None
+                and (staff_id, hday, "primary") not in raw_ext_keys
+            ):
+                segs = ctx.index.shifts[tcode].segments
+                if segs:
+                    s_dt, e_dt = shift_bounds(segs, hday)
+                    ext_items.append((hday, tcode, s_dt, e_dt))
+
+        def _check_pair(
+            sid: str,
+            a: tuple[date, str, datetime, datetime],
+            b: tuple[date, str, datetime, datetime],
+        ) -> Violation | None:
+            da, ca, sa, ea = a
+            db, cb, sb, eb = b
+            if sa <= sb:
+                gap = sb - ea
+                span = (da,) if da == db else (da, db)
+                codes = (ca, cb)
+            else:
+                gap = sa - eb
+                span = (db,) if da == db else (db, da)
+                codes = (cb, ca)
+            if gap < limit:
+                hours = gap.total_seconds() / 3600
+                return _v(
+                    rule,
+                    sid,
+                    span,
+                    codes,
+                    f"only {hours:.2f}h between shifts, {p.min_interval_hours}h required",
+                )
+            return None
+
+        for idx_a, item_a in enumerate(horizon_items):
+            for item_b in horizon_items[idx_a + 1 :]:
+                viol = _check_pair(staff_id, item_a, item_b)
+                if viol is not None:
+                    yield viol
+            for item_ext in ext_items:
+                viol = _check_pair(staff_id, item_a, item_ext)
+                if viol is not None:
+                    yield viol
 
 
 def _segment_bounds(shift: ShiftType, day: date) -> Iterator[tuple[datetime, datetime]]:
@@ -622,7 +722,10 @@ def _windows(
     kind: str, dates: tuple[date, ...], size: int | None
 ) -> Iterator[tuple[tuple[date, ...], bool]]:
     """Yield (days, is_full) for each window of the given kind over ``dates``."""
-    if kind == "horizon":
+    if kind == "day":
+        for day in dates:
+            yield (day,), True
+    elif kind == "horizon":
         yield dates, True
     elif kind == "rolling":
         assert size is not None
@@ -661,15 +764,73 @@ def _counter(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
             return int(ctx.index.counts_as_work_day(code))
         return int(ctx.index.counts_as_rest_day(code))
 
+    def day_amount(staff_id: str, day: date) -> int:
+        total = amount(ctx.code(staff_id, day))
+        if p.basis == "shifts":
+            if day < ctx.start:
+                total += sum(
+                    1 for a in ctx.index.oncall_tail_for(staff_id, day) if a.shift_code in selected
+                )
+            else:
+                total += sum(
+                    1
+                    for a in ctx.oncall_by_cell.get((staff_id, day), ())
+                    if a.shift_code in selected
+                )
+        return total
+
     unit = "minutes" if p.basis == "minutes" else "count"
 
-    axis = ctx.dates if p.window == "horizon" else ctx.index.ext_dates
+    if p.include_external_published_nights:
+        months: dict[tuple[int, int], list[date]] = defaultdict(list)
+        for day in ctx.dates:
+            months[(day.year, day.month)].append(day)
+        for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
+            ext_records = ctx.index.external_nights_for_staff(staff_id)
+            for (year, month), month_days in sorted(months.items()):
+                ext_count = sum(
+                    1
+                    for rec in ext_records
+                    if rec.date.year == year
+                    and rec.date.month == month
+                    and matches_external_night(rec, selected, ctx.index)
+                )
+                employed = [d for d in month_days if ctx.index.is_employed(staff_id, d)]
+                total = ext_count + sum(day_amount(staff_id, d) for d in employed)
+                span = (month_days[0], month_days[-1])
+                if p.max is not None and total > p.max:
+                    yield _v(
+                        rule,
+                        staff_id,
+                        span,
+                        (),
+                        f"{unit} {total} exceeds {p.max}",
+                        total - p.max,
+                    )
+                full_month = len(month_days) == calendar.monthrange(year, month)[1]
+                if (
+                    p.min is not None
+                    and full_month
+                    and len(employed) == len(month_days)
+                    and total < p.min
+                ):
+                    yield _v(
+                        rule,
+                        staff_id,
+                        span,
+                        (),
+                        f"{unit} {total} below {p.min}",
+                        p.min - total,
+                    )
+        return
+
+    axis = ctx.dates if p.window in ("horizon", "day") else ctx.index.ext_dates
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
         for days, full in _windows(p.window, axis, p.window_days):
             if days[-1] < ctx.start:
                 continue  # entirely in history
             employed = [d for d in days if ctx.index.is_employed(staff_id, d)]
-            count = sum(amount(ctx.code(staff_id, d)) for d in employed)
+            count = sum(day_amount(staff_id, d) for d in employed)
             span = (days[0], days[-1])
             if p.max is not None and count > p.max:
                 yield _v(rule, staff_id, span, (), f"{unit} {count} exceeds {p.max}", count - p.max)
@@ -741,24 +902,43 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
     shifts = resolve_shifts(p.shifts, ctx.problem)
     days = resolve_dates(p.dates, ctx.problem)
     if p.mode == "mentor":
+        if p.max_mentees_per_mentor is not None:
+            cap = p.max_mentees_per_mentor
+            group_a_set = set(group_a)
+            mentors_pool = [m for m in group_b if m not in group_a_set]
+            for day in days:
+                for code in sorted(shifts):
+                    mentee_cnt = sum(1 for a in group_a if ctx.has_shift(a, day, code))
+                    mentor_cnt = sum(1 for m in mentors_pool if ctx.has_shift(m, day, code))
+                    excess = mentee_cnt - cap * mentor_cnt
+                    if excess > 0:
+                        yield _v(
+                            rule,
+                            None,
+                            (day,),
+                            (code,),
+                            f"{mentee_cnt} mentees exceed {cap} * {mentor_cnt} mentors",
+                            excess,
+                        )
+            return
         for mentee in group_a:
             for day in days:
-                code = ctx.code(mentee, day)
-                if code in shifts and not any(
-                    ctx.code(m, day) == code for m in group_b if m != mentee
-                ):
-                    yield _v(rule, mentee, (day,), (code or "",), "no mentor on the same shift")
+                for code in sorted(shifts):
+                    if ctx.has_shift(mentee, day, code) and not any(
+                        ctx.has_shift(m, day, code) for m in group_b if m != mentee
+                    ):
+                        yield _v(rule, mentee, (day,), (code,), "no mentor on the same shift")
         return
     pairs = sorted({(min(a, b), max(a, b)) for a in group_a for b in group_b if a != b})
     for a, b in pairs:
         for day in days:
-            code_a, code_b = ctx.code(a, day), ctx.code(b, day)
             if p.mode == "apart":
-                if code_a is not None and code_a == code_b and code_a in shifts:
-                    yield _v(rule, a, (day,), (code_a,), f"{a} and {b} share {code_a}")
+                for code in sorted(shifts):
+                    if ctx.has_shift(a, day, code) and ctx.has_shift(b, day, code):
+                        yield _v(rule, a, (day,), (code,), f"{a} and {b} share {code}")
             else:
                 for code in sorted(shifts):
-                    if (code_a == code) != (code_b == code):
+                    if ctx.has_shift(a, day, code) != ctx.has_shift(b, day, code):
                         yield _v(rule, a, (day,), (code,), f"{a} and {b} differ on {code}")
 
 

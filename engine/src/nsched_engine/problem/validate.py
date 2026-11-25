@@ -21,10 +21,14 @@ from nsched_engine.problem.models import (
     DateRange,
     DateSelector,
     EngineModel,
+    ExternalPublishedNight,
     Fixed,
     Horizon,
+    OncallAssignment,
+    OncallFixed,
     RuleInstance,
     ScheduleProblem,
+    Segment,
     ShiftSelector,
     ShiftType,
     Staff,
@@ -135,6 +139,7 @@ class _SemanticChecker:
         m = self.model
         self.horizon_ok = self._check_horizon(m.horizon)
         self.shift_codes = {s.code for s in m.shift_types}
+        self.shifts_by_code = {s.code: s for s in m.shift_types}
         self.staff_ids = {s.id for s in m.staff}
         self.labels = {label for s in m.staff for label in s.labels}
         self.pools = {pool for s in m.staff for pool in s.pools}
@@ -144,8 +149,11 @@ class _SemanticChecker:
         self._check_staff(m.staff)
         params = self._check_rules(m.rules)
         self._check_fixed(m.fixed)
+        self._check_oncall_fixed(m.oncall_fixed)
         self._check_cells(m.baseline, "baseline", in_horizon=True)
         self._check_cells(m.history.tail, "history.tail", in_horizon=False)
+        self._check_oncall_tail(m.history.oncall_tail)
+        self._check_external_published_nights(m.history.external_published_nights)
         for key, counts in m.history.ledgers.items():
             for staff_id in counts:
                 if staff_id not in self.staff_ids:
@@ -206,22 +214,25 @@ class _SemanticChecker:
                     base,
                     "non-work shifts must have no segments and no paid minutes",
                 )
-            spans: list[tuple[int, int] | None] = []
-            for j, seg in enumerate(shift.segments):
-                if seg.start == seg.end:
-                    self.add(IssueCode.SEGMENT_ZERO_LENGTH, f"{base}.segments[{j}]", "zero-length")
-                    spans.append(None)
-                    continue
-                span = seg.absolute_minutes()
-                for k, other in enumerate(spans):
-                    if other is not None and span[0] < other[1] and other[0] < span[1]:
-                        self.add(
-                            IssueCode.SEGMENT_OVERLAP,
-                            f"{base}.segments[{j}]",
-                            f"overlaps segments[{k}]",
-                        )
-                        break
-                spans.append(span)
+            self._check_segments(shift.segments, base)
+
+    def _check_segments(self, segments: Sequence[Segment], base: str) -> None:
+        spans: list[tuple[int, int] | None] = []
+        for j, seg in enumerate(segments):
+            if seg.start == seg.end:
+                self.add(IssueCode.SEGMENT_ZERO_LENGTH, f"{base}.segments[{j}]", "zero-length")
+                spans.append(None)
+                continue
+            span = seg.absolute_minutes()
+            for k, other in enumerate(spans):
+                if other is not None and span[0] < other[1] and other[0] < span[1]:
+                    self.add(
+                        IssueCode.SEGMENT_OVERLAP,
+                        f"{base}.segments[{j}]",
+                        f"overlaps segments[{k}]",
+                    )
+                    break
+            spans.append(span)
 
     # -- staff ---------------------------------------------------------------------
 
@@ -289,7 +300,7 @@ class _SemanticChecker:
             refs_ok = True
             for name, selector in params.selectors():
                 refs_ok &= self._check_selector_refs(selector, f"{prefix}.{name}")
-            ranges = getattr(params, "ranges", ())
+            ranges = getattr(params, "ranges", None) or ()
             for k, rng in enumerate(ranges):
                 self._check_range(rng, f"{prefix}.ranges[{k}]", within_horizon=False)
             if refs_ok and self.horizon_ok and not rule.allow_empty:
@@ -460,3 +471,80 @@ class _SemanticChecker:
             if key in seen:
                 self.add(IssueCode.DUPLICATE_CELL, base, "cell given more than once")
             seen.add(key)
+
+    def _check_oncall_fixed(self, items: Sequence[OncallFixed]) -> None:
+        seen: set[tuple[str, Any, str]] = set()
+        for i, item in enumerate(items):
+            base = f"oncall_fixed[{i}]"
+            if item.staff_id not in self.staff_ids:
+                self.add(IssueCode.UNKNOWN_STAFF, f"{base}.staff_id", f"unknown {item.staff_id}")
+            shift = self.shifts_by_code.get(item.shift_code)
+            if shift is None:
+                self.add(
+                    IssueCode.UNKNOWN_SHIFT, f"{base}.shift_code", f"unknown {item.shift_code}"
+                )
+            elif shift.slot != item.slot:
+                self.add(
+                    IssueCode.SHIFT_STATE_MISMATCH,
+                    f"{base}.slot",
+                    f"shift {item.shift_code} has slot {shift.slot}, expected {item.slot}",
+                )
+            if self.horizon_ok and not self._in_horizon(item.date):
+                self.add(IssueCode.DATE_OUT_OF_HORIZON, f"{base}.date", "outside horizon")
+            key = (item.staff_id, item.date, item.slot)
+            if key in seen:
+                self.add(IssueCode.DUPLICATE_FIXED, base, "on-call slot fixed more than once")
+            seen.add(key)
+
+    def _check_oncall_tail(self, items: Sequence[OncallAssignment]) -> None:
+        start = self.model.horizon.start
+        seen: set[tuple[str, Any, str]] = set()
+        for i, item in enumerate(items):
+            base = f"history.oncall_tail[{i}]"
+            if item.staff_id not in self.staff_ids:
+                self.add(IssueCode.UNKNOWN_STAFF, f"{base}.staff_id", f"unknown {item.staff_id}")
+            shift = self.shifts_by_code.get(item.shift_code)
+            if shift is None:
+                self.add(
+                    IssueCode.UNKNOWN_SHIFT, f"{base}.shift_code", f"unknown {item.shift_code}"
+                )
+            elif shift.slot != item.slot:
+                self.add(
+                    IssueCode.SHIFT_STATE_MISMATCH,
+                    f"{base}.slot",
+                    f"shift {item.shift_code} has slot {shift.slot}, expected {item.slot}",
+                )
+            if not (start - timedelta(days=MAX_HISTORY_DAYS) <= item.date < start):
+                self.add(
+                    IssueCode.HISTORY_OUT_OF_RANGE,
+                    f"{base}.date",
+                    f"history must lie within {MAX_HISTORY_DAYS} days before the horizon",
+                )
+            key = (item.staff_id, item.date, item.slot)
+            if key in seen:
+                self.add(
+                    IssueCode.DUPLICATE_CELL, base, "on-call history cell given more than once"
+                )
+            seen.add(key)
+
+    def _check_external_published_nights(self, records: Sequence[ExternalPublishedNight]) -> None:
+        seen_ids: set[str] = set()
+        for i, rec in enumerate(records):
+            base = f"history.external_published_nights[{i}]"
+            if rec.staff_id not in self.staff_ids:
+                self.add(IssueCode.UNKNOWN_STAFF, f"{base}.staff_id", f"unknown {rec.staff_id}")
+            if rec.assignment_id in seen_ids:
+                self.add(
+                    IssueCode.DUPLICATE_CELL,
+                    f"{base}.assignment_id",
+                    f"duplicate assignment_id {rec.assignment_id}",
+                )
+            seen_ids.add(rec.assignment_id)
+            if rec.segments:
+                self._check_segments(rec.segments, base)
+            elif rec.shift_code not in self.shift_codes:
+                self.add(
+                    IssueCode.UNKNOWN_SHIFT,
+                    f"{base}.shift_code",
+                    f"unknown {rec.shift_code}",
+                )

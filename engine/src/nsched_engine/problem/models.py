@@ -95,6 +95,7 @@ class Staff(EngineModel):
     employment_end: date | None = None
     long_absences: tuple[DateRange, ...] = ()
     params: dict[str, int | float | str] = Field(default_factory=dict)
+    counts_for_coverage: bool = True
 
 
 class Horizon(EngineModel):
@@ -217,17 +218,35 @@ class OncallFixed(EngineModel):
     reason: Literal["locked", "published"] = "locked"
 
 
+class ExternalPublishedNight(EngineModel):
+    """A published night assignment outside (or across wards from) the current solve."""
+
+    assignment_id: Ident
+    staff_id: Ident
+    date: date
+    shift_code: ShiftCode
+    slot: Slot = "primary"
+    segments: tuple[Segment, ...] = ()
+    source_ward_id: Ident | None = None
+    source_period_id: Ident | None = None
+    source_version: int = Field(default=1, ge=1)
+
+
 class History(EngineModel):
-    """Context from earlier periods (S02 AC-11, AC-12; S26 Route A).
+    """Context from earlier periods (S02 AC-11, AC-12; S26 Route A; S30).
 
     ``tail``: decided primary shifts of up to 14 days right before the horizon.
     ``oncall_tail``: optional independent on-call assignments before the horizon.
     ``ledgers``: cumulative counts per ledger key and staff (e.g. nights this year).
+    ``external_published_nights``: published night records before/after/across wards.
+    ``replaced_assignment_ids``: assignment IDs replaced by the current solve.
     """
 
     tail: tuple[Cell, ...] = ()
     oncall_tail: tuple[OncallAssignment, ...] = ()
     ledgers: dict[Ident, dict[Ident, int]] = Field(default_factory=dict)
+    external_published_nights: tuple[ExternalPublishedNight, ...] = ()
+    replaced_assignment_ids: StrSet = frozenset()
 
 
 class ScheduleProblem(EngineModel):
@@ -241,3 +260,4 @@ class ScheduleProblem(EngineModel):
     baseline: tuple[Cell, ...] = ()
     history: History = History()
     emergency_allow_tier2_tier3: bool = False
+    enforce_segment_overlap: bool = False

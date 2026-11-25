@@ -20,9 +20,10 @@ from typing import TYPE_CHECKING, Literal
 
 from ortools.sat.python import cp_model
 
-from nsched_engine.check import evaluate
+from nsched_engine.check import evaluate_schedule
 from nsched_engine.compile import ModelBuilder
 from nsched_engine.index import ProblemIndex
+from nsched_engine.problem.models import OncallAssignment
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import AvailabilityParams, CoverageParams, EligibilityParams
@@ -150,15 +151,19 @@ class _Blocker:
         return self.rule_reason(staff_id, day, code)
 
     def rule_reason(self, staff_id: str, day: date, code: str) -> str | None:
-        is_work = self.index.shifts[code].state == "work"
+        shift = self.index.shifts[code]
+        is_work = shift.state == "work"
+        is_oncall = shift.slot != "primary"
         for rule_id, params, staff in self.filters:
             if staff_id not in staff:
                 continue
             if isinstance(params, EligibilityParams):
+                if params.ranges is not None and not any(r.contains(day) for r in params.ranges):
+                    continue
                 shifts = resolve_shifts(params.shifts, self.problem)
                 if params.mode == "deny" and code in shifts:
                     return rule_id
-                if params.mode == "only" and is_work and code not in shifts:
+                if params.mode == "only" and (is_work or is_oncall) and code not in shifts:
                     return rule_id
             elif is_work and any(r.contains(day) for r in params.ranges):
                 return rule_id
@@ -172,7 +177,11 @@ def _coverage_gaps(problem: ValidatedProblem, blocker: _Blocker):
         params = problem.params[rule.id]
         if not isinstance(params, CoverageParams) or not params.min:
             continue
-        staff = sorted(resolve_staff(params.staff, problem))
+        staff = [
+            s
+            for s in sorted(resolve_staff(params.staff, problem))
+            if blocker.index.staff[s].counts_for_coverage
+        ]
         shifts = sorted(resolve_shifts(params.shifts, problem))
         for day in resolve_dates(params.dates, problem):
             excluded: list[Exclusion] = []
@@ -282,7 +291,22 @@ class _Oracle:
                 for (staff_id, day, code), on in cells.items()
                 if on
             }
-            violated = {v.rule_id for v in evaluate(self.problem, roster).violations}
+            oncall_assignments = tuple(
+                OncallAssignment(
+                    staff_id=staff_id,
+                    date=self.builder.index.dates[day],
+                    shift_code=code,
+                    slot=self.builder.index.shifts[code].slot,  # type: ignore[arg-type]
+                )
+                for (staff_id, day, code), var in self.builder.oncall_x.items()
+                if solver.boolean_value(var)
+            )
+            violated = {
+                v.rule_id
+                for v in evaluate_schedule(
+                    self.problem, roster, oncall_assignments=oncall_assignments
+                ).violations
+            }
             with self.lock:
                 self.rosters.append((frozenset(violated), cells))
                 self.feasible.append(rules)

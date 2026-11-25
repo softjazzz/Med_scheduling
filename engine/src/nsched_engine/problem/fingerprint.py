@@ -41,6 +41,8 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
     staff = []
     for member in sorted(model.staff, key=lambda s: s.id):
         dumped = member.model_dump(mode="json")
+        if dumped.get("counts_for_coverage") is True:
+            dumped.pop("counts_for_coverage", None)
         dumped["long_absences"] = sorted(
             dumped["long_absences"], key=lambda r: (r["start"], r["end"])
         )
@@ -49,9 +51,19 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
     for rule in sorted(model.rules, key=lambda r: r.id):
         dumped = rule.model_dump(mode="json")
         params = problem.params[rule.id]
-        dumped["params"] = _without_absent_monthly_nth_weekdays(
+        params_dumped = _without_absent_monthly_nth_weekdays(
             PARAM_ADAPTERS[rule.template].dump_python(params, mode="json")
         )
+        if rule.template == "T03" and params_dumped.get("ranges") is None:
+            params_dumped.pop("ranges", None)
+        elif (
+            rule.template == "T06"
+            and params_dumped.get("include_external_published_nights") is False
+        ):
+            params_dumped.pop("include_external_published_nights", None)
+        elif rule.template == "T08" and params_dumped.get("max_mentees_per_mentor") is None:
+            params_dumped.pop("max_mentees_per_mentor", None)
+        dumped["params"] = params_dumped
         rules.append(dumped)
     fixed = sorted(
         (cell.model_dump(mode="json") for cell in model.fixed),
@@ -72,6 +84,20 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
             (c.model_dump(mode="json") for c in model.history.oncall_tail),
             key=lambda c: (c["staff_id"], c["date"], c["slot"], c["shift_code"]),
         )
+    if model.history.external_published_nights:
+        ext_nights = []
+        for rec in sorted(
+            model.history.external_published_nights,
+            key=lambda r: (r.staff_id, r.date, r.assignment_id),
+        ):
+            rec_dumped = rec.model_dump(mode="json")
+            rec_dumped["segments"] = sorted(
+                rec_dumped["segments"], key=lambda s: (s["day_offset"], s["start"])
+            )
+            ext_nights.append(rec_dumped)
+        history_out["external_published_nights"] = ext_nights
+    if model.history.replaced_assignment_ids:
+        history_out["replaced_assignment_ids"] = sorted(model.history.replaced_assignment_ids)
     out: dict[str, Any] = {
         "baseline": cells(model.baseline),
         "history": history_out,
@@ -89,6 +115,8 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
         )
     if model.emergency_allow_tier2_tier3:
         out["emergency_allow_tier2_tier3"] = True
+    if model.enforce_segment_overlap:
+        out["enforce_segment_overlap"] = True
     return out
 
 

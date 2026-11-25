@@ -18,14 +18,15 @@ domain filtering.
 from __future__ import annotations
 
 import calendar
+import math
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from ortools.sat.python import cp_model
 
-from nsched_engine.index import ProblemIndex
+from nsched_engine.index import ProblemIndex, matches_external_night, shift_bounds
 from nsched_engine.problem.models import DateSelector, RuleInstance
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
@@ -43,6 +44,7 @@ from nsched_engine.templates.params import (
     TemplateParams,
     TransitionForbid,
     TransitionMinRest,
+    TransitionMinShiftInterval,
     TransitionSequence,
     WorkloadParams,
 )
@@ -136,6 +138,12 @@ class ModelBuilder:
         self._daily_state()
         if self.oncall_codes or self.index.oncall_only_codes:
             self._route_a_constraints()
+        if (
+            self.problem.model.enforce_segment_overlap
+            or self.oncall_codes
+            or self.index.oncall_only_codes
+        ):
+            self._timeline_overlap_constraints()
         if self.collect_model_stats:
             self.base_model_counts = model_counts(self.model)
         for rule in self.rules:
@@ -180,8 +188,14 @@ class ModelBuilder:
     def terms(self, staff_id: str, pos: int, codes: frozenset[str]) -> list[Term]:
         """0/1 terms for 'staff works one of codes' at an extended-axis position."""
         if pos < 0:
-            code = self.index.tail_code(staff_id, self.index.ext_date(pos))
-            return [1] if code in codes else []
+            day = self.index.ext_date(pos)
+            code = self.index.tail_code(staff_id, day)
+            found: list[Term] = [1] if code in codes else []
+            if self.oncall_codes:
+                found.extend(
+                    1 for oc in self.index.oncall_tail_for(staff_id, day) if oc.shift_code in codes
+                )
+            return found
         return list(self.vars_for(staff_id, pos, codes))
 
     def measure(self, rule_id: str) -> cp_model.LinearExprT:
@@ -220,6 +234,8 @@ class ModelBuilder:
                 for code in self.oncall_codes:
                     if must_rest:
                         continue
+                    if (staff_id, i, code) in denied:
+                        continue
                     self.oncall_x[(staff_id, i, code)] = self.model.new_bool_var(
                         f"oc[{staff_id},{day.isoformat()},{code}]"
                     )
@@ -244,6 +260,13 @@ class ModelBuilder:
         if isinstance(params, EligibilityParams):
             staff = resolve_staff(params.staff, self.problem)
             shifts = resolve_shifts(params.shifts, self.problem)
+            active_days = [
+                i
+                for i, day in enumerate(self.index.dates)
+                if params.ranges is None or any(r.contains(day) for r in params.ranges)
+            ]
+            if not active_days:
+                return
             for code in self.codes:
                 if params.mode == "deny":
                     bad = code in shifts
@@ -251,7 +274,13 @@ class ModelBuilder:
                     bad = self.index.shifts[code].state == "work" and code not in shifts
                 if bad:
                     for staff_id in staff:
-                        for i in range(self.n):
+                        for i in active_days:
+                            yield staff_id, i, code
+            for code in self.oncall_codes:
+                bad = code in shifts if params.mode == "deny" else code not in shifts
+                if bad:
+                    for staff_id in staff:
+                        for i in active_days:
                             yield staff_id, i, code
         elif isinstance(params, AvailabilityParams):
             staff = resolve_staff(params.staff, self.problem)
@@ -286,7 +315,7 @@ class ModelBuilder:
         return False
 
     def _route_a_constraints(self) -> None:
-        """Route A structural rules: ONCALL_ONLY biconditional, whitelist, and segment overlap."""
+        """Route A structural rules: ONCALL_ONLY biconditional and daily whitelist."""
         rest_block_codes = tuple(
             c
             for c in self.codes
@@ -299,30 +328,6 @@ class ModelBuilder:
             for slot in ("standby", "oncall_tier2", "oncall_tier3")
         }
         allow_t2_t3 = self.problem.model.emergency_allow_tier2_tier3
-
-        # Precompute overlapping pairs involving at least one on-call shift.
-        same_day_oc_pairs: list[tuple[str, str]] = []
-        for idx_a, ca in enumerate(self.oncall_codes):
-            for cb in self.oncall_codes[idx_a + 1 :]:
-                if self._shifts_overlap(ca, cb, 0):
-                    same_day_oc_pairs.append((ca, cb))
-        same_day_prim_oc: list[tuple[str, str]] = [
-            (cp, co)
-            for cp in work_codes
-            for co in self.oncall_codes
-            if self._shifts_overlap(cp, co, 0)
-        ]
-        next_day_pairs: list[tuple[tuple[str, bool], tuple[str, bool]]] = []
-        for cp in work_codes:
-            for co in self.oncall_codes:
-                if self._shifts_overlap(cp, co, 1):
-                    next_day_pairs.append(((cp, True), (co, False)))
-                if self._shifts_overlap(co, cp, 1):
-                    next_day_pairs.append(((co, False), (cp, True)))
-        for co1 in self.oncall_codes:
-            for co2 in self.oncall_codes:
-                if self._shifts_overlap(co1, co2, 1):
-                    next_day_pairs.append(((co1, False), (co2, False)))
 
         for staff_id in self.staff_ids:
             for i in range(self.n):
@@ -375,31 +380,77 @@ class ModelBuilder:
                 # At most 2 active work/on-call assignments per day
                 self.model.add(sum(work_vs) + sum(all_oc) <= 2)
 
-                # Same-day segment overlaps
-                for cp, co in same_day_prim_oc:
-                    vp = self.var(staff_id, i, cp)
-                    vo = self.oncall_var(staff_id, i, co)
-                    if vp is not None and vo is not None:
-                        self.model.add(vp + vo <= 1)
-                for ca, cb in same_day_oc_pairs:
-                    va = self.oncall_var(staff_id, i, ca)
-                    vb = self.oncall_var(staff_id, i, cb)
-                    if va is not None and vb is not None:
-                        self.model.add(va + vb <= 1)
+    def _timeline_overlap_constraints(self) -> None:
+        """Full-timeline non-overlap across primary work and on-call shifts (delta 0..2 + tail)."""
+        work_codes = tuple(self.index.work_codes)
+        timeline_shifts: list[tuple[str, bool]] = [
+            *((c, True) for c in work_codes),
+            *((c, False) for c in self.oncall_codes),
+        ]
+        if not timeline_shifts:
+            return
 
-                # Cross-midnight (day i vs day i+1) segment overlaps
-                if i + 1 < self.n:
-                    for (c1, is_p1), (c2, is_p2) in next_day_pairs:
-                        v1 = (
-                            self.var(staff_id, i, c1) if is_p1 else self.oncall_var(staff_id, i, c1)
-                        )
-                        v2 = (
-                            self.var(staff_id, i + 1, c2)
-                            if is_p2
-                            else self.oncall_var(staff_id, i + 1, c2)
-                        )
+        pairs_by_delta: dict[int, list[tuple[tuple[str, bool], tuple[str, bool]]]] = {
+            0: [],
+            1: [],
+            2: [],
+        }
+        for idx_a, (ca, is_pa) in enumerate(timeline_shifts):
+            for cb, is_pb in timeline_shifts[idx_a + 1 :]:
+                if is_pa and is_pb:
+                    continue  # same-day primary shifts are mutually exclusive via T01
+                if self._shifts_overlap(ca, cb, 0):
+                    pairs_by_delta[0].append(((ca, is_pa), (cb, is_pb)))
+        for delta in (1, 2):
+            for ca, is_pa in timeline_shifts:
+                for cb, is_pb in timeline_shifts:
+                    if self._shifts_overlap(ca, cb, delta):
+                        pairs_by_delta[delta].append(((ca, is_pa), (cb, is_pb)))
+
+        def _get_var(
+            staff_id: str, day_idx: int, code: str, is_prim: bool
+        ) -> cp_model.IntVar | None:
+            return (
+                self.var(staff_id, day_idx, code)
+                if is_prim
+                else self.oncall_var(staff_id, day_idx, code)
+            )
+
+        for staff_id in self.staff_ids:
+            # Horizon vs horizon
+            for i in range(self.n):
+                for delta in (0, 1, 2):
+                    if i + delta >= self.n:
+                        continue
+                    for (c1, p1), (c2, p2) in pairs_by_delta[delta]:
+                        v1 = _get_var(staff_id, i, c1, p1)
+                        v2 = _get_var(staff_id, i + delta, c2, p2)
                         if v1 is not None and v2 is not None:
                             self.model.add(v1 + v2 <= 1)
+
+            # History tail (start-2, start-1) vs horizon (0, 1)
+            start_day = self.problem.horizon.start
+            for hist_offset in (1, 2):
+                hist_day = start_day - timedelta(days=hist_offset)
+                hist_codes: list[str] = []
+                tail_code = self.index.tail_code(staff_id, hist_day)
+                if tail_code is not None and self.index.shifts[tail_code].state == "work":
+                    hist_codes.append(tail_code)
+                for oc in self.index.oncall_tail_for(staff_id, hist_day):
+                    if oc.shift_code in self.index.shifts:
+                        hist_codes.append(oc.shift_code)
+                if not hist_codes:
+                    continue
+                for i in range(min(2, self.n)):
+                    delta = (self.index.dates[i] - hist_day).days
+                    if delta < 1 or delta > 2:
+                        continue
+                    for hcode in hist_codes:
+                        for c2, p2 in timeline_shifts:
+                            if self._shifts_overlap(hcode, c2, delta):
+                                v2 = _get_var(staff_id, i, c2, p2)
+                                if v2 is not None:
+                                    self.model.add(v2 == 0)
 
     # -- constraint helpers -------------------------------------------------------------------
 
@@ -467,7 +518,9 @@ class ModelBuilder:
 
 def _coverage(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(p, CoverageParams)
-    staff = sorted(resolve_staff(p.staff, b.problem))
+    staff = [
+        s for s in sorted(resolve_staff(p.staff, b.problem)) if b.index.staff[s].counts_for_coverage
+    ]
     shifts = resolve_shifts(p.shifts, b.problem)
     for day in resolve_dates(p.dates, b.problem):
         i = b.index.day(day)
@@ -480,7 +533,11 @@ def _coverage(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
 
 def _filtered(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     """T03/T04: hard -> domain filtering (normal) or guarded zero (diagnostic); soft -> cells."""
-    cells = [b.x[k] for k in b.forbidden_cells(p) if k in b.x]
+    cells = [
+        var
+        for k in b.forbidden_cells(p)
+        if (var := b.x.get(k) if k in b.x else b.oncall_x.get(k)) is not None
+    ]
     if b.soft(rule):
         for cell in cells:
             b.penalize(rule, cell)
@@ -510,7 +567,9 @@ def _rest_conflicts(b: ModelBuilder, hours: int) -> list[tuple[str, str]]:
 
 
 def _transition(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
-    assert isinstance(p, TransitionForbid | TransitionMinRest | TransitionSequence)
+    assert isinstance(
+        p, TransitionForbid | TransitionMinRest | TransitionSequence | TransitionMinShiftInterval
+    )
     staff = sorted(resolve_staff(p.staff, b.problem))
     first_pos = -b.offset
     if isinstance(p, TransitionForbid):
@@ -530,6 +589,8 @@ def _transition(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
                     second = b.terms(s, i + 1, frozenset({second_code}))
                     if first and second:
                         b.le(first + second, 1, rule)
+    elif isinstance(p, TransitionMinShiftInterval):
+        _transition_min_shift_interval(b, rule, p, staff)
     else:
         steps = [resolve_shifts(step, b.problem) for step in p.steps]
         for s in staff:
@@ -545,6 +606,86 @@ def _transition(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
                     b.ge(b.terms(s, i + k, steps[k]), 0, rule, neg=trigger)
 
 
+def _transition_min_shift_interval(
+    b: ModelBuilder,
+    rule: RuleInstance,
+    p: TransitionMinShiftInterval,
+    staff: list[str],
+) -> None:
+    limit = timedelta(hours=p.min_interval_hours)
+    night_codes = resolve_shifts(p.shifts, b.problem)
+    horizon_codes = sorted(c for c in night_codes if b.index.shifts[c].segments)
+    max_delta = math.ceil(p.min_interval_hours / 24) + 2
+    base_day = date(2000, 1, 1)
+
+    conflicts_by_delta: dict[int, list[tuple[str, str]]] = {d: [] for d in range(max_delta + 1)}
+    for delta in range(max_delta + 1):
+        for idx1, c1 in enumerate(horizon_codes):
+            s1, e1 = shift_bounds(b.index.shifts[c1].segments, base_day)
+            c2_candidates = horizon_codes[idx1 + 1 :] if delta == 0 else horizon_codes
+            for c2 in c2_candidates:
+                if (
+                    delta == 0
+                    and b.index.shifts[c1].slot == "primary"
+                    and b.index.shifts[c2].slot == "primary"
+                ):
+                    continue
+                s2, e2 = shift_bounds(b.index.shifts[c2].segments, base_day + timedelta(days=delta))
+                gap = (s2 - e1) if s1 <= s2 else (s1 - e2)
+                if gap < limit:
+                    conflicts_by_delta[delta].append((c1, c2))
+
+    raw_ext_keys = {
+        (rec.staff_id, rec.date, rec.slot)
+        for rec in b.problem.model.history.external_published_nights
+    }
+
+    def _shift_var(staff_id: str, day_idx: int, code: str) -> cp_model.IntVar | None:
+        if b.index.shifts[code].slot == "primary":
+            return b.var(staff_id, day_idx, code)
+        return b.oncall_var(staff_id, day_idx, code)
+
+    for s in staff:
+        # Horizon vs horizon
+        for d1 in range(b.n):
+            for delta in range(min(max_delta + 1, b.n - d1)):
+                d2 = d1 + delta
+                for c1, c2 in conflicts_by_delta[delta]:
+                    v1 = _shift_var(s, d1, c1)
+                    v2 = _shift_var(s, d2, c2)
+                    if v1 is not None and v2 is not None:
+                        b.le([v1, v2], 1, rule)
+
+        # Collect effective external night bounds (pre-horizon, post-horizon, cross-ward)
+        ext_bounds: list[tuple[datetime, datetime]] = []
+        for rec in b.index.external_nights_for_staff(s):
+            if not matches_external_night(rec, night_codes, b.index):
+                continue
+            segs = rec.segments or b.index.shifts[rec.shift_code].segments
+            if segs:
+                ext_bounds.append(shift_bounds(segs, rec.date))
+        for hday in b.index.history_dates:
+            tcode = b.index.tail_code(s, hday)
+            if tcode in night_codes and (s, hday, "primary") not in raw_ext_keys:
+                segs = b.index.shifts[tcode].segments
+                if segs:
+                    ext_bounds.append(shift_bounds(segs, hday))
+
+        if not ext_bounds:
+            continue
+        for d in range(b.n):
+            day = b.index.dates[d]
+            for c in horizon_codes:
+                v = _shift_var(s, d, c)
+                if v is None:
+                    continue
+                s_in, e_in = shift_bounds(b.index.shifts[c].segments, day)
+                for s_ext, e_ext in ext_bounds:
+                    gap = (s_ext - e_in) if s_in <= s_ext else (s_in - e_ext)
+                    if gap < limit:
+                        b.le([v], 0, rule)
+
+
 # -- T06 / T07 ------------------------------------------------------------------------------------
 
 
@@ -552,6 +693,8 @@ def _counter_windows(
     kind: str, positions: Sequence[int], dates: Sequence[date], size: int | None
 ) -> list[tuple[list[int], bool]]:
     """Windows as lists of positions, with an is_full flag."""
+    if kind == "day":
+        return [([pos], True) for pos in positions]
     if kind == "horizon":
         return [(list(positions), True)]
     if kind == "rolling":
@@ -630,7 +773,37 @@ def _counter(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
         counted = frozenset(c for c in b.codes if b.index.counts_as_work_day(c))
     else:
         counted = frozenset(c for c in b.codes if b.index.counts_as_rest_day(c))
-    positions = list(range(b.n)) if p.window == "horizon" else list(range(-b.offset, b.n))
+    if p.include_external_published_nights:
+        months: dict[tuple[int, int], list[int]] = defaultdict(list)
+        for pos, day in enumerate(b.index.dates):
+            months[(day.year, day.month)].append(pos)
+        for s in sorted(resolve_staff(p.staff, b.problem)):
+            ext_records = b.index.external_nights_for_staff(s)
+            for (year, month), month_positions in sorted(months.items()):
+                ext_count = sum(
+                    1
+                    for rec in ext_records
+                    if rec.date.year == year
+                    and rec.date.month == month
+                    and matches_external_night(rec, counted, b.index)
+                )
+                employed = [
+                    pos for pos in month_positions if b.index.is_employed(s, b.index.dates[pos])
+                ]
+                horizon_terms = [t for pos in employed for t in b.terms(s, pos, counted)]
+                all_terms: list[Term] = [1] * ext_count + horizon_terms
+                if p.max is not None:
+                    b.le(all_terms, p.max, rule)
+                full_month = len(month_positions) == calendar.monthrange(year, month)[1]
+                if (
+                    p.min is not None
+                    and p.min > 0
+                    and full_month
+                    and len(employed) == len(month_positions)
+                ):
+                    b.ge(all_terms, p.min, rule)
+        return
+    positions = list(range(b.n)) if p.window in ("horizon", "day") else list(range(-b.offset, b.n))
     dates = [b.index.ext_date(pos) for pos in positions]
     windows = _counter_windows(p.window, positions, dates, p.window_days)
     for s in sorted(resolve_staff(p.staff, b.problem)):
@@ -652,7 +825,7 @@ def _counter(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
 def _counter_minutes(b: ModelBuilder, rule: RuleInstance, p: CounterParams) -> None:
     codes = resolve_shifts(p.shifts, b.problem) if p.shifts is not None else frozenset(b.codes)
     longest = max((b.index.shifts[c].paid_minutes for c in codes), default=0)
-    positions = list(range(b.n)) if p.window == "horizon" else list(range(-b.offset, b.n))
+    positions = list(range(b.n)) if p.window in ("horizon", "day") else list(range(-b.offset, b.n))
     dates = [b.index.ext_date(pos) for pos in positions]
     windows = _counter_windows(p.window, positions, dates, p.window_days)
     for s in sorted(resolve_staff(p.staff, b.problem)):
@@ -731,6 +904,29 @@ def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     shifts = sorted(resolve_shifts(p.shifts, b.problem))
     days = [b.index.day(d) for d in resolve_dates(p.dates, b.problem)]
     if p.mode == "mentor":
+        if p.max_mentees_per_mentor is not None:
+            cap = p.max_mentees_per_mentor
+            group_a_set = set(group_a)
+            mentors_pool = [m for m in group_b if m not in group_a_set]
+            for i in days:
+                for code in shifts:
+                    mentee_terms = [t for a in group_a for t in b.terms(a, i, frozenset({code}))]
+                    if not mentee_terms:
+                        continue
+                    mentor_terms = [
+                        t for m in mentors_pool for t in b.terms(m, i, frozenset({code}))
+                    ]
+                    expr = sum(mentee_terms) - cap * sum(mentor_terms)
+                    if isinstance(expr, int):
+                        if expr > 0:
+                            b.broken(rule, expr)
+                    elif not b.soft(rule):
+                        b.enforce(b.model.add(expr <= 0), rule)
+                    else:
+                        slack = b.model.new_int_var(0, len(mentee_terms), "")
+                        b.model.add_max_equality(slack, [expr, 0])
+                        b.penalize(rule, slack)
+            return
         for mentee in group_a:
             for i in days:
                 for code in shifts:
@@ -876,7 +1072,7 @@ def _pattern_occurrence(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) 
         monthly_only = DateSelector(monthly_nth_weekdays=p.dates.monthly_nth_weekdays)
         if not resolve_dates(monthly_only, b.problem):
             return
-    positions = list(range(b.n)) if p.window == "horizon" else list(range(-b.offset, b.n))
+    positions = list(range(b.n)) if p.window in ("horizon", "day") else list(range(-b.offset, b.n))
     dates = [b.index.ext_date(pos) for pos in positions]
     windows = _counter_windows(p.window, positions, dates, p.window_days)
     steps = [resolve_shifts(step, b.problem) for step in p.steps]

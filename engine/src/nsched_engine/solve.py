@@ -25,9 +25,10 @@ from typing import Any, Literal
 import ortools
 from ortools.sat.python import cp_model
 
-from nsched_engine.check import Violation, evaluate
+from nsched_engine.check import Violation, evaluate, evaluate_schedule
 from nsched_engine.compile import ModelBuilder
 from nsched_engine.compile.model_builder import TIERS, model_counts
+from nsched_engine.problem.models import OncallAssignment
 from nsched_engine.problem.validate import ValidatedProblem
 
 Status = Literal["optimal", "feasible", "time_limit", "infeasible", "unknown", "error"]
@@ -158,6 +159,7 @@ class SolveResult:
     solver_measures: dict[str, int] = field(default_factory=dict)  # soft rules, solver side
     breaches: dict[str, tuple[Violation, ...]] = field(default_factory=dict)
     trace: SolveTrace | None = None
+    oncall_assignments: tuple[OncallAssignment, ...] = ()
 
 
 def overall_status(stages: tuple[StageResult, ...]) -> Status:
@@ -344,6 +346,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         "stats_schema_version": "nsched-solve-stats/v3",
         "legacy_fields_version": "nsched-solve-stats/v2",
         "assignment_variables": len(builder.x),
+        "oncall_variables": len(builder.oncall_x),
         "model_variables_total": compiled_counts.model_variables_total,
         "model_boolean_variables": compiled_counts.model_boolean_variables,
         "model_integer_variables": compiled_counts.model_integer_variables,
@@ -561,6 +564,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     model.clear_objective()
 
     roster = _roster(builder, values)
+    oncall_assignments = _oncall_assignments(builder, values)
     if options.capture_trace:
         snapshots.append(
             _solution_snapshot(
@@ -572,7 +576,11 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
             )
         )
     check_started = time.monotonic()
-    evaluation = evaluate(problem, roster)
+    evaluation = (
+        evaluate_schedule(problem, roster, oncall_assignments=oncall_assignments)
+        if oncall_assignments or builder.oncall_codes or builder.index.oncall_only_codes
+        else evaluate(problem, roster)
+    )
     stats["check_time_s"] = time.monotonic() - check_started
     _finish_stats(stats, run_started)
     if evaluation.violations:
@@ -602,6 +610,7 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         solver_measures=values.measures,
         breaches=evaluation.breaches,
         trace=_trace(options.capture_trace, model_samples, solver_calls, snapshots),
+        oncall_assignments=oncall_assignments,
     )
 
 
@@ -610,6 +619,7 @@ class _Values:
     cells: dict[tuple[str, int, str], int]
     measures: dict[str, int]
     full_solution: tuple[int, ...] | None = None
+    oncall_cells: dict[tuple[str, int, str], int] = field(default_factory=dict)
 
 
 class _FirstSolutionRecorder(cp_model.CpSolverSolutionCallback):
@@ -641,11 +651,12 @@ def _capture_values(
     full_solution: tuple[int, ...] | None = None,
 ) -> _Values:
     cells = {key: int(boolean_value(var)) for key, var in builder.x.items()}
+    oncall_cells = {key: int(boolean_value(var)) for key, var in builder.oncall_x.items()}
     measures = {}
     for rule_id in soft:
         expr = builder.measure(rule_id)
         measures[rule_id] = expr if isinstance(expr, int) else int(value(expr))
-    return _Values(cells, measures, full_solution)
+    return _Values(cells, measures, full_solution, oncall_cells)
 
 
 def _snapshot(
@@ -687,6 +698,9 @@ def _apply_roster_hint(builder: ModelBuilder, roster: Mapping[tuple[str, date], 
 def _apply_values_hint(builder: ModelBuilder, values: _Values) -> None:
     for key, variable in builder.x.items():
         builder.model.add_hint(variable, values.cells[key])
+    for key, variable in builder.oncall_x.items():
+        if key in values.oncall_cells:
+            builder.model.add_hint(variable, values.oncall_cells[key])
 
 
 def _apply_full_solution_hint(builder: ModelBuilder, values: tuple[int, ...] | None) -> None:
@@ -722,6 +736,20 @@ def _roster(builder: ModelBuilder, values: _Values) -> Roster:
         for (staff_id, day, code), on in values.cells.items()
         if on
     }
+
+
+def _oncall_assignments(builder: ModelBuilder, values: _Values) -> tuple[OncallAssignment, ...]:
+    items = [
+        OncallAssignment(
+            staff_id=staff_id,
+            date=builder.index.dates[day],
+            shift_code=code,
+            slot=builder.index.shifts[code].slot,  # type: ignore[arg-type]
+        )
+        for (staff_id, day, code), on in values.oncall_cells.items()
+        if on
+    ]
+    return tuple(sorted(items, key=lambda a: (a.staff_id, a.date, a.slot, a.shift_code)))
 
 
 def _solution_snapshot(

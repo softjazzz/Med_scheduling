@@ -2,12 +2,43 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
-from nsched_engine.problem.models import ShiftType, Staff
+from nsched_engine.problem.models import (
+    ExternalPublishedNight,
+    OncallAssignment,
+    Segment,
+    ShiftType,
+    Staff,
+)
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import horizon_dates
+
+
+def shift_bounds(segments: Sequence[Segment], day: date) -> tuple[datetime, datetime]:
+    """Return (earliest_start, latest_end) across all segments of a shift on ``day``."""
+    base = datetime.combine(day, time(0, 0))
+    starts: list[datetime] = []
+    ends: list[datetime] = []
+    for seg in segments:
+        begin_m, end_m = seg.absolute_minutes()
+        starts.append(base + timedelta(minutes=begin_m))
+        ends.append(base + timedelta(minutes=end_m))
+    return min(starts), max(ends)
+
+
+def matches_external_night(
+    rec: ExternalPublishedNight,
+    selected_codes: AbstractSet[str],
+    index: ProblemIndex,
+) -> bool:
+    """Unified matching predicate for external published nights (including cross-ward codes)."""
+    return (rec.shift_code in selected_codes) or (
+        rec.shift_code not in index.shifts and bool(rec.segments)
+    )
 
 
 @dataclass(frozen=True)
@@ -24,12 +55,34 @@ class ProblemIndex:
     shifts: dict[str, ShiftType]
     staff: dict[str, Staff]
     tail: dict[tuple[str, date], str]
+    oncall_tail: dict[tuple[str, date], tuple[OncallAssignment, ...]]
+    _effective_external_nights: tuple[ExternalPublishedNight, ...]
+    _external_nights_by_staff: dict[str, tuple[ExternalPublishedNight, ...]]
     _day_of: dict[date, int]
 
     @classmethod
     def build(cls, problem: ValidatedProblem) -> ProblemIndex:
         dates = horizon_dates(problem.horizon)
         tail = {(c.staff_id, c.date): c.shift_code for c in problem.model.history.tail}
+        oc_by_cell: dict[tuple[str, date], list[OncallAssignment]] = {}
+        for oc in problem.model.history.oncall_tail:
+            oc_by_cell.setdefault((oc.staff_id, oc.date), []).append(oc)
+        oncall_tail = {k: tuple(v) for k, v in oc_by_cell.items()}
+        replaced = problem.model.history.replaced_assignment_ids
+        eff_ext = tuple(
+            sorted(
+                (
+                    rec
+                    for rec in problem.model.history.external_published_nights
+                    if rec.assignment_id not in replaced
+                ),
+                key=lambda r: (r.staff_id, r.date, r.assignment_id),
+            )
+        )
+        ext_by_staff_list: dict[str, list[ExternalPublishedNight]] = {}
+        for rec in eff_ext:
+            ext_by_staff_list.setdefault(rec.staff_id, []).append(rec)
+        ext_by_staff = {k: tuple(v) for k, v in ext_by_staff_list.items()}
         start = problem.horizon.start
         earliest = min((d for _, d in tail), default=start)
         history = tuple(earliest + timedelta(days=i) for i in range((start - earliest).days))
@@ -40,6 +93,9 @@ class ProblemIndex:
             shifts={s.code: s for s in problem.shift_types},
             staff={s.id: s for s in problem.staff},
             tail=tail,
+            oncall_tail=oncall_tail,
+            _effective_external_nights=eff_ext,
+            _external_nights_by_staff=ext_by_staff,
             _day_of={d: i for i, d in enumerate(dates)},
         )
 
@@ -62,6 +118,15 @@ class ProblemIndex:
 
     def tail_code(self, staff_id: str, when: date) -> str | None:
         return self.tail.get((staff_id, when))
+
+    def oncall_tail_for(self, staff_id: str, when: date) -> tuple[OncallAssignment, ...]:
+        return self.oncall_tail.get((staff_id, when), ())
+
+    def effective_external_nights(self) -> tuple[ExternalPublishedNight, ...]:
+        return self._effective_external_nights
+
+    def external_nights_for_staff(self, staff_id: str) -> tuple[ExternalPublishedNight, ...]:
+        return self._external_nights_by_staff.get(staff_id, ())
 
     @property
     def primary_codes(self) -> frozenset[str]:
