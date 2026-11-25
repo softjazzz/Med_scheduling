@@ -1,0 +1,8 @@
+# S28（1C）合成验收基准与双线演示种子包 — 任务清单
+
+- [ ] **T1.1 引擎基准与观测器红灯测试**（对应 AC-01、AC-02、AC-03、AC-04）：新建 `engine/tests/test_s28_procurement_benchmarks.py`，覆盖 30 人跨月可行基准与见证班表（含 `prior_month_effective_nights`）、30 人跨月可解释硬冲突、52 人 ICU（`26+26`）与 80 人四病区来源强校验（含 `timing_boundary`）、以及 `s28_procurement_baseline` 观测报告 7 点计时与指纹断言；运行 pytest 记录初始失败红灯。
+- [ ] **T1.2 公开 API 阶段一贯通、路线 A 校验桥接与双线演示种子包红灯测试**（对应 AC-05、AC-06）：新建 `api/tests/test_s28_stage1_and_demo_seeds.py`，覆盖 `GET /demo-seeds`、`POST /wards/{id}/apply-demo-seed`（`code_only=True`/`False` 无真名与无手机号、审计无姓名/工号、非空拒绝 `409`、版本冲突 `409`、`nurse` 拒绝 `403`、灌入后 `statistics`/`statistics.xlsx`/求解零硬违规）及 1A+1B+1C 同数据端到端贯通（含公开 `/rosters/validate` 与 `/rosters` 对“仅备班”硬违规 `0` 与跨日 `07:59` 重叠拦截）；运行 pytest 记录初始失败红灯。
+- [ ] **T2.1 实现引擎采购基准模块与基准观测 CLI**（对应 AC-01..AC-04）：实现 `engine/src/nsched_engine/benchmarks/procurement.py` 与 `tools/bench/s28_procurement_baseline.py`，同步 `engine/pyproject.toml` `pyright` 检查列表，使 `test_s28_procurement_benchmarks.py` 全绿且 `engine` `ruff` / `pyright` 零错误。
+- [ ] **T2.2 实现路线 A 公开校验桥接、双线演示种子包服务与 API 路由**（对应 AC-05、AC-06）：更新 `api/src/nsched_api/domain/config.py`、`domain/workbench.py`、`routes/rosters.py`，新增 `domain/demo_seeds.py` 并扩展 `routes/templates.py`，保持 `/ward-templates` 与既有单班/S26/S27 回归全绿，使 `test_s28_stage1_and_demo_seeds.py` 全绿且 `api` `ruff` / `pyright` 零错误。
+- [ ] **T3.1 生成阶段一合成基准观测产物并编写 S28 完成报告**（对应 AC-04、AC-06）：串行运行 `tools/bench/s28_procurement_baseline.py --out docs/results/s28-stage1-procurement-baseline.json`，编写 `docs/specs/S28-synthetic-acceptance-benchmarks/report.md`，更新本文件勾选状态与 `docs/specs/README.md`。
+- [ ] **T3.2 冻结工作树并串行执行默认全量门禁收口提交**（对应 AC-06 及阶段一退出条件）：确认无后台残留进程且 `NSCHED_WSL_DISTRO=DSH-Ubuntu-D`，运行默认全量 `tools/commit-checked.sh` 完成阶段一（1A + 1B + 1C）统一收口提交。
