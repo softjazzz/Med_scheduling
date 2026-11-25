@@ -725,3 +725,144 @@ body {
     max-width: 100%;
   }
 }
+
+/* -- S29: soft objective banner, governance panel, preset chips & transition builder -- */
+
+.soft-objective-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #f0f5ff;
+  border: 1px solid #adc6ff;
+  border-radius: 8px;
+  max-width: 100%;
+}
+
+.soft-objective-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.soft-objective-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.soft-objective-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.soft-objective-step .ant-tag {
+  margin-inline-end: 0;
+  white-space: normal;
+  height: auto;
+}
+
+.soft-objective-arrow {
+  color: #597ef7;
+  font-weight: 600;
+}
+
+.governance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.governance-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #fafafa;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.governance-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.governance-item-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.governance-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.rule-preset-chips {
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.rule-preset-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.rule-preset-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rule-preset-chip {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  padding-block: 3px;
+}
+
+.shift-transition-builder {
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.transition-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.transition-select {
+  min-width: 118px;
+  max-width: 100%;
+}
+
+.transition-relation {
+  min-width: 92px;
+}
+
+@media (max-width: 480px) {
+  .governance-grid {
+    grid-template-columns: 1fr;
+  }
+}

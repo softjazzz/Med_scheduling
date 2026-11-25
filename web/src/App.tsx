@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, getToken, setToken, setUnauthorizedHandler } from "./api/client";
 import type { Me, Proposal } from "./api/types";
 import { type Session, SessionContext } from "./context";
+import { ROLE_TEXT } from "./labels";
 import { Assistant } from "./pages/Assistant";
 import { History } from "./pages/History";
 import { Login } from "./pages/Login";
@@ -189,7 +190,7 @@ export function App() {
         ? {
             me,
             ward,
-            canWrite: me.role === "head_nurse",
+            canWrite: me.scopes ? me.scopes.write_ward_ids.includes(ward.id) : me.role === "head_nurse",
             refreshMe: loadMe,
             periodId,
             setPeriodId,
@@ -290,7 +291,7 @@ export function App() {
           <span className="header-spacer" />
           {!narrow && (
             <span className="header-user">
-              {me.user.display_name}（{me.role === "head_nurse" ? "护士长" : "护士"}）
+              {me.user.display_name}（{ROLE_TEXT[me.role] ?? me.role}）
             </span>
           )}
           <Button
@@ -311,7 +312,10 @@ export function App() {
               {menu}
               <div className="sider-footer">
                 <span className="user-avatar" aria-hidden>{me.user.display_name.slice(0, 1)}</span>
-                <div><strong>{me.user.display_name}</strong><span>{session.canWrite ? "护士长" : "护士 · 只读"}</span></div>
+                <div>
+                  <strong>{me.user.display_name}</strong>
+                  <span>{session.canWrite ? (ROLE_TEXT[me.role] ?? "护士长") : `${ROLE_TEXT[me.role] ?? "护士"} · 只读`}</span>
+                </div>
               </div>
             </Layout.Sider>
           )}

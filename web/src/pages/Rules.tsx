@@ -1,14 +1,43 @@
-// Rules in nursing language, grouped as in PRD F2, with editing and version history
-// (S08 AC-17; S13 AC-06 .. AC-11).
+// Rules in nursing language, grouped as in PRD F2, with editing, version history,
+// fixed soft objective order, rule governance switches, 12 preset chips & 4-tuple transition builder
+// (S08 AC-17; S13 AC-06..11; S29 T7).
 
-import { DeleteOutlined, EditOutlined, HistoryOutlined, PlusOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Card, Collapse, Drawer, Empty, List, Space, Table, Tag, Tooltip, Typography } from "antd";
-import { useState } from "react";
+import {
+  DeleteOutlined,
+  EditOutlined,
+  HistoryOutlined,
+  LockOutlined,
+  PlusOutlined,
+  SafetyCertificateOutlined,
+  UnlockOutlined,
+} from "@ant-design/icons";
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Checkbox,
+  Collapse,
+  Drawer,
+  Empty,
+  InputNumber,
+  List,
+  Space,
+  Switch,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+} from "antd";
+import { useEffect, useState } from "react";
 
 import { api } from "../api/client";
 import type {
+  GovernanceEffectiveEntry,
+  GovernanceKey,
   RuleAttention,
   RuleEntry,
+  RuleGovernanceResponse,
   RuleSet,
   RuleSetVersionSummary,
   RuleType,
@@ -17,9 +46,12 @@ import type {
   WardTemplate,
 } from "../api/types";
 import { RuleEditor } from "../components/rule-editor/RuleEditor";
+import { RulePresetChips } from "../components/rule-editor/RulePresetChips";
+import { ShiftTransitionBuilder } from "../components/rule-editor/ShiftTransitionBuilder";
 import { useSession, wardPath } from "../context";
 import {
   ATTENTION_TEXT,
+  GOVERNANCE_SOURCE_TEXT,
   ORIGIN_TEXT,
   PRIORITY_TEXT,
   type RuleGroup,
@@ -29,6 +61,43 @@ import {
 import { errorText, useLoad } from "../useLoad";
 
 const GROUPS: RuleGroup[] = ["安全覆盖", "休息与工时", "公平与意愿", "变更稳定"];
+
+interface GovernanceItemDef {
+  key: GovernanceKey;
+  label: string;
+  kind: "bool" | "int";
+  unit?: string;
+  min?: number;
+  max?: number;
+  neverDelegatable?: boolean;
+}
+
+const GOVERNANCE_ITEMS: readonly GovernanceItemDef[] = [
+  { key: "pregnancy_prohibition_enabled", label: "孕哺禁排硬开关", kind: "bool", neverDelegatable: true },
+  { key: "independent_duty_check_enabled", label: "独立值班资质校验开关", kind: "bool", neverDelegatable: true },
+  { key: "department_load_balance_enabled", label: "大科负荷均衡开关", kind: "bool" },
+  { key: "emergency_tier2_tier3_enabled", label: "应急二值+三值开关", kind: "bool", neverDelegatable: true },
+  { key: "night_interval_hours", label: "夜班最小间隔", kind: "int", unit: "小时", min: 12, max: 96 },
+  { key: "monthly_night_max", label: "自然月夜班上限", kind: "int", unit: "次", min: 1, max: 31 },
+  { key: "daily_work_minutes_max", label: "单日工时上限", kind: "int", unit: "分钟", min: 240, max: 1440 },
+  { key: "consecutive_night_max", label: "连续夜班上限", kind: "int", unit: "天", min: 1, max: 7 },
+  { key: "mentor_capacity", label: "带教容量（1 师带实习生）", kind: "int", unit: "人", min: 1, max: 5 },
+];
+
+function isFullGovernanceEntry(v: unknown): v is GovernanceEffectiveEntry {
+  return typeof v === "object" && v !== null && "value" in v;
+}
+
+function readGovValue(gov: RuleGovernanceResponse | undefined, key: GovernanceKey): boolean | number | undefined {
+  const raw = gov?.effective?.[key];
+  if (raw === undefined) return undefined;
+  return isFullGovernanceEntry(raw) ? raw.value : raw;
+}
+
+function readGovEntry(gov: RuleGovernanceResponse | undefined, key: GovernanceKey): GovernanceEffectiveEntry | null {
+  const raw = gov?.effective?.[key];
+  return isFullGovernanceEntry(raw) ? raw : null;
+}
 
 function validity(r: RuleEntry): string {
   const { valid_from: from, valid_until: until } = r.meta;
@@ -45,6 +114,7 @@ export function Rules() {
   const staffQ = useLoad(() => api.get<Staff[]>(`${base}/staff`), [base]);
   const templatesQ = useLoad(() => api.get<WardTemplate[]>("/ward-templates"), []);
   const catalogQ = useLoad(() => api.get<RuleType[]>("/rule-types"), []);
+  const govQ = useLoad(() => api.get<RuleGovernanceResponse>(`${base}/rule-governance`), [base]);
   const attentionQ = useLoad(
     () => api.get<{ on: string; items: RuleAttention[] }>(`${base}/rule-set/attention`),
     [base, ruleSetQ.data?.version],
@@ -52,10 +122,37 @@ export function Rules() {
   const attention = attentionQ.data?.items ?? [];
   const flags = (id: string) => attention.filter((a) => a.rule_id === id);
   const [busy, setBusy] = useState<string | null>(null);
-  const [editor, setEditor] = useState<{ open: boolean; editing: RuleEntry | null }>({ open: false, editing: null });
+  const [editor, setEditor] = useState<{ open: boolean; editing: RuleEntry | null; initial: RuleEntry | null }>({
+    open: false,
+    editing: null,
+    initial: null,
+  });
   const [historyOpen, setHistoryOpen] = useState(false);
   const [versions, setVersions] = useState<RuleSetVersionSummary[]>([]);
   const [viewing, setViewing] = useState<RuleSet | null>(null);
+  const [govDraft, setGovDraft] = useState<Partial<Record<GovernanceKey, boolean | number>>>({});
+  const [govDirtyKeys, setGovDirtyKeys] = useState<Set<GovernanceKey>>(new Set());
+  const [govWhitelist, setGovWhitelist] = useState<string[] | null>(null);
+  const [govSaving, setGovSaving] = useState(false);
+
+  const gov = govQ.data;
+  const isNurse = session.me.role === "nurse";
+  const isNursingDept = session.me.role === "nursing_dept";
+  // Governance editability MUST come from server's `can_edit_ward_governance` (not session.canWrite).
+  const canEditGovernance = Boolean(gov?.can_edit_ward_governance);
+
+  useEffect(() => {
+    if (!gov) return;
+    const next: Partial<Record<GovernanceKey, boolean | number>> = {};
+    for (const item of GOVERNANCE_ITEMS) {
+      const val = readGovValue(gov, item.key);
+      if (val !== undefined) next[item.key] = val;
+    }
+    setGovDraft(next);
+    setGovDirtyKeys(new Set());
+    setGovWhitelist(gov.ward_overridable_keys ?? null);
+  }, [gov]);
+
   const rules = ruleSetQ.data?.rules ?? [];
   const version = ruleSetQ.data?.version ?? 0;
   const emptyWard = shiftsQ.data !== undefined && shiftsQ.data.length === 0;
@@ -125,8 +222,181 @@ export function Rules() {
     }
   };
 
+  const updateGovField = (key: GovernanceKey, value: boolean | number) => {
+    setGovDraft((prev) => ({ ...prev, [key]: value }));
+    setGovDirtyKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const whitelistChanged =
+    isNursingDept &&
+    govWhitelist !== null &&
+    JSON.stringify([...govWhitelist].sort()) !== JSON.stringify([...(gov?.ward_overridable_keys ?? [])].sort());
+
+  const saveGovernance = async () => {
+    if (!gov || !canEditGovernance) return;
+    const payload: Record<string, unknown> = {
+      expected_version: gov.ward_record_version ?? 0,
+    };
+    for (const key of govDirtyKeys) {
+      const val = govDraft[key];
+      if (val !== undefined) payload[key] = val;
+    }
+    if (whitelistChanged && govWhitelist !== null) {
+      payload.ward_overridable_keys = govWhitelist;
+    }
+    if (Object.keys(payload).length <= 1) {
+      message.info("没有需要保存的治理开关改动");
+      return;
+    }
+    setGovSaving(true);
+    try {
+      await api.put(`/rule-governance/scopes/ward/${session.ward.id}`, payload);
+      message.success("治理开关配置已保存");
+      await govQ.reload();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setGovSaving(false);
+    }
+  };
+
   return (
     <div className="page">
+      {gov?.soft_objective_order && gov.soft_objective_order.length > 0 && (
+        <div className="soft-objective-bar mb" role="region" aria-label="固定软目标优先顺序">
+          <div className="soft-objective-title">
+            <Typography.Text strong>固定软目标优先顺序</Typography.Text>
+            <Tag color="geekblue">院方固定顺序，不可调序</Tag>
+          </div>
+          <div className="soft-objective-flow">
+            {gov.soft_objective_order.map((item, idx) => (
+              <span key={item.key} className="soft-objective-step">
+                <Tag color="blue">
+                  {item.rank}. {item.label}
+                </Tag>
+                {idx < gov.soft_objective_order.length - 1 && <span className="soft-objective-arrow">→</span>}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {gov && (
+        <Collapse
+          size="small"
+          className="governance-panel mb"
+          items={[
+            {
+              key: "governance",
+              label: (
+                <Space wrap size={6}>
+                  <SafetyCertificateOutlined />
+                  <span>硬规则治理开关与核心参数</span>
+                  {canEditGovernance ? (
+                    <Tag color="green">可编辑</Tag>
+                  ) : (
+                    <Tag>只读</Tag>
+                  )}
+                  {!isNurse && gov.ward_overridable_keys && (
+                    <Typography.Text type="secondary">
+                      （病区可调项：{gov.ward_overridable_keys.length} 项）
+                    </Typography.Text>
+                  )}
+                </Space>
+              ),
+              children: (
+                <div>
+                  <div className="governance-grid">
+                    {GOVERNANCE_ITEMS.map((item) => {
+                      const entry = readGovEntry(gov, item.key);
+                      const val = govDraft[item.key] ?? readGovValue(gov, item.key);
+                      const locked = entry ? entry.locked_for_ward : true;
+                      const editable = canEditGovernance && (isNursingDept || !locked);
+                      return (
+                        <div key={item.key} className="governance-item" data-gov-key={item.key}>
+                          <div className="governance-item-head">
+                            <Typography.Text strong>{item.label}</Typography.Text>
+                            {!isNurse && entry && (
+                              <Space size={4} wrap>
+                                <Tag>{GOVERNANCE_SOURCE_TEXT[entry.source_level] ?? entry.source_level}</Tag>
+                                {entry.locked_for_ward ? (
+                                  <Tag color="default" icon={<LockOutlined />}>
+                                    已锁定
+                                  </Tag>
+                                ) : (
+                                  <Tag color="green" icon={<UnlockOutlined />}>
+                                    病区可调
+                                  </Tag>
+                                )}
+                              </Space>
+                            )}
+                          </div>
+                          <div className="governance-item-control">
+                            {item.kind === "bool" ? (
+                              <Switch
+                                size="small"
+                                checked={Boolean(val)}
+                                disabled={!editable}
+                                onChange={(checked) => updateGovField(item.key, checked)}
+                                aria-label={item.label}
+                              />
+                            ) : (
+                              <InputNumber
+                                size="small"
+                                min={item.min}
+                                max={item.max}
+                                value={typeof val === "number" ? val : undefined}
+                                disabled={!editable}
+                                addonAfter={item.unit}
+                                onChange={(n) => typeof n === "number" && updateGovField(item.key, n)}
+                                aria-label={item.label}
+                              />
+                            )}
+                            {isNursingDept && !item.neverDelegatable && govWhitelist !== null && (
+                              <Checkbox
+                                checked={govWhitelist.includes(item.key)}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setGovWhitelist((prev) => {
+                                    const set = new Set(prev ?? []);
+                                    if (checked) set.add(item.key);
+                                    else set.delete(item.key);
+                                    return [...set].sort();
+                                  });
+                                }}
+                              >
+                                允许病区微调
+                              </Checkbox>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {canEditGovernance && (
+                    <div className="governance-actions mt">
+                      <Button
+                        type="primary"
+                        size="small"
+                        loading={govSaving}
+                        disabled={govDirtyKeys.size === 0 && !whitelistChanged}
+                        onClick={() => void saveGovernance()}
+                      >
+                        保存治理配置
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+        />
+      )}
+
       {emptyWard && session.canWrite && (
         <Card size="small" title="科室还没有班种：选择一个模板开始" className="mb">
           <Space wrap>
@@ -156,9 +426,27 @@ export function Rules() {
           }
         />
       )}
+
+      {canEdit && (shiftsQ.data?.length ?? 0) > 0 && (
+        <>
+          <RulePresetChips
+            shifts={shiftsQ.data ?? []}
+            onPick={(entry) => setEditor({ open: true, editing: null, initial: entry })}
+          />
+          <ShiftTransitionBuilder
+            shifts={shiftsQ.data ?? []}
+            onBuild={(entry) => setEditor({ open: true, editing: null, initial: entry })}
+          />
+        </>
+      )}
+
       <div className="toolbar">
         {canEdit && (
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditor({ open: true, editing: null })}>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setEditor({ open: true, editing: null, initial: null })}
+          >
             新增规则
           </Button>
         )}
@@ -269,7 +557,7 @@ export function Rules() {
                                   size="small"
                                   icon={<EditOutlined />}
                                   aria-label={`修改 ${r.rule.business_label}`}
-                                  onClick={() => setEditor({ open: true, editing: r })}
+                                  onClick={() => setEditor({ open: true, editing: r, initial: null })}
                                 />
                                 <Button
                                   size="small"
@@ -297,6 +585,7 @@ export function Rules() {
         <RuleEditor
           open={editor.open}
           editing={editor.editing}
+          initial={editor.initial}
           rules={rules}
           version={version}
           catalog={catalogQ.data}
@@ -304,9 +593,9 @@ export function Rules() {
           shifts={shiftsQ.data ?? []}
           sites={session.ward.sites}
           base={base}
-          onClose={() => setEditor({ open: false, editing: null })}
+          onClose={() => setEditor({ open: false, editing: null, initial: null })}
           onSaved={() => {
-            setEditor({ open: false, editing: null });
+            setEditor({ open: false, editing: null, initial: null });
             void afterChange();
           }}
         />

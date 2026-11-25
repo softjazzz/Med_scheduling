@@ -1,6 +1,22 @@
 // Nursing-language labels for server values (PRD section 9: no mathematical terms).
 
-import type { Job, RuleEntry, SolveResult, Stage } from "./api/types";
+import type { GovernanceSourceLevel, Job, RuleEntry, SolveResult, Stage, UserRole } from "./api/types";
+
+export const ROLE_TEXT: Record<UserRole, string> = {
+  nursing_dept: "护理部",
+  dept_head_nurse: "科护士长",
+  head_nurse: "护士长",
+  scheduler_specialist: "排班专员",
+  nurse: "护士",
+};
+
+export const GOVERNANCE_SOURCE_TEXT: Record<GovernanceSourceLevel, string> = {
+  default: "院级默认",
+  tenant: "全院",
+  campus: "院区",
+  department: "大科",
+  ward: "本病区",
+};
 
 export const RESULT_TEXT: Record<SolveResult["status"], { text: string; type: "success" | "info" | "warning" | "error" }> = {
   optimal: { text: "已生成合规班表，并已证明在各项目标上最优", type: "success" },

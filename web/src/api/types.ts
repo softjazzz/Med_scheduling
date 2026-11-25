@@ -18,10 +18,29 @@ export interface WardSummary {
   sites: Site[];
 }
 
+export type UserRole =
+  | "nursing_dept"
+  | "dept_head_nurse"
+  | "head_nurse"
+  | "scheduler_specialist"
+  | "nurse";
+
+export interface UserScopes {
+  read_ward_ids: string[];
+  write_ward_ids: string[];
+  read_department_ids: string[];
+  write_department_ids: string[];
+  read_campus_ids: string[];
+  write_campus_ids: string[];
+  cross_ward_copy_ward_ids: string[];
+}
+
 export interface Me {
   user: { id: string; display_name: string };
-  role: "head_nurse" | "nurse";
+  role: UserRole;
+  staff_id?: string | null;
   wards: WardSummary[];
+  scopes?: UserScopes;
 }
 
 export interface Staff {
@@ -39,21 +58,104 @@ export interface Staff {
   archived: boolean;
 }
 
+export interface ShiftSegment {
+  start: string;
+  end: string;
+  day_offset: number;
+}
+
+export interface WinterSummerSchedule {
+  enabled: boolean;
+  summer_start_mmdd: string | null;
+  summer_end_mmdd: string | null;
+}
+
 export interface ShiftType {
   id: string;
   code: string;
   display_name: string;
   color: string;
   state: "work" | "rest" | "leave";
-  segments: { start: string; end: string; day_offset: number }[];
+  segments: ShiftSegment[];
+  summer_segments?: ShiftSegment[] | null;
+  winter_summer_schedule?: WinterSummerSchedule | null;
   paid_minutes: number;
   tags: string[];
   site: string | null;
   counts_as_rest_day: boolean | null;
   counts_as_work_day: boolean | null;
+  is_night?: boolean;
+  night_allowance_eligible?: boolean;
+  overtime_eligible?: boolean;
+  perf_eligible?: boolean;
+  perf_group?: string | null;
+  note?: string | null;
+  template_id?: string | null;
+  template_version?: number | null;
+  locked_fields?: string[];
   sort_order: number;
   version: number;
   archived: boolean;
+}
+
+export interface HospitalShiftTemplate {
+  id: string;
+  code: string;
+  display_name: string;
+  color: string;
+  state: "work" | "rest" | "leave";
+  segments: ShiftSegment[];
+  summer_segments: ShiftSegment[] | null;
+  winter_summer_schedule: WinterSummerSchedule | null;
+  paid_minutes: number;
+  tags: string[];
+  counts_as_rest_day: boolean | null;
+  counts_as_work_day: boolean | null;
+  is_night: boolean;
+  night_allowance_eligible: boolean;
+  overtime_eligible: boolean;
+  perf_eligible: boolean;
+  perf_group: string | null;
+  note: string | null;
+  sort_order: number;
+  version: number;
+  archived: boolean;
+}
+
+export type GovernanceKey =
+  | "pregnancy_prohibition_enabled"
+  | "independent_duty_check_enabled"
+  | "department_load_balance_enabled"
+  | "emergency_tier2_tier3_enabled"
+  | "night_interval_hours"
+  | "monthly_night_max"
+  | "daily_work_minutes_max"
+  | "consecutive_night_max"
+  | "mentor_capacity";
+
+export type GovernanceSourceLevel = "default" | "tenant" | "campus" | "department" | "ward";
+
+export interface SoftObjectiveItem {
+  rank: number;
+  key: string;
+  label: string;
+}
+
+export interface GovernanceEffectiveEntry {
+  value: boolean | number;
+  source_level: GovernanceSourceLevel;
+  source_scope_id: string | null;
+  locked_for_ward: boolean;
+}
+
+export interface RuleGovernanceResponse {
+  ward_id?: string;
+  /** Full object entries for management roles; redacted scalar values for nurse role. */
+  effective: Record<string, GovernanceEffectiveEntry | boolean | number>;
+  ward_overridable_keys?: string[];
+  ward_record_version?: number;
+  can_edit_ward_governance?: boolean;
+  soft_objective_order: SoftObjectiveItem[];
 }
 
 export interface RuleEntry {

@@ -169,11 +169,14 @@ def main() -> None:
                 "token": admin.issue_token(conn, multiward_head),
                 "wards": [seeded["ward"], str(grid_ward)],
             }
+            nursing_dept_user = admin.create_user(conn, tenant, "演示护理部", "nursing_dept")
+            nursing_dept_token = admin.issue_token(conn, nursing_dept_user)
         info = seeded | {
             "dsn": pg.dsn(APP_ROLE, DBNAME),
             "fixtures": fixtures(out),
             "grid": grid,
             "multiward": multiward,
+            "nursing_dept_token": nursing_dept_token,
         }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin
