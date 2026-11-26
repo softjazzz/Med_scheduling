@@ -1,0 +1,727 @@
+// 390px Mobile H5 portal (#/mobile): masked roster view, nurse self-service,
+// head-nurse draft edit & approval submit (publish button strictly hidden) (S35 AC-07).
+
+import {
+  ArrowLeftOutlined,
+  BellOutlined,
+  CalendarOutlined,
+  CheckOutlined,
+  FormOutlined,
+} from "@ant-design/icons";
+import {
+  Alert,
+  App,
+  Badge,
+  Button,
+  Card,
+  DatePicker,
+  Empty,
+  Form,
+  Input,
+  List,
+  Radio,
+  Select,
+  Space,
+  Spin,
+  Tag,
+  Typography,
+} from "antd";
+import type { Dayjs } from "dayjs";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { api } from "../api/client";
+import type {
+  BccNotification,
+  BccNotificationsResponse,
+  MobileRosterEntry,
+  MobileRosterResponse,
+  OpenShift,
+  Period,
+  PeriodRequest,
+  RosterVersion,
+  ShiftType,
+  Staff,
+} from "../api/types";
+import { useSession, wardPath } from "../context";
+import {
+  BCC_EVENT_TYPE_TEXT,
+  dayLabel,
+  hours,
+  OPEN_SHIFT_SLOT_TEXT,
+  OPEN_SHIFT_STATUS_TEXT,
+  ROLE_TEXT,
+  WORKFLOW_STATUS_TEXT,
+} from "../labels";
+import { errorText, useLoad } from "../useLoad";
+
+type MobileTab = "roster" | "actions" | "inbox";
+
+interface BindValues {
+  employee_no: string;
+  name: string;
+}
+
+interface WishValues {
+  range: [Dayjs, Dayjs];
+  wish_mode: "prefer" | "avoid";
+  wish_target: "work" | "rest" | "shifts";
+  shift_codes?: string[];
+}
+
+export function MobilePortal() {
+  const session = useSession();
+  const { message } = App.useApp();
+  const base = wardPath(session);
+  const isNurse = session.me.role === "nurse";
+  const myStaffId = session.me.staff_id ?? null;
+
+  const [tab, setTab] = useState<MobileTab>("roster");
+  const [rosterData, setRosterData] = useState<MobileRosterResponse | null>(null);
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(undefined);
+
+  const [openShifts, setOpenShifts] = useState<OpenShift[]>([]);
+  const [requests, setRequests] = useState<PeriodRequest[]>([]);
+  const [inbox, setInbox] = useState<BccNotificationsResponse>({ unread_count: 0, items: [] });
+
+  const [busy, setBusy] = useState(false);
+  const [draftStaff, setDraftStaff] = useState<string | undefined>(undefined);
+  const [draftDate, setDraftDate] = useState<string | undefined>(undefined);
+  const [draftShift, setDraftShift] = useState<string | undefined>(undefined);
+
+  const [bindForm] = Form.useForm<BindValues>();
+  const [wishForm] = Form.useForm<WishValues>();
+  const wishTarget = Form.useWatch("wish_target", wishForm);
+
+  const periodsQ = useLoad(() => api.get<Period[]>(`${base}/periods`), [base]);
+  const staffQ = useLoad(
+    () => (session.canWrite ? api.get<Staff[]>(`${base}/staff`) : Promise.resolve([])),
+    [base, session.canWrite],
+  );
+  const shiftsQ = useLoad(() => api.get<ShiftType[]>(`${base}/shift-types`), [base]);
+
+  const period =
+    periodsQ.data?.find((p) => p.id === session.periodId) ?? periodsQ.data?.[0] ?? null;
+
+  const loadMobileRoster = useCallback(async () => {
+    if (!period) {
+      setRosterData(null);
+      return;
+    }
+    setRosterLoading(true);
+    try {
+      const data = await api.get<MobileRosterResponse>(
+        `/mobile/wards/${session.ward.id}/periods/${period.id}/roster`,
+      );
+      setRosterData(data);
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setRosterLoading(false);
+    }
+  }, [session.ward.id, period, message]);
+
+  const loadActionsData = useCallback(async () => {
+    if (!period) return;
+    try {
+      const [os, reqs] = await Promise.all([
+        api.get<OpenShift[]>(`${base}/periods/${period.id}/open-shifts`),
+        api.get<PeriodRequest[]>(`${base}/periods/${period.id}/requests`),
+      ]);
+      setOpenShifts(os);
+      setRequests(reqs);
+    } catch {
+      // Ignore transient errors
+    }
+  }, [base, period]);
+
+  const loadInbox = useCallback(async () => {
+    try {
+      const data = await api.get<BccNotificationsResponse>("/notifications?limit=50");
+      setInbox(data);
+    } catch {
+      // Ignore transient errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMobileRoster();
+    void loadActionsData();
+    void loadInbox();
+  }, [loadMobileRoster, loadActionsData, loadInbox]);
+
+  const availableDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of rosterData?.ward_roster ?? []) set.add(item.date);
+    return Array.from(set).sort();
+  }, [rosterData]);
+
+  const filteredWardRoster = useMemo(() => {
+    const list = rosterData?.ward_roster ?? [];
+    if (!selectedDate) return list.slice(0, 60);
+    return list.filter((x) => x.date === selectedDate);
+  }, [rosterData, selectedDate]);
+
+  const myActiveWishCount = useMemo(() => {
+    if (!isNurse || !myStaffId) return 0;
+    return requests.filter((r) => r.kind === "wish" && !r.withdrawn && r.staff_id === myStaffId).length;
+  }, [isNurse, myStaffId, requests]);
+
+  const handleBind = async (v: BindValues) => {
+    setBusy(true);
+    try {
+      await api.post("/me/bind-staff", {
+        ward_id: session.ward.id,
+        employee_no: v.employee_no.trim(),
+        name: v.name.trim(),
+      });
+      message.success("实名绑定成功");
+      await session.refreshMe();
+      await loadMobileRoster();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitWish = async (v: WishValues) => {
+    if (!period) return;
+    setBusy(true);
+    try {
+      await api.post(`${base}/periods/${period.id}/requests`, {
+        kind: "wish",
+        start_date: v.range[0].format("YYYY-MM-DD"),
+        end_date: v.range[1].format("YYYY-MM-DD"),
+        wish_mode: v.wish_mode,
+        wish_target: v.wish_target,
+        shift_codes: v.wish_target === "shifts" ? (v.shift_codes ?? []) : [],
+      });
+      message.success("意愿已提交");
+      wishForm.resetFields(["range", "shift_codes"]);
+      await loadActionsData();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClaimOpenShift = async (item: OpenShift) => {
+    if (!period) return;
+    setBusy(true);
+    try {
+      await api.post(`${base}/periods/${period.id}/open-shifts/${item.id}/claim`, {
+        expected_version: item.version,
+      });
+      message.success("已认领，等待审批");
+      await loadActionsData();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveMobileDraft = async () => {
+    if (!period || !draftStaff || !draftDate || !draftShift) {
+      message.warning("请选择人员、日期与目标班次");
+      return;
+    }
+    setBusy(true);
+    try {
+      const currentVer = period.roster_version;
+      if (currentVer < 1) {
+        message.warning("当前周期尚未生成班表");
+        return;
+      }
+      const fullRoster = await api.get<RosterVersion>(
+        `${base}/periods/${period.id}/rosters/${currentVer}`,
+      );
+      const dateIdx = fullRoster.dates.indexOf(draftDate);
+      if (dateIdx < 0 || !fullRoster.cells[draftStaff]) {
+        message.error("未找到目标班次格");
+        return;
+      }
+      const nextCells: Record<string, string[]> = {};
+      for (const [k, row] of Object.entries(fullRoster.cells)) {
+        nextCells[k] = [...row];
+      }
+      const targetRow = nextCells[draftStaff];
+      if (!targetRow) {
+        message.error("未找到目标人员班次行");
+        return;
+      }
+      targetRow[dateIdx] = draftShift;
+      const saved = await api.post<{ version: number; hard_violations: number }>(
+        `${base}/periods/${period.id}/rosters`,
+        {
+          expected_version: currentVer,
+          cells: nextCells,
+          locks: fullRoster.locks,
+        },
+      );
+      message.success(`移动端草稿已保存为第 ${saved.version} 版`);
+      await periodsQ.reload();
+      await loadMobileRoster();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMobileSubmitApproval = async () => {
+    if (!period || period.roster_version < 1) return;
+    setBusy(true);
+    try {
+      await api.post(`${base}/periods/${period.id}/approvals/submit`, {
+        expected_version: period.roster_version,
+        note: "移动端送审",
+      });
+      message.success("已从移动端送审，请在 PC 端完成最终发布");
+      await periodsQ.reload();
+      await loadMobileRoster();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const markRead = async (item: BccNotification) => {
+    if (item.read_at) return;
+    try {
+      await api.post(`/notifications/${item.id}/read`);
+      await loadInbox();
+    } catch (err) {
+      message.error(errorText(err));
+    }
+  };
+
+  const activeStaff = (staffQ.data ?? []).filter((s) => !s.archived);
+  const activeShifts = (shiftsQ.data ?? []).filter((s) => !s.archived);
+
+  return (
+    <div className="mobile-portal" data-testid="mobile-portal">
+      <header className="mobile-header">
+        <Button
+          type="text"
+          size="small"
+          icon={<ArrowLeftOutlined />}
+          className="mobile-header-btn"
+          onClick={() => {
+            window.location.hash = "#/workbench";
+          }}
+          data-testid="mobile-back-desktop"
+        >
+          桌面版
+        </Button>
+        <div className="mobile-header-title">
+          <strong>{session.ward.name}</strong>
+          <span>{ROLE_TEXT[session.me.role] ?? session.me.role} · 移动门户</span>
+        </div>
+        <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+          H5
+        </Tag>
+      </header>
+
+      <main className="mobile-body">
+        {!isNurse && session.canWrite && (
+          <Alert
+            type="info"
+            showIcon
+            className="mb"
+            data-testid="mobile-pc-publish-banner"
+            title="排班发布仅支持 PC 端操作"
+            description="移动端支持查看脱敏班表、调整草稿并提交审批，最终发布请在 PC 工作台执行。"
+          />
+        )}
+
+        <div className="mobile-period-bar">
+          <Select
+            className="full"
+            value={period?.id}
+            onChange={(id: string) => {
+              session.setPeriodId(id);
+              setSelectedDate(undefined);
+            }}
+            options={(periodsQ.data ?? []).map((p) => ({
+              value: p.id,
+              label: `${p.start_date} 至 ${p.end_date}`,
+            }))}
+            placeholder="选择排班周期"
+            aria-label="移动门户排班周期"
+          />
+        </div>
+
+        {!period ? (
+          <Empty description="暂无排班周期" />
+        ) : tab === "roster" ? (
+          <div data-testid="mobile-tab-roster">
+            {!isNurse && session.canWrite && (
+              <Card
+                size="small"
+                title={
+                  <Space size={6}>
+                    <span>草稿快调与送审</span>
+                    {period.workflow_status && (
+                      <Tag color="geekblue">
+                        {WORKFLOW_STATUS_TEXT[period.workflow_status] ?? period.workflow_status}
+                      </Tag>
+                    )}
+                  </Space>
+                }
+                className="mb"
+                data-testid="mobile-manager-draft-card"
+              >
+                <Space direction="vertical" className="full" size={8}>
+                  <Select
+                    className="full"
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder="选择人员"
+                    value={draftStaff}
+                    onChange={setDraftStaff}
+                    options={activeStaff.map((s) => ({
+                      value: s.code,
+                      label: `${s.name}（${s.code}）`,
+                    }))}
+                    aria-label="草稿人员"
+                  />
+                  <Select
+                    className="full"
+                    placeholder="选择日期"
+                    value={draftDate}
+                    onChange={setDraftDate}
+                    options={availableDates.map((d) => ({ value: d, label: d }))}
+                    aria-label="草稿日期"
+                  />
+                  <Select
+                    className="full"
+                    placeholder="目标班次"
+                    value={draftShift}
+                    onChange={setDraftShift}
+                    options={activeShifts.map((s) => ({
+                      value: s.code,
+                      label: `${s.display_name}（${s.code}）`,
+                    }))}
+                    aria-label="目标班次"
+                  />
+                  <Space wrap>
+                    <Button
+                      type="primary"
+                      size="small"
+                      loading={busy}
+                      disabled={period.roster_version < 1}
+                      onClick={() => void handleSaveMobileDraft()}
+                      data-testid="mobile-save-draft"
+                    >
+                      保存草稿
+                    </Button>
+                    <Button
+                      size="small"
+                      loading={busy}
+                      disabled={period.roster_version < 1}
+                      onClick={() => void handleMobileSubmitApproval()}
+                      data-testid="mobile-submit-approval"
+                    >
+                      提交审批
+                    </Button>
+                  </Space>
+                </Space>
+              </Card>
+            )}
+
+            {rosterLoading ? (
+              <div style={{ textAlign: "center", padding: 24 }}>
+                <Spin />
+              </div>
+            ) : !rosterData || (isNurse && !rosterData.published) ? (
+              <Empty description="当前周期尚未发布正式班表" />
+            ) : (
+              <>
+                {isNurse && (
+                  <Card size="small" title="我的已发布班次" className="mb" data-testid="mobile-my-shifts">
+                    {(rosterData.my_shifts ?? []).length === 0 ? (
+                      <Typography.Text type="secondary">
+                        {myStaffId ? "本周期暂无您的排班记录" : "完成实名绑定后可高亮查看本人班次"}
+                      </Typography.Text>
+                    ) : (
+                      <List
+                        size="small"
+                        dataSource={rosterData.my_shifts}
+                        renderItem={(item: MobileRosterEntry) => {
+                          const dl = dayLabel(item.date);
+                          return (
+                            <List.Item style={{ padding: "6px 0" }}>
+                              <Space size={6}>
+                                <strong>
+                                  {dl.day} 周{dl.weekday}
+                                </strong>
+                                <Tag color="blue">{item.shift_name}</Tag>
+                                {item.slot !== "primary" && (
+                                  <Tag>{OPEN_SHIFT_SLOT_TEXT[item.slot] ?? item.slot}</Tag>
+                                )}
+                              </Space>
+                              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                {hours(item.scheduled_minutes)}h
+                              </Typography.Text>
+                            </List.Item>
+                          );
+                        }}
+                      />
+                    )}
+                  </Card>
+                )}
+
+                <Card
+                  size="small"
+                  title="病区班表（脱敏视图）"
+                  data-testid="mobile-ward-roster"
+                  extra={
+                    <Select
+                      size="small"
+                      allowClear
+                      placeholder="按日筛选"
+                      style={{ width: 122 }}
+                      value={selectedDate}
+                      onChange={setSelectedDate}
+                      options={availableDates.map((d) => ({ value: d, label: d }))}
+                    />
+                  }
+                >
+                  <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+                    仅展示姓名、日期、班次与排班时长，不展示能级、工号、薪酬与管理备注。
+                  </Typography.Paragraph>
+                  <List
+                    size="small"
+                    dataSource={filteredWardRoster}
+                    renderItem={(item: MobileRosterEntry) => (
+                      <List.Item style={{ padding: "6px 0" }} data-testid="mobile-roster-row">
+                        <div style={{ minWidth: 0 }}>
+                          <strong>{item.staff_name}</strong>
+                          <Typography.Text type="secondary" style={{ marginLeft: 6, fontSize: 12 }}>
+                            {item.date}
+                          </Typography.Text>
+                        </div>
+                        <Space size={4}>
+                          <Tag color="geekblue">{item.shift_name}</Tag>
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                            {hours(item.scheduled_minutes)}h
+                          </Typography.Text>
+                        </Space>
+                      </List.Item>
+                    )}
+                  />
+                </Card>
+              </>
+            )}
+          </div>
+        ) : tab === "actions" ? (
+          <div data-testid="mobile-tab-actions">
+            {isNurse && !myStaffId && (
+              <Card size="small" title="实名绑定" className="mb" data-testid="mobile-bind-card">
+                <Form form={bindForm} layout="vertical" onFinish={handleBind}>
+                  <Form.Item name="employee_no" label="工号" rules={[{ required: true }]}>
+                    <Input placeholder="请输入本病区工号" />
+                  </Form.Item>
+                  <Form.Item name="name" label="姓名" rules={[{ required: true }]}>
+                    <Input placeholder="请输入姓名" />
+                  </Form.Item>
+                  <Button type="primary" htmlType="submit" block loading={busy}>
+                    确认绑定
+                  </Button>
+                </Form>
+              </Card>
+            )}
+
+            {isNurse && myStaffId && (
+              <Card
+                size="small"
+                title={
+                  <Space>
+                    <span>提交意愿</span>
+                    <Tag color={myActiveWishCount >= 5 ? "red" : "blue"}>
+                      已用 {myActiveWishCount}/5 条
+                    </Tag>
+                  </Space>
+                }
+                className="mb"
+              >
+                <Form
+                  form={wishForm}
+                  layout="vertical"
+                  initialValues={{ wish_mode: "avoid", wish_target: "work" }}
+                  onFinish={handleSubmitWish}
+                >
+                  <Form.Item name="range" label="日期范围" rules={[{ required: true }]}>
+                    <DatePicker.RangePicker className="full" />
+                  </Form.Item>
+                  <Form.Item name="wish_mode" label="偏好">
+                    <Radio.Group
+                      options={[
+                        { value: "avoid", label: "不希望" },
+                        { value: "prefer", label: "希望" },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Form.Item name="wish_target" label="对象">
+                    <Select
+                      options={[
+                        { value: "work", label: "上班" },
+                        { value: "rest", label: "休息" },
+                        { value: "shifts", label: "指定班次" },
+                      ]}
+                    />
+                  </Form.Item>
+                  {wishTarget === "shifts" && (
+                    <Form.Item name="shift_codes" label="班次" rules={[{ required: true }]}>
+                      <Select
+                        mode="multiple"
+                        options={activeShifts.map((s) => ({
+                          value: s.code,
+                          label: s.display_name,
+                        }))}
+                      />
+                    </Form.Item>
+                  )}
+                  <Button type="primary" htmlType="submit" block loading={busy}>
+                    提交意愿
+                  </Button>
+                </Form>
+              </Card>
+            )}
+
+            <Card size="small" title="开放班认领" data-testid="mobile-open-shifts">
+              {openShifts.length === 0 ? (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前周期暂无开放班" />
+              ) : (
+                <List
+                  size="small"
+                  dataSource={openShifts}
+                  renderItem={(item) => (
+                    <List.Item
+                      style={{ padding: "8px 0" }}
+                      actions={
+                        isNurse && item.status === "open" && myStaffId
+                          ? [
+                              <Button
+                                key="claim"
+                                size="small"
+                                type="primary"
+                                loading={busy}
+                                onClick={() => void handleClaimOpenShift(item)}
+                              >
+                                认领
+                              </Button>,
+                            ]
+                          : []
+                      }
+                    >
+                      <List.Item.Meta
+                        title={
+                          <Space size={4} wrap>
+                            <span>{item.work_date}</span>
+                            <Tag color="blue">{item.shift_code}</Tag>
+                            <Tag>{OPEN_SHIFT_STATUS_TEXT[item.status] ?? item.status}</Tag>
+                          </Space>
+                        }
+                        description={item.note || OPEN_SHIFT_SLOT_TEXT[item.slot]}
+                      />
+                    </List.Item>
+                  )}
+                />
+              )}
+            </Card>
+          </div>
+        ) : (
+          <div data-testid="mobile-tab-inbox">
+            <Card
+              size="small"
+              title={`我的私发通知（未读 ${inbox.unread_count}）`}
+              extra={
+                inbox.unread_count > 0 ? (
+                  <Button
+                    size="small"
+                    icon={<CheckOutlined />}
+                    onClick={async () => {
+                      await api.post("/notifications/read-all");
+                      await loadInbox();
+                    }}
+                  >
+                    全部已读
+                  </Button>
+                ) : null
+              }
+            >
+              {inbox.items.length === 0 ? (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无私发通知" />
+              ) : (
+                <List
+                  size="small"
+                  dataSource={inbox.items}
+                  renderItem={(item) => (
+                    <List.Item
+                      style={{ display: "block", padding: "8px 0" }}
+                      data-testid="mobile-notification-item"
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                        <Tag color={item.read_at ? "default" : "blue"}>
+                          {BCC_EVENT_TYPE_TEXT[item.event_type] ?? item.event_type}
+                        </Tag>
+                        {!item.read_at && (
+                          <Button size="small" type="link" onClick={() => void markRead(item)}>
+                            标已读
+                          </Button>
+                        )}
+                      </div>
+                      <Typography.Text strong style={{ display: "block" }}>
+                        {item.title}
+                      </Typography.Text>
+                      <Typography.Paragraph style={{ marginBottom: 0, fontSize: 13 }}>
+                        {item.body}
+                      </Typography.Paragraph>
+                    </List.Item>
+                  )}
+                />
+              )}
+            </Card>
+          </div>
+        )}
+      </main>
+
+      <nav className="mobile-bottom-nav" aria-label="移动门户导航">
+        <button
+          type="button"
+          className={`mobile-nav-item${tab === "roster" ? " active" : ""}`}
+          onClick={() => setTab("roster")}
+          data-testid="mobile-nav-roster"
+        >
+          <CalendarOutlined />
+          <span>班表</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item${tab === "actions" ? " active" : ""}`}
+          onClick={() => setTab("actions")}
+          data-testid="mobile-nav-actions"
+        >
+          <FormOutlined />
+          <span>意愿与开放班</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item${tab === "inbox" ? " active" : ""}`}
+          onClick={() => setTab("inbox")}
+          data-testid="mobile-nav-inbox"
+        >
+          <Badge count={inbox.unread_count} size="small" offset={[6, -2]}>
+            <BellOutlined />
+          </Badge>
+          <span>通知</span>
+        </button>
+      </nav>
+    </div>
+  );
+}

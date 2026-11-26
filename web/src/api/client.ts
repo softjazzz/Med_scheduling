@@ -51,15 +51,25 @@ function newKey(): string {
   return crypto.randomUUID();
 }
 
+function isMobilePortalRoute(): boolean {
+  try {
+    return typeof window !== "undefined" && window.location.hash.startsWith("#/mobile");
+  } catch {
+    return false;
+  }
+}
+
 async function request<T>(
   method: string,
   path: string,
   body?: unknown,
-  options: { write?: boolean; raw?: boolean; form?: FormData } = {},
+  options: { write?: boolean; raw?: boolean; form?: FormData; extraHeaders?: Record<string, string> } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (isMobilePortalRoute()) headers["X-Client-Channel"] = "h5";
+  if (options.extraHeaders) Object.assign(headers, options.extraHeaders);
   if (options.write) headers["Idempotency-Key"] = newKey();
   let payload: BodyInit | undefined;
   if (options.form) payload = options.form;

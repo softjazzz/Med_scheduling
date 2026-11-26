@@ -7,6 +7,7 @@ import {
   HistoryOutlined,
   LogoutOutlined,
   MenuOutlined,
+  MobileOutlined,
   RobotOutlined,
   ScheduleOutlined,
   TeamOutlined,
@@ -19,10 +20,12 @@ import { api, ApiError, getToken, setToken, setUnauthorizedHandler } from "./api
 import type { Me, Proposal } from "./api/types";
 import { type Session, SessionContext } from "./context";
 import { ROLE_TEXT } from "./labels";
+import { NotificationBell } from "./components/NotificationBell";
 import { Assistant } from "./pages/Assistant";
 import { DeptDashboard } from "./pages/DeptDashboard";
 import { History } from "./pages/History";
 import { Login } from "./pages/Login";
+import { MobilePortal } from "./pages/MobilePortal";
 import { PrintMonthlyView } from "./pages/PrintMonthlyView";
 import { PrintView } from "./pages/PrintView";
 import { Requests } from "./pages/Requests";
@@ -257,6 +260,14 @@ export function App() {
       </SessionContext.Provider>
     );
   }
+  // #/mobile (S35 AC-07: 390px H5 portal without desktop sider)
+  if (route === "mobile") {
+    return (
+      <SessionContext.Provider value={session}>
+        <MobilePortal />
+      </SessionContext.Provider>
+    );
+  }
   const page: PageKey = ALL_PAGES.some((p) => p.key === route) ? (route as PageKey) : "workbench";
   const showSiderDashboards = me.role === "nursing_dept" || me.role === "dept_head_nurse";
   const showHeaderTodayLink = me.role === "head_nurse" || me.role === "scheduler_specialist";
@@ -330,7 +341,18 @@ export function App() {
               {narrow ? "今日" : "今日概览"}
             </Button>
           )}
+          <Button
+            size="small"
+            icon={<MobileOutlined />}
+            data-testid="header-mobile-link"
+            onClick={() => {
+              window.location.hash = "#/mobile";
+            }}
+          >
+            {narrow ? "移动" : "移动门户"}
+          </Button>
           <span className="header-spacer" />
+          <NotificationBell />
           {!narrow && (
             <span className="header-user">
               {me.user.display_name}（{ROLE_TEXT[me.role] ?? me.role}）

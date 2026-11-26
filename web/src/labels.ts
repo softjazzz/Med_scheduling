@@ -2,9 +2,16 @@
 
 import type {
   ApprovalStatus,
+  BccNotificationEventType,
+  ChangeRequestStatus,
+  ChangeRequestType,
   GovernanceSourceLevel,
   Job,
+  LeaveCoverageRuleKind,
   OncallSlot,
+  OpenShiftSlot,
+  OpenShiftStatus,
+  OvertimeCompMode,
   PreflightRiskLevel,
   RuleEntry,
   SolveResult,
@@ -174,3 +181,54 @@ export function hours(minutes: number | null | undefined): string {
   if (minutes === null || minutes === undefined) return "—";
   return (minutes / 60).toFixed(minutes % 60 === 0 ? 0 : 1);
 }
+
+// -- S35 (4B) labels --
+
+export const CHANGE_REQUEST_TYPE_TEXT: Record<ChangeRequestType, string> = {
+  roster_change: "班表修改",
+  overtime_comp: "加减班时长",
+  shift_swap: "换班",
+  oncall_swap: "值班调换",
+  standalone_oncall: "独立值班",
+};
+
+export const CHANGE_REQUEST_STATUS_TEXT: Record<ChangeRequestStatus, string> = {
+  pending: "待审批",
+  approved: "已通过",
+  rejected: "已驳回",
+  withdrawn: "已撤回",
+};
+
+export const OVERTIME_COMP_MODE_TEXT: Record<OvertimeCompMode, string> = {
+  overtime: "加班",
+  undertime: "欠班/减时",
+  comp_off: "调休",
+};
+
+export const OPEN_SHIFT_STATUS_TEXT: Record<OpenShiftStatus, string> = {
+  open: "开放中",
+  claimed: "待审批",
+  approved: "已审批",
+  closed: "已关闭",
+};
+
+export const OPEN_SHIFT_SLOT_TEXT: Record<OpenShiftSlot, string> = {
+  primary: "主班",
+  standby: "备班",
+  oncall_tier2: "二值",
+  oncall_tier3: "三值",
+};
+
+export const LEAVE_COVERAGE_RULE_KIND_TEXT: Record<LeaveCoverageRuleKind, string> = {
+  embargo: "禁休期",
+  min_on_duty: "最小在岗底线",
+};
+
+export const BCC_EVENT_TYPE_TEXT: Record<BccNotificationEventType, string> = {
+  roster_published: "班表发布通知",
+  change_request_approved: "变更申请已通过",
+  change_request_rejected: "变更申请已驳回",
+  open_shift_approved: "开放班认领生效",
+  open_shift_closed: "开放班已关闭",
+  manual_bcc: "病区私发通知",
+};

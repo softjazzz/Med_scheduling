@@ -4,7 +4,7 @@
 
 ---
 
-## T1：迁移 `0019`、双层 RLS、有状态降级守卫与 S23 同步
+## T1：迁移 `0019`、双层 RLS、有状态降级守卫与 S23 同步（已完成）
 - **绑定 AC**：AC-06
 - **目标文件**：
   - `api/src/nsched_api/migrations/versions/0019_s35_requests_open_shifts_notifications.py`
@@ -17,7 +17,7 @@
   2. 实现迁移 `0019` 并同步 `upgrade_preflight.py`（`HEAD_REVISION = "0019"`）与 `upgrade_rehearsal.py`（新增 `rehearsal_down_0019` 并调整 `rehearsal_down_0018` 先无状态降级）；
   3. 运行 `pytest api/tests/test_s35_migration_rls.py` 与 `tools/dev/upgrade_rehearsal.py` 验证全绿。
 
-## T2：护士实名绑定、本人意愿 5 条上限与周四 `Asia/Shanghai` 截止锁
+## T2：护士实名绑定、本人意愿 5 条上限与周四 `Asia/Shanghai` 截止锁（已完成）
 - **绑定 AC**：AC-01
 - **目标文件**：
   - `api/src/nsched_api/domain/preferences.py`（新增）
@@ -29,7 +29,7 @@
   2. 实现 `effective_preference_deadline`、`pg_advisory_xact_lock` 串行计数、`bump_period_requests_version` 调用与 `POST /me/bind-staff`；
   3. 复跑 `pytest api/tests/test_s35_preferences_leave_guard.py` 验证全绿。
 
-## T3：请假同日防撞查询与禁休期/最小在岗底线拦截
+## T3：请假同日防撞查询与禁休期/最小在岗底线拦截（已完成）
 - **绑定 AC**：AC-03
 - **目标文件**：
   - `api/src/nsched_api/domain/leave_coverage.py`（新增）
@@ -42,7 +42,7 @@
   2. 实现 `evaluate_leave_conflicts` 与 `enforce_leave_coverage_rules` 并接入 `create_request`；
   3. 复跑 `pytest api/tests/test_s35_preferences_leave_guard.py` 验证全绿。
 
-## T4：5 类班表变更申请审批与四态开放班认领
+## T4：5 类班表变更申请审批与四态开放班认领（已完成）
 - **绑定 AC**：AC-02、AC-04
 - **目标文件**：
   - `api/src/nsched_api/domain/change_requests.py`（新增）
@@ -56,7 +56,7 @@
   2. 实现两套领域服务与路由（严格保持固定锁序、复用 `check_publishable` 与 `raise_if_week1_dependency_stale`）；
   3. 复跑 `pytest api/tests/test_s35_change_requests_open_shifts.py` 验证全绿。
 
-## T5：BCC 逐人私发通知与门户 H5 脱敏后端接口
+## T5：BCC 逐人私发通知与门户 H5 脱敏后端接口（已完成）
 - **绑定 AC**：AC-05、AC-07（后端契约部分）
 - **目标文件**：
   - `api/src/nsched_api/domain/notifications.py`（新增）
@@ -71,7 +71,7 @@
   2. 实现 BCC 分发与收件箱接口、门户 H5 脱敏视图接口并接入发布与审批链路；
   3. 复跑 `pytest api/tests/test_s35_bcc_mobile_h5.py` 及全量后端 `pytest` 回归验证无破坏。
 
-## T6：前端融合页面（防撞日历 / 5 类申请 / 开放班 / BCC 铃铛 / `#/mobile`）与真实 Chrome E2E
+## T6：前端融合页面（防撞日历 / 5 类申请 / 开放班 / BCC 铃铛 / `#/mobile`）与真实 Chrome E2E（已完成）
 - **绑定 AC**：AC-07、AC-08
 - **目标文件**：
   - `web/src/api/client.ts`（`#/mobile` 自动附 `X-Client-Channel: h5`）

@@ -311,6 +311,9 @@ export interface Period {
   depends_on_period_id?: string | null;
   depends_on_week1_version?: number | null;
   current_week1_version?: number | null;
+  preference_deadline_at?: string | null;
+  effective_preference_deadline_at?: string | null;
+  preference_locked?: boolean;
 }
 
 export interface PeriodRequest {
@@ -408,6 +411,9 @@ export interface VersionSummary {
   depends_on_period_id?: string | null;
   depends_on_week1_version?: number | null;
   current_week1_version?: number | null;
+  preference_deadline_at?: string | null;
+  effective_preference_deadline_at?: string | null;
+  preference_locked?: boolean;
 }
 
 export interface RevalidateDependencyResponse {
@@ -944,4 +950,190 @@ export interface TodayOverviewResponse {
     action_needed_count: number;
   };
   wards: TodayOverviewWard[];
+}
+
+// -- S35 (4B): Leave coverage, 5-type change requests, open shifts, BCC notifications, Mobile H5 --
+
+export type LeaveCoverageRuleKind = "embargo" | "min_on_duty";
+
+export interface LeaveCoverageRule {
+  id: string;
+  ward_id: string;
+  rule_kind: LeaveCoverageRuleKind;
+  name: string;
+  start_date: string;
+  end_date: string;
+  min_total_on_duty: number | null;
+  min_senior_n3: number | null;
+  min_mentor_count: number | null;
+  active: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LeaveConflictStaff {
+  staff_id: string;
+  staff_code: string;
+  staff_name: string;
+}
+
+export interface LeaveConflictEmbargoHit {
+  id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+}
+
+export interface LeaveConflictMinRule {
+  id: string;
+  name: string;
+  min_total_on_duty: number | null;
+  min_senior_n3: number | null;
+  min_mentor_count: number | null;
+}
+
+export interface LeaveConflictDay {
+  date: string;
+  total_active_staff: number;
+  existing_leave_count: number;
+  existing_leaves: LeaveConflictStaff[];
+  scheduled_work_count: number;
+  embargo_hits: LeaveConflictEmbargoHit[];
+  min_on_duty_rules: LeaveConflictMinRule[];
+  projected_remaining_on_duty: number;
+  projected_remaining_n3: number;
+  projected_remaining_mentors: number;
+  would_breach_baseline: boolean;
+}
+
+export interface LeaveConflictsResponse {
+  period_id: string;
+  start_date: string;
+  end_date: string;
+  candidate: LeaveConflictStaff | null;
+  days: LeaveConflictDay[];
+}
+
+export type ChangeRequestType =
+  | "roster_change"
+  | "overtime_comp"
+  | "shift_swap"
+  | "oncall_swap"
+  | "standalone_oncall";
+
+export type ChangeRequestStatus = "pending" | "approved" | "rejected" | "withdrawn";
+
+export type OvertimeCompMode = "overtime" | "undertime" | "comp_off";
+
+export type OpenShiftSlot = "primary" | "standby" | "oncall_tier2" | "oncall_tier3";
+
+export interface ScheduleChangeRequest {
+  id: string;
+  ward_id: string;
+  period_id: string;
+  request_type: ChangeRequestType;
+  requester_staff_id: string;
+  requester_staff_code: string;
+  requester_staff_name: string;
+  target_staff_id: string | null;
+  target_staff_code: string | null;
+  target_staff_name: string | null;
+  target_date: string;
+  end_date: string | null;
+  base_roster_version: number;
+  payload: Record<string, unknown>;
+  note: string | null;
+  status: ChangeRequestStatus;
+  submitted_by: string;
+  submitted_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  applied_roster_version: number | null;
+  version: number;
+}
+
+export type OpenShiftStatus = "open" | "claimed" | "approved" | "closed";
+
+export interface OpenShift {
+  id: string;
+  ward_id: string;
+  period_id: string;
+  work_date: string;
+  shift_code: string;
+  slot: OpenShiftSlot;
+  source_staff_id: string | null;
+  source_staff_code: string | null;
+  source_staff_name: string | null;
+  base_roster_version: number;
+  note: string | null;
+  status: OpenShiftStatus;
+  created_by: string;
+  created_at: string;
+  claimed_by_staff_id: string | null;
+  claimed_by_staff_code: string | null;
+  claimed_by_staff_name: string | null;
+  claimed_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  applied_roster_version: number | null;
+  closed_by: string | null;
+  closed_at: string | null;
+  close_reason: string | null;
+  version: number;
+  transition_history: OpenShiftStatus[];
+}
+
+export type BccNotificationEventType =
+  | "roster_published"
+  | "change_request_approved"
+  | "change_request_rejected"
+  | "open_shift_approved"
+  | "open_shift_closed"
+  | "manual_bcc";
+
+export interface BccNotification {
+  id: string;
+  ward_id: string;
+  recipient_staff_id: string | null;
+  event_type: BccNotificationEventType;
+  ref_type: string;
+  ref_id: string;
+  title: string;
+  body: string;
+  payload: Record<string, unknown>;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface BccNotificationsResponse {
+  unread_count: number;
+  items: BccNotification[];
+}
+
+export interface MobileRosterEntry {
+  staff_code: string;
+  staff_name: string;
+  date: string;
+  shift_code: string;
+  shift_name: string;
+  slot: OpenShiftSlot;
+  scheduled_minutes: number;
+}
+
+export interface MobileRosterResponse {
+  published: boolean;
+  version?: number;
+  published_version?: number | null;
+  can_publish_on_mobile?: boolean;
+  period: {
+    id: string;
+    start_date: string;
+    end_date: string;
+    effective_preference_deadline_at: string;
+    preference_locked: boolean;
+  };
+  my_shifts?: MobileRosterEntry[];
+  ward_roster: MobileRosterEntry[];
 }

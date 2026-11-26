@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   APPROVAL_INVALIDATED_REASON_TEXT,
+  BCC_EVENT_TYPE_TEXT,
   CELL_SOURCE_TEXT,
+  CHANGE_REQUEST_STATUS_TEXT,
+  CHANGE_REQUEST_TYPE_TEXT,
+  LEAVE_COVERAGE_RULE_KIND_TEXT,
+  OPEN_SHIFT_SLOT_TEXT,
+  OPEN_SHIFT_STATUS_TEXT,
+  OVERTIME_COMP_MODE_TEXT,
   PREFLIGHT_RISK_TEXT,
   PRIORITY_TEXT,
   stageText,
@@ -45,5 +52,24 @@ describe("S33 Chinese labels", () => {
     expect(APPROVAL_INVALIDATED_REASON_TEXT.week1_dependency_changed).toBe(
       "第 1 周已发布版本已变更，需重新校验第 2 周",
     );
+  });
+});
+
+describe("S35 Chinese labels", () => {
+  it("maps all S35 enums to Chinese without raw English leakage", () => {
+    for (const dict of [
+      CHANGE_REQUEST_TYPE_TEXT,
+      CHANGE_REQUEST_STATUS_TEXT,
+      OVERTIME_COMP_MODE_TEXT,
+      OPEN_SHIFT_STATUS_TEXT,
+      OPEN_SHIFT_SLOT_TEXT,
+      LEAVE_COVERAGE_RULE_KIND_TEXT,
+      BCC_EVENT_TYPE_TEXT,
+    ]) {
+      for (const [k, v] of Object.entries(dict)) {
+        expect(v).not.toBe(k);
+        expect(/[\u4e00-\u9fa5]/.test(v)).toBe(true);
+      }
+    }
   });
 });

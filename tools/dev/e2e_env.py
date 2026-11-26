@@ -461,6 +461,33 @@ def main() -> None:
             nursing_dept_token = admin.issue_token(conn, nursing_dept_user)
             s32 = seed_s32_joint(conn, tenant)
             s33 = seed_s33_fortnight(conn, tenant)
+            unbound_nurse_user = admin.create_user(
+                conn, tenant, "S35待绑定护士", "nurse", [demo_ward]
+            )
+            unbound_nurse_token = admin.issue_token(conn, unbound_nurse_user)
+            staff_s005 = conn.execute(
+                "SELECT id FROM staff WHERE ward_id = %s AND employee_no = 'D0005' "
+                "AND archived_at IS NULL",
+                (demo_ward,),
+            ).fetchone()
+            assert staff_s005 is not None
+            nurse_b_user = admin.create_user(
+                conn,
+                tenant,
+                "合成护士05",
+                "nurse",
+                [demo_ward],
+                staff_id=staff_s005["id"],
+                employee_no="D0005",
+            )
+            nurse_b_token = admin.issue_token(conn, nurse_b_user)
+            s35 = {
+                "unbound_nurse_token": unbound_nurse_token,
+                "unbound_target_employee_no": "D0004",
+                "unbound_target_name": "合成护士04",
+                "nurse_b_token": nurse_b_token,
+                "nurse_b_staff_id": str(staff_s005["id"]),
+            }
         info = seeded | {
             "dsn": pg.dsn(APP_ROLE, DBNAME),
             "fixtures": fixtures(out),
@@ -471,6 +498,7 @@ def main() -> None:
             "specialist_token": specialist_token,
             "s32": s32,
             "s33": s33,
+            "s35": s35,
         }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin
