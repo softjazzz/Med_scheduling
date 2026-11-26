@@ -271,6 +271,147 @@ def seed_s32_joint(conn: Conn, tenant: UUID) -> dict[str, str]:
     }
 
 
+def seed_s33_fortnight(conn: Conn, tenant: UUID) -> dict[str, str]:
+    """Isolated 2-ward department with contiguous 7+7 periods for S33 browser acceptance."""
+    dept_id = admin.create_department(conn, tenant, "DEPT_S33", "双周验收大科（合成）")
+    ward_a = admin.create_ward(conn, tenant, "S33A", "双周一区（合成）", department_id=dept_id)
+    ward_b = admin.create_ward(conn, tenant, "S33B", "双周二区（合成）", department_id=dept_id)
+    dept_head = admin.create_user(conn, tenant, "双周验收科护士长", "dept_head_nurse")
+    admin.grant_org_scope(conn, tenant, dept_head, "department", dept_id, "write")
+    dept_token = admin.issue_token(conn, dept_head)
+
+    shifts = TEMPLATES["apn"]["shift_types"]
+    for wid in (ward_a, ward_b):
+        for i, shift in enumerate(shifts):
+            insert_shift_type(conn, tenant, wid, {"sort_order": i * 10} | shift)
+
+    staff_a_ids: list[UUID] = []
+    for i in range(6):
+        row = insert_staff(
+            conn,
+            tenant,
+            ward_a,
+            {
+                "code": f"FA{i + 1:02d}",
+                "employee_no": f"S33A{i + 1:03d}",
+                "name": f"双周一区护士{i + 1:02d}",
+                "labels": ["N2"],
+                "pools": ["rotating"],
+                "target_minutes": 40 * 60,
+            },
+        )
+        staff_a_ids.append(row["id"])
+    for i in range(4):
+        insert_staff(
+            conn,
+            tenant,
+            ward_b,
+            {
+                "code": f"FB{i + 1:02d}",
+                "employee_no": f"S33B{i + 1:03d}",
+                "name": f"双周二区护士{i + 1:02d}",
+                "labels": ["N2"],
+                "pools": ["rotating"],
+                "target_minutes": 40 * 60,
+            },
+        )
+
+    nurse_user = admin.create_user(
+        conn,
+        tenant,
+        "双周一区护士01",
+        "nurse",
+        [ward_a],
+        staff_id=staff_a_ids[0],
+        employee_no="S33A001",
+    )
+    nurse_token = admin.issue_token(conn, nurse_user)
+
+    for sid in staff_a_ids[-2:]:
+        conn.execute(
+            """
+            INSERT INTO staff_support_ward (
+                id, tenant_id, department_id, staff_id, home_ward_id, support_ward_id, created_by
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (uuid7(), tenant, dept_id, sid, ward_a, ward_b, dept_head),
+        )
+
+    def _seed_rules(wid: UUID, a_min: int, p_min: int) -> None:
+        raw_rules = [
+            {
+                "rule": {
+                    "id": f"s33-cov-a-{wid.hex[:6]}",
+                    "template": "T02",
+                    "priority": "hard",
+                    "business_label": f"白班至少 {a_min} 人",
+                    "params": {"shifts": {"codes": ["A"]}, "min": a_min},
+                },
+                "meta": {"source_level": "ward", "reason": "S33 双周验收覆盖底线"},
+            },
+            {
+                "rule": {
+                    "id": f"s33-cov-p-{wid.hex[:6]}",
+                    "template": "T02",
+                    "priority": "hard",
+                    "business_label": f"小夜班至少 {p_min} 人",
+                    "params": {"shifts": {"codes": ["P"]}, "min": p_min},
+                },
+                "meta": {"source_level": "ward", "reason": "S33 双周验收覆盖底线"},
+            },
+        ]
+        entries = [
+            e.model_dump(mode="json")
+            for e in stamp(
+                [RuleEntry.model_validate(r) for r in raw_rules],
+                [],
+                str(dept_head),
+                datetime.now(UTC),
+            )
+        ]
+        conn.execute(
+            "INSERT INTO rule_set_version "
+            "(tenant_id, ward_id, version, rules, note, created_by, public_note) "
+            "VALUES (%s, %s, 1, %s, %s, %s, true)",
+            (tenant, wid, Jsonb(entries), "S33 双周验收规则", dept_head),
+        )
+        conn.execute(
+            "UPDATE ward SET rule_set_version = 1, config_version = 1 WHERE id = %s",
+            (wid,),
+        )
+
+    _seed_rules(ward_a, a_min=1, p_min=1)
+    _seed_rules(ward_b, a_min=2, p_min=1)
+
+    ward_a_w1, ward_a_w2 = uuid7(), uuid7()
+    ward_b_w1, ward_b_w2 = uuid7(), uuid7()
+    for pid, wid, s_d, e_d in (
+        (ward_a_w1, ward_a, date(2027, 4, 5), date(2027, 4, 11)),
+        (ward_a_w2, ward_a, date(2027, 4, 12), date(2027, 4, 18)),
+        (ward_b_w1, ward_b, date(2027, 4, 5), date(2027, 4, 11)),
+        (ward_b_w2, ward_b, date(2027, 4, 12), date(2027, 4, 18)),
+    ):
+        conn.execute(
+            "INSERT INTO schedule_period "
+            "(id, tenant_id, ward_id, start_date, end_date, holidays, approval_required) "
+            "VALUES (%s, %s, %s, %s, %s, %s, true)",
+            (pid, tenant, wid, s_d, e_d, []),
+        )
+
+    return {
+        "department_id": str(dept_id),
+        "ward_a": str(ward_a),
+        "ward_b": str(ward_b),
+        "ward_a_w1": str(ward_a_w1),
+        "ward_a_w2": str(ward_a_w2),
+        "ward_b_w1": str(ward_b_w1),
+        "ward_b_w2": str(ward_b_w2),
+        "dept_head_nurse_token": dept_token,
+        "nurse_token": nurse_token,
+    }
+
+
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
@@ -319,6 +460,7 @@ def main() -> None:
             nursing_dept_user = admin.create_user(conn, tenant, "演示护理部", "nursing_dept")
             nursing_dept_token = admin.issue_token(conn, nursing_dept_user)
             s32 = seed_s32_joint(conn, tenant)
+            s33 = seed_s33_fortnight(conn, tenant)
         info = seeded | {
             "dsn": pg.dsn(APP_ROLE, DBNAME),
             "fixtures": fixtures(out),
@@ -328,6 +470,7 @@ def main() -> None:
             "dept_head_nurse_token": dept_head_nurse_token,
             "specialist_token": specialist_token,
             "s32": s32,
+            "s33": s33,
         }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin

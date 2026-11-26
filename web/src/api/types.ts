@@ -307,6 +307,10 @@ export interface Period {
   approval_required?: boolean;
   workflow_status?: WorkflowStatus;
   active_approval?: ApprovalRecord | null;
+  week1_dependency_stale?: boolean;
+  depends_on_period_id?: string | null;
+  depends_on_week1_version?: number | null;
+  current_week1_version?: number | null;
 }
 
 export interface PeriodRequest {
@@ -400,6 +404,20 @@ export interface VersionSummary {
   is_head: boolean;
   note: string | null;
   created_at: string;
+  week1_dependency_stale?: boolean;
+  depends_on_period_id?: string | null;
+  depends_on_week1_version?: number | null;
+  current_week1_version?: number | null;
+}
+
+export interface RevalidateDependencyResponse {
+  version: number;
+  hard_violations: number;
+  publishable: boolean;
+  week1_dependency_stale: boolean;
+  depends_on_period_id: string | null;
+  depends_on_version: number | null;
+  depends_on_published_version: number | null;
 }
 
 export type AssignmentSlot = "primary" | "standby" | "oncall_tier2" | "oncall_tier3";
@@ -638,6 +656,8 @@ export interface PreflightWardSummary {
   ward_code: string;
   ward_name: string;
   period_id: string;
+  week1_period_id?: string;
+  week2_period_id?: string;
   days: number;
   total_staff: number;
   eligible_staff: number;
@@ -663,7 +683,7 @@ export interface PreflightRiskItem {
 }
 
 export interface SolvePreflightResponse {
-  scope: "single" | "joint";
+  scope: "single" | "joint" | "joint_fortnight";
   risk_level: PreflightRiskLevel;
   elapsed_ms: number;
   soft_objective_order: PreflightSoftObjective[];
@@ -678,9 +698,14 @@ export interface RotationMatrixConfig {
   group_mode: RotationGroupMode;
 }
 
+export type JointSplitMode = "single_period" | "fortnight_split";
+
 export interface JointSolveWardResult {
   ward_id: string;
   period_id: string;
+  week_index?: 1 | 2;
+  period_start_date?: string;
+  period_end_date?: string;
   base_roster_version: number;
   result_roster_version: number | null;
   adopted: boolean;
@@ -692,6 +717,7 @@ export interface JointSolveJob {
   department_id: string;
   start_date: string;
   end_date: string;
+  split_mode?: JointSplitMode;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   attempts: number;
   cancel_requested: boolean;

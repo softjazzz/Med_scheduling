@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { CELL_SOURCE_TEXT, PREFLIGHT_RISK_TEXT, PRIORITY_TEXT, stageText, VERSION_SOURCE_TEXT } from "./labels";
+import {
+  APPROVAL_INVALIDATED_REASON_TEXT,
+  CELL_SOURCE_TEXT,
+  PREFLIGHT_RISK_TEXT,
+  PRIORITY_TEXT,
+  stageText,
+  VERSION_SOURCE_TEXT,
+} from "./labels";
 
 describe("stageText", () => {
   it("shows a proven bound", () => {
@@ -30,5 +37,13 @@ describe("S32 Chinese labels", () => {
     expect(PREFLIGHT_RISK_TEXT.green).toContain("绿灯");
     expect(PREFLIGHT_RISK_TEXT.yellow).toContain("黄灯");
     expect(PREFLIGHT_RISK_TEXT.red).toContain("红灯");
+  });
+});
+
+describe("S33 Chinese labels", () => {
+  it("maps approval invalidated reasons to Chinese without leaking raw enum", () => {
+    expect(APPROVAL_INVALIDATED_REASON_TEXT.week1_dependency_changed).toBe(
+      "第 1 周已发布版本已变更，需重新校验第 2 周",
+    );
   });
 });

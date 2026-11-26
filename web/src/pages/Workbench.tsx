@@ -27,6 +27,7 @@ import type {
   OncallSlot,
   Period,
   Quality,
+  RevalidateDependencyResponse,
   RosterVersion,
   ShiftType,
   Staff,
@@ -122,6 +123,7 @@ export function Workbench() {
   const [approvalPanelOpen, setApprovalPanelOpen] = useState(false);
   const [smartSolveOpen, setSmartSolveOpen] = useState(false);
   const [approvalBusy, setApprovalBusy] = useState(false);
+  const [revalidatingDependency, setRevalidatingDependency] = useState(false);
   const [saving, setSaving] = useState(false);
   const [absenceDirty, setAbsenceDirty] = useState(false);
 
@@ -343,6 +345,10 @@ export function Workbench() {
       await loadVersions();
     } catch (err) {
       message.error(errorText(err));
+      if (err instanceof ApiError && err.code === "WEEK1_DEPENDENCY_STALE") {
+        await periodsQ.reload();
+        await loadVersions();
+      }
     } finally {
       setApprovalBusy(false);
     }
@@ -377,8 +383,34 @@ export function Workbench() {
       await loadVersions();
     } catch (err) {
       message.error(errorText(err));
+      if (err instanceof ApiError && err.code === "WEEK1_DEPENDENCY_STALE") {
+        await periodsQ.reload();
+        await loadVersions();
+      }
     } finally {
       setApprovalBusy(false);
+    }
+  };
+
+  const revalidateWeek1Dependency = async () => {
+    if (!pbase || !period || period.roster_version <= 0) return;
+    setRevalidatingDependency(true);
+    try {
+      const res = await api.post<RevalidateDependencyResponse>(`${pbase}/rosters/revalidate-dependency`, {
+        expected_version: period.roster_version,
+      });
+      if (res.hard_violations > 0) {
+        message.warning(`已基于第 1 周重验并生成第 ${res.version} 版：存在 ${res.hard_violations} 处硬违规，请修正后再送审`);
+      } else {
+        message.success(`已基于第 1 周最新已发布版本完成重验（第 ${res.version} 版），可重新送审发布`);
+      }
+      await periodsQ.reload();
+      await loadVersions();
+      setViewing(res.version);
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setRevalidatingDependency(false);
     }
   };
 
@@ -482,7 +514,13 @@ export function Workbench() {
             />
           ),
         });
-      } else message.error(errorText(err));
+      } else {
+        message.error(errorText(err));
+        if (err instanceof ApiError && err.code === "WEEK1_DEPENDENCY_STALE") {
+          await periodsQ.reload();
+          await loadVersions();
+        }
+      }
     }
   };
 
@@ -674,6 +712,33 @@ export function Workbench() {
             </span>
           )}
         </div>
+      )}
+      {!isNurse && period?.week1_dependency_stale && (
+        <Alert
+          type="warning"
+          showIcon
+          className="mb"
+          data-testid="week1-dependency-stale-banner"
+          title="第 1 周依赖已变更，请重验"
+          description={
+            period.current_week1_version !== null && period.current_week1_version !== undefined
+              ? `第 1 周已发布版本已更新为第 ${period.current_week1_version} 版，当前第 2 周班表仍基于旧版本。请先重新校验后再送审或发布。`
+              : "第 1 周班表已发生变更，当前第 2 周班表仍基于旧版本。请先重新校验后再送审或发布。"
+          }
+          action={
+            canWrite && period.roster_version > 0 ? (
+              <Button
+                size="small"
+                type="primary"
+                loading={revalidatingDependency}
+                data-testid="revalidate-week1-dependency"
+                onClick={() => void revalidateWeek1Dependency()}
+              >
+                基于第 1 周重新校验
+              </Button>
+            ) : undefined
+          }
+        />
       )}
       <section className="roster-surface" data-workflow-status={workflowStatus} aria-label="班表编辑区">
         <div className="toolbar period-toolbar">
@@ -986,7 +1051,9 @@ export function Workbench() {
           onJointCompleted={async (fresh) => {
             await reloadPeriods();
             await loadVersions();
-            const mine = fresh.wards.find((w) => w.ward_id === session.ward.id);
+            const mine =
+              fresh.wards.find((w) => w.ward_id === session.ward.id && w.period_id === period?.id) ??
+              fresh.wards.find((w) => w.ward_id === session.ward.id);
             if (mine?.adopted && mine.result_roster_version !== null) {
               setViewing(mine.result_roster_version, mine.period_id);
             }

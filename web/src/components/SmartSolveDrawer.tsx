@@ -13,12 +13,14 @@ import {
   WarningOutlined,
 } from "@ant-design/icons";
 import { Alert, App, Button, Card, Checkbox, Drawer, Radio, Select, Space, Spin, Steps, Switch, Tag, Typography } from "antd";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../api/client";
 import type {
   Job,
   JointSolveJob,
+  JointSolveWardResult,
+  JointSplitMode,
   Period,
   PreflightRiskLevel,
   RotationGroupMode,
@@ -32,6 +34,8 @@ import {
   buildRotationMatrixPresets,
   canUseDeptJointMode,
   extractDeptBalanceScore,
+  groupFortnightWardResults,
+  matchFortnightWardPeriods,
   matchJointWardPeriods,
   sameDepartmentWards,
   type SmartSolveMode,
@@ -94,6 +98,7 @@ export function SmartSolveDrawer({
 
   const [step, setStep] = useState(0);
   const [mode, setMode] = useState<SmartSolveMode>("single_auto");
+  const [splitMode, setSplitMode] = useState<JointSplitMode>("single_period");
   const [presetId, setPresetId] = useState<string>("");
   const [groupMode, setGroupMode] = useState<RotationGroupMode>("none");
   const [deptBalanceEnabled, setDeptBalanceEnabled] = useState(true);
@@ -115,6 +120,7 @@ export function SmartSolveDrawer({
     if (!open) return;
     setStep(0);
     setMode("single_auto");
+    setSplitMode("single_period");
     setPresetId(rotationPresets[0]?.id ?? "");
     setGroupMode("none");
     setDeptBalanceEnabled(true);
@@ -176,21 +182,32 @@ export function SmartSolveDrawer({
     [selectedWardIds, periodsByWard, period],
   );
 
+  const fortnightMatch = useMemo(
+    () => matchFortnightWardPeriods(selectedWardIds, periodsByWard, period),
+    [selectedWardIds, periodsByWard, period],
+  );
+
   const canAdvanceFromStep1 = useMemo(() => {
     if (!period || period.published_version !== null) return false;
     if (mode === "rotation_matrix") return Boolean(activePreset && activePreset.pattern.length >= 2);
     if (mode === "dept_joint") {
+      if (!allowJoint || !deptId || loadingWardPeriods) return false;
+      if (splitMode === "fortnight_split") {
+        return (
+          fortnightMatch.entries.length >= 2 &&
+          fortnightMatch.missingWeek1WardIds.length === 0 &&
+          fortnightMatch.missingWeek2WardIds.length === 0 &&
+          fortnightMatch.publishedWardIds.length === 0
+        );
+      }
       return (
-        allowJoint &&
-        Boolean(deptId) &&
-        !loadingWardPeriods &&
         jointMatch.pairs.length >= 2 &&
         jointMatch.missingWardIds.length === 0 &&
         jointMatch.publishedWardIds.length === 0
       );
     }
     return true;
-  }, [period, mode, activePreset, allowJoint, deptId, loadingWardPeriods, jointMatch]);
+  }, [period, mode, splitMode, activePreset, allowJoint, deptId, loadingWardPeriods, jointMatch, fortnightMatch]);
 
   const runPreflight = useCallback(async () => {
     if (!pbase) return;
@@ -199,10 +216,20 @@ export function SmartSolveDrawer({
     try {
       const resp =
         mode === "dept_joint" && deptId
-          ? await api.query<SolvePreflightResponse>(`/departments/${deptId}/joint-solve-preflight`, {
-              ward_periods: jointMatch.pairs,
-              department_load_balance_enabled: deptBalanceEnabled,
-            })
+          ? await api.query<SolvePreflightResponse>(
+              `/departments/${deptId}/joint-solve-preflight`,
+              splitMode === "fortnight_split"
+                ? {
+                    split_mode: "fortnight_split",
+                    fortnight_wards: fortnightMatch.entries,
+                    department_load_balance_enabled: deptBalanceEnabled,
+                  }
+                : {
+                    split_mode: "single_period",
+                    ward_periods: jointMatch.pairs,
+                    department_load_balance_enabled: deptBalanceEnabled,
+                  },
+            )
           : await api.query<SolvePreflightResponse>(`${pbase}/solve-preflight`, {});
       setPreflight(resp);
     } catch (err) {
@@ -211,7 +238,7 @@ export function SmartSolveDrawer({
     } finally {
       setPreflightLoading(false);
     }
-  }, [pbase, mode, deptId, jointMatch.pairs, deptBalanceEnabled]);
+  }, [pbase, mode, splitMode, deptId, jointMatch.pairs, fortnightMatch.entries, deptBalanceEnabled]);
 
   const goToPreflight = () => {
     setStep(1);
@@ -263,10 +290,19 @@ export function SmartSolveDrawer({
     setSubmitting(true);
     try {
       if (mode === "dept_joint" && deptId) {
-        const created = await api.post<JointSolveJob>(`/departments/${deptId}/joint-solve-jobs`, {
-          ward_periods: jointMatch.pairs,
-          department_load_balance_enabled: deptBalanceEnabled,
-        });
+        const body =
+          splitMode === "fortnight_split"
+            ? {
+                split_mode: "fortnight_split",
+                fortnight_wards: fortnightMatch.entries,
+                department_load_balance_enabled: deptBalanceEnabled,
+              }
+            : {
+                split_mode: "single_period",
+                ward_periods: jointMatch.pairs,
+                department_load_balance_enabled: deptBalanceEnabled,
+              };
+        const created = await api.post<JointSolveJob>(`/departments/${deptId}/joint-solve-jobs`, body);
         setJointJob(created);
       } else {
         const body =
@@ -432,9 +468,39 @@ export function SmartSolveDrawer({
                 data-testid="joint-ward-panel"
               >
                 <div className="smart-solve-stack">
-                  <div className="muted">
-                    目标排班周期：<strong>{period.start_date} 至 {period.end_date}</strong>（需各病区存在同起止日期的未发布周期，至少勾选 2 个病区）
+                  <div>
+                    <div className="smart-field-label">联合求解方式</div>
+                    <Radio.Group
+                      value={splitMode}
+                      onChange={(e) => setSplitMode(e.target.value as JointSplitMode)}
+                      className="smart-split-mode-group"
+                      data-testid="joint-split-mode"
+                    >
+                      <Radio value="single_period" data-testid="joint-split-single">
+                        单周期联合
+                      </Radio>
+                      <Radio value="fortnight_split" data-testid="joint-split-fortnight">
+                        14 天联合 · 拆两周独立发布
+                      </Radio>
+                    </Radio.Group>
                   </div>
+                  {splitMode === "fortnight_split" ? (
+                    <div className="muted">
+                      {fortnightMatch.week2Range ? (
+                        <>
+                          目标 14 天排班：第 1 周 <strong>{period.start_date} 至 {period.end_date}</strong>，
+                          第 2 周 <strong>{fortnightMatch.week2Range.start_date} 至 {fortnightMatch.week2Range.end_date}</strong>
+                          （求解后拆分为两周独立候选版本，逐周审批发布）
+                        </>
+                      ) : (
+                        <>当前周期长度为 {period.days} 天；14 天拆两周模式需要选择 7 天未发布周期作为第 1 周。</>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="muted">
+                      目标排班周期：<strong>{period.start_date} 至 {period.end_date}</strong>（需各病区存在同起止日期的未发布周期，至少勾选 2 个病区）
+                    </div>
+                  )}
                   {loadingWardPeriods ? (
                     <div role="status"><Spin size="small" /> 正在核对各病区周期…</div>
                   ) : (
@@ -446,16 +512,36 @@ export function SmartSolveDrawer({
                     >
                       {deptWards.map((w) => {
                         const list = periodsByWard[w.id] ?? [];
-                        const matched = list.find(
+                        const w1 = list.find(
                           (p) => p.start_date === period.start_date && p.end_date === period.end_date,
                         );
-                        const statusTag = !matched ? (
-                          <Tag color="red">缺少同日期周期</Tag>
-                        ) : matched.published_version !== null ? (
-                          <Tag color="orange">该周期已发布</Tag>
-                        ) : (
-                          <Tag color="green">周期已匹配</Tag>
-                        );
+                        let statusTag: ReactNode;
+                        if (splitMode === "fortnight_split") {
+                          const w2 = fortnightMatch.week2Range
+                            ? list.find(
+                                (p) =>
+                                  p.start_date === fortnightMatch.week2Range?.start_date &&
+                                  p.end_date === fortnightMatch.week2Range?.end_date,
+                              )
+                            : undefined;
+                          if (!fortnightMatch.week2Range || !w1) {
+                            statusTag = <Tag color="red">缺少第 1 周</Tag>;
+                          } else if (!w2) {
+                            statusTag = <Tag color="red">缺少连续第 2 周</Tag>;
+                          } else if (w1.published_version !== null || w2.published_version !== null) {
+                            statusTag = <Tag color="orange">含已发布周</Tag>;
+                          } else {
+                            statusTag = <Tag color="green">两周已匹配</Tag>;
+                          }
+                        } else {
+                          statusTag = !w1 ? (
+                            <Tag color="red">缺少同日期周期</Tag>
+                          ) : w1.published_version !== null ? (
+                            <Tag color="orange">该周期已发布</Tag>
+                          ) : (
+                            <Tag color="green">周期已匹配</Tag>
+                          );
+                        }
                         return (
                           <div key={w.id} className="smart-ward-checkbox-row">
                             <Checkbox value={w.id}>
@@ -475,18 +561,50 @@ export function SmartSolveDrawer({
                       onChange={setDeptBalanceEnabled}
                     />
                   </div>
-                  {jointMatch.missingWardIds.length > 0 && (
+                  {splitMode === "single_period" && jointMatch.missingWardIds.length > 0 && (
                     <Alert
                       type="warning"
                       showIcon
                       title="所选病区中存在缺少同起止日期周期的病区，请先取消勾选或在对应病区新建同日期周期。"
                     />
                   )}
-                  {jointMatch.publishedWardIds.length > 0 && (
+                  {splitMode === "single_period" && jointMatch.publishedWardIds.length > 0 && (
                     <Alert
                       type="warning"
                       showIcon
                       title="所选病区中存在已发布周期，无法参与联合求解。"
+                    />
+                  )}
+                  {splitMode === "fortnight_split" && !fortnightMatch.week2Range && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title="14 天拆两周联合求解要求当前第 1 周周期长度严格为 7 天。"
+                    />
+                  )}
+                  {splitMode === "fortnight_split" &&
+                    fortnightMatch.week2Range &&
+                    fortnightMatch.missingWeek1WardIds.length > 0 && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        title="所选病区中存在缺少同起止日期第 1 周周期的病区，请先补齐或取消勾选。"
+                      />
+                    )}
+                  {splitMode === "fortnight_split" &&
+                    fortnightMatch.week2Range &&
+                    fortnightMatch.missingWeek2WardIds.length > 0 && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        title="所选病区中存在缺少紧邻连续第 2 周（7 天）周期的病区，请先在对应病区创建第 2 周周期。"
+                      />
+                    )}
+                  {splitMode === "fortnight_split" && fortnightMatch.publishedWardIds.length > 0 && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title="所选病区中第 1 周或第 2 周已发布，无法参与 14 天联合求解。"
                     />
                   )}
                 </div>
@@ -547,7 +665,11 @@ export function SmartSolveDrawer({
                     <Space wrap>
                       <strong>{PREFLIGHT_RISK_TEXT[preflight.risk_level]}</strong>
                       <Tag color={RISK_TAG_COLOR[preflight.risk_level]}>
-                        {preflight.scope === "joint" ? "大科联合快检" : "单病区快检"}
+                        {preflight.scope === "joint_fortnight"
+                          ? "14 天拆两周联合快检"
+                          : preflight.scope === "joint"
+                            ? "大科联合快检"
+                            : "单病区快检"}
                       </Tag>
                       <span className="muted">耗时 {preflight.elapsed_ms} ms</span>
                     </Space>
@@ -685,7 +807,9 @@ export function SmartSolveDrawer({
                     <div>
                       <strong>排班模式：</strong>
                       {mode === "dept_joint"
-                        ? "大科跨病区联合求解"
+                        ? splitMode === "fortnight_split"
+                          ? "大科 14 天联合求解 · 拆两周独立发布"
+                          : "大科跨病区联合求解"
                         : mode === "rotation_matrix"
                           ? "单病区轮班矩阵铺底"
                           : "单病区全自动"}
@@ -693,7 +817,9 @@ export function SmartSolveDrawer({
                     {period && (
                       <div>
                         <strong>排班周期：</strong>
-                        {period.start_date} 至 {period.end_date}
+                        {mode === "dept_joint" && splitMode === "fortnight_split" && fortnightMatch.week2Range
+                          ? `第 1 周 ${period.start_date} 至 ${period.end_date}；第 2 周 ${fortnightMatch.week2Range.start_date} 至 ${fortnightMatch.week2Range.end_date}`
+                          : `${period.start_date} 至 ${period.end_date}`}
                       </div>
                     )}
                     {mode === "rotation_matrix" && activePreset && (
@@ -704,8 +830,12 @@ export function SmartSolveDrawer({
                     )}
                     {mode === "dept_joint" && (
                       <div>
-                        <strong>参与病区（{jointMatch.pairs.length} 个）：</strong>
-                        {jointMatch.pairs
+                        <strong>
+                          参与病区（
+                          {splitMode === "fortnight_split" ? fortnightMatch.entries.length : jointMatch.pairs.length}{" "}
+                          个）：
+                        </strong>
+                        {(splitMode === "fortnight_split" ? fortnightMatch.entries : jointMatch.pairs)
                           .map((p) => wardById.get(p.ward_id)?.name ?? p.ward_id)
                           .join("、")}
                       </div>
@@ -730,7 +860,11 @@ export function SmartSolveDrawer({
                     onClick={() => void launchSolve()}
                     data-testid="smart-solve-submit"
                   >
-                    {mode === "dept_joint" ? "确认发起大科联合求解" : "确认发起智能排班"}
+                    {mode === "dept_joint"
+                      ? splitMode === "fortnight_split"
+                        ? "确认发起 14 天拆两周联合求解"
+                        : "确认发起大科联合求解"
+                      : "确认发起智能排班"}
                   </Button>
                 </div>
               </>
@@ -839,42 +973,110 @@ export function SmartSolveDrawer({
 
                   {!jointActive && jointJob.wards.length > 0 && (
                     <div className="smart-ward-results" data-testid="joint-solve-ward-results">
-                      {jointJob.wards.map((w) => {
-                        const info = wardById.get(w.ward_id);
-                        return (
-                          <div key={w.ward_id} className="smart-ward-result-row" data-joint-ward-id={w.ward_id}>
-                            <div className="smart-ward-result-main">
-                              <strong>{info?.name ?? w.ward_id}</strong>
-                              <Space wrap size={4}>
-                                {w.result_roster_version !== null && (
-                                  <Tag color="blue">第 {w.result_roster_version} 版 · {VERSION_SOURCE_TEXT.joint_solve}</Tag>
-                                )}
-                                {jointJob.publishable && <Tag color="green">0 处硬违规</Tag>}
-                                {w.adopted ? (
-                                  <Tag color="success">已采纳为当前版本</Tag>
-                                ) : w.stale_rejected ? (
-                                  <Tag color="warning">版本漂移·仅存候选</Tag>
-                                ) : (
-                                  <Tag>未生成版本</Tag>
-                                )}
-                              </Space>
-                            </div>
-                            {w.result_roster_version !== null && (
-                              <Button
-                                size="small"
-                                type="link"
-                                data-testid={`joint-switch-ward-${w.ward_id}`}
-                                onClick={() => {
-                                  onJumpToWard(w.ward_id, w.period_id);
-                                  onClose();
-                                }}
+                      {jointJob.split_mode === "fortnight_split"
+                        ? groupFortnightWardResults(jointJob.wards).map((group) => {
+                            const info = wardById.get(group.ward_id);
+                            const weeks: { idx: 1 | 2; label: string; item?: JointSolveWardResult }[] = [
+                              { idx: 1, label: "第 1 周", item: group.week1 },
+                              { idx: 2, label: "第 2 周", item: group.week2 },
+                            ];
+                            return (
+                              <div
+                                key={group.ward_id}
+                                className="smart-fortnight-ward-card"
+                                data-testid={`joint-fortnight-ward-card-${group.ward_id}`}
+                                data-joint-ward-id={group.ward_id}
                               >
-                                切换查看
-                              </Button>
-                            )}
-                          </div>
-                        );
-                      })}
+                                <div className="smart-fortnight-ward-header">
+                                  <strong>{info?.name ?? group.ward_id}</strong>
+                                  {info?.code && <span className="muted">({info.code})</span>}
+                                  <Tag color="geekblue">拆两周独立版本</Tag>
+                                </div>
+                                <div className="smart-fortnight-week-list">
+                                  {weeks.map(({ idx, label, item }) =>
+                                    item ? (
+                                      <div key={`${group.ward_id}-w${idx}`} className="smart-fortnight-week-row">
+                                        <div className="smart-ward-result-main">
+                                          <Space wrap size={4}>
+                                            <Tag color={idx === 1 ? "blue" : "purple"}>{label}</Tag>
+                                            {item.period_start_date && item.period_end_date && (
+                                              <span className="muted">
+                                                {item.period_start_date} ~ {item.period_end_date}
+                                              </span>
+                                            )}
+                                          </Space>
+                                          <Space wrap size={4}>
+                                            {item.result_roster_version !== null && (
+                                              <Tag color="blue">
+                                                第 {item.result_roster_version} 版 · {VERSION_SOURCE_TEXT.joint_solve}
+                                              </Tag>
+                                            )}
+                                            {jointJob.publishable && <Tag color="green">0 处硬违规</Tag>}
+                                            {item.adopted ? (
+                                              <Tag color="success">已采纳为当前版本</Tag>
+                                            ) : item.stale_rejected ? (
+                                              <Tag color="warning">版本漂移·仅存候选</Tag>
+                                            ) : (
+                                              <Tag>未生成版本</Tag>
+                                            )}
+                                          </Space>
+                                        </div>
+                                        {item.result_roster_version !== null && (
+                                          <Button
+                                            size="small"
+                                            type="link"
+                                            data-testid={`joint-switch-ward-${group.ward_id}-w${idx}`}
+                                            onClick={() => {
+                                              onJumpToWard(item.ward_id, item.period_id);
+                                              onClose();
+                                            }}
+                                          >
+                                            查看{label}
+                                          </Button>
+                                        )}
+                                      </div>
+                                    ) : null,
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        : jointJob.wards.map((w) => {
+                            const info = wardById.get(w.ward_id);
+                            return (
+                              <div key={w.ward_id} className="smart-ward-result-row" data-joint-ward-id={w.ward_id}>
+                                <div className="smart-ward-result-main">
+                                  <strong>{info?.name ?? w.ward_id}</strong>
+                                  <Space wrap size={4}>
+                                    {w.result_roster_version !== null && (
+                                      <Tag color="blue">第 {w.result_roster_version} 版 · {VERSION_SOURCE_TEXT.joint_solve}</Tag>
+                                    )}
+                                    {jointJob.publishable && <Tag color="green">0 处硬违规</Tag>}
+                                    {w.adopted ? (
+                                      <Tag color="success">已采纳为当前版本</Tag>
+                                    ) : w.stale_rejected ? (
+                                      <Tag color="warning">版本漂移·仅存候选</Tag>
+                                    ) : (
+                                      <Tag>未生成版本</Tag>
+                                    )}
+                                  </Space>
+                                </div>
+                                {w.result_roster_version !== null && (
+                                  <Button
+                                    size="small"
+                                    type="link"
+                                    data-testid={`joint-switch-ward-${w.ward_id}`}
+                                    onClick={() => {
+                                      onJumpToWard(w.ward_id, w.period_id);
+                                      onClose();
+                                    }}
+                                  >
+                                    切换查看
+                                  </Button>
+                                )}
+                              </div>
+                            );
+                          })}
                     </div>
                   )}
                 </div>

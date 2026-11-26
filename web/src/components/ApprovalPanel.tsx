@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../api/client";
 import type { ApprovalRecord, ApprovalStatus, Period, WardSummary } from "../api/types";
-import { APPROVAL_STATUS_TEXT } from "../labels";
+import { APPROVAL_INVALIDATED_REASON_TEXT, APPROVAL_STATUS_TEXT } from "../labels";
 import { errorText } from "../useLoad";
 
 const STATUS_COLOR: Record<ApprovalStatus, string> = {
@@ -146,7 +146,12 @@ export function ApprovalPanel({
         title: "说明 / 原因",
         key: "note",
         className: "wrap-cell",
-        render: (_, r) => r.decision_note || r.invalidated_reason || r.submit_note || "—",
+        render: (_, r) => {
+          const reasonText = r.invalidated_reason
+            ? (APPROVAL_INVALIDATED_REASON_TEXT[r.invalidated_reason] ?? r.invalidated_reason)
+            : null;
+          return r.decision_note || reasonText || r.submit_note || "—";
+        },
       },
     ],
     [],

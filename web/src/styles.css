@@ -1170,6 +1170,49 @@ body {
   min-width: 0;
 }
 
+.smart-split-mode-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.smart-fortnight-ward-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fff;
+  min-width: 0;
+}
+
+.smart-fortnight-ward-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.smart-fortnight-week-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.smart-fortnight-week-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fafafa;
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
 .smart-solve-footer {
   display: flex;
   flex-wrap: wrap;

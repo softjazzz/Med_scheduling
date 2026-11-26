@@ -28,6 +28,13 @@ export const APPROVAL_STATUS_TEXT: Record<ApprovalStatus, string> = {
   invalidated: "已失效",
 };
 
+export const APPROVAL_INVALIDATED_REASON_TEXT: Record<string, string> = {
+  week1_dependency_changed: "第 1 周已发布版本已变更，需重新校验第 2 周",
+  roster_version_changed: "班表版本已变更，原审批已失效",
+  joint_solve_adopted: "联合求解已采纳新版本，原审批已失效",
+  rules_or_config_changed: "规则、人员或请假配置已变更，原审批已失效",
+};
+
 export const ONCALL_SLOT_TEXT: Record<OncallSlot, string> = {
   standby: "备班",
   oncall_tier2: "二值",
