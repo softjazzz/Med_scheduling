@@ -1,0 +1,186 @@
+name: Full CI Gate
+
+on:
+  push:
+    branches:
+      - main
+      - "codex/**"
+      - "feat/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  engine:
+    name: Engine (lint, typecheck, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "engine/uv.lock"
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Sync engine dependencies
+        working-directory: engine
+        run: uv sync --frozen
+
+      - name: Ruff check
+        working-directory: engine
+        run: uv run --offline ruff check . ../tools
+
+      - name: Ruff format check
+        working-directory: engine
+        run: uv run --offline ruff format --check . ../tools
+
+      - name: Pyright
+        working-directory: engine
+        run: uv run --offline pyright
+
+      - name: Engine pytest (full suite)
+        working-directory: engine
+        run: uv run --offline pytest
+
+  api:
+    name: API (lint, typecheck, pytest + PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv-api
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PostgreSQL binaries for isolated throwaway clusters
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql
+          sudo systemctl stop postgresql || true
+          sudo mkdir -p /var/run/postgresql
+          sudo chmod 1777 /var/run/postgresql
+          PG_BIN="$(dirname "$(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -n 1)")"
+          echo "NSCHED_PG_BIN=${PG_BIN}" >> "$GITHUB_ENV"
+          echo "Using PostgreSQL binaries at ${PG_BIN}"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "api/uv.lock"
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Sync api dependencies
+        working-directory: api
+        run: uv sync --frozen
+
+      - name: Ruff check
+        working-directory: api
+        run: uv run --offline ruff check . ../tools/dev
+
+      - name: Ruff format check
+        working-directory: api
+        run: uv run --offline ruff format --check . ../tools/dev
+
+      - name: Pyright
+        working-directory: api
+        run: uv run --offline pyright
+
+      - name: API pytest (full suite)
+        working-directory: api
+        run: uv run --offline pytest
+
+  web:
+    name: Web (typecheck, vitest, build, Chrome E2E)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv-api
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+
+      - name: Install PostgreSQL binaries and locate Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql
+          sudo systemctl stop postgresql || true
+          sudo mkdir -p /var/run/postgresql
+          sudo chmod 1777 /var/run/postgresql
+          PG_BIN="$(dirname "$(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -n 1)")"
+          CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
+          echo "NSCHED_PG_BIN=${PG_BIN}" >> "$GITHUB_ENV"
+          echo "CHROME_PATH=${CHROME_BIN}" >> "$GITHUB_ENV"
+          echo "Using PG=${PG_BIN}, Chrome=${CHROME_BIN}"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "api/uv.lock"
+
+      - name: Set up Python 3.12 and sync api runtime for E2E backend
+        working-directory: api
+        run: |
+          uv python install 3.12
+          uv sync --frozen
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript check
+        working-directory: web
+        run: npx tsc -b
+
+      - name: Vitest unit tests
+        working-directory: web
+        run: npx vitest run
+
+      - name: Vite production build
+        working-directory: web
+        run: npx vite build
+
+      - name: Real Chrome E2E (full run.mjs suite)
+        working-directory: web
+        run: node e2e/run.mjs
+
+      - name: Real Chrome E2E (S29 templates & governance)
+        working-directory: web
+        run: node e2e/s29-templates-governance.mjs
+
+  harness:
+    name: Harness (nsched-bridge typecheck & tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run harness checks natively on Ubuntu
+        run: bash harness/check.sh
