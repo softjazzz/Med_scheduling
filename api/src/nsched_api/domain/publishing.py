@@ -22,6 +22,7 @@ from nsched_api.auth import WardScope, require_pc_channel
 from nsched_api.db import Conn
 from nsched_api.domain.approvals import (
     has_input_drifted,
+    invalidate_dependent_week_approvals,
     load_active_approval,
     load_latest_approval_for_version,
 )
@@ -34,6 +35,7 @@ from nsched_api.domain.rosters import (
     period_dates,
 )
 from nsched_api.domain.snapshot import build
+from nsched_api.domain.week_dependency import raise_if_week1_dependency_stale
 from nsched_api.domain.workbench import validation
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
@@ -260,6 +262,21 @@ def publish(
         else None
     )
 
+    changes: list[dict[str, Any]] = []
+    if prev_row is not None:
+        if prev_row.get("assignments") is not None and row.get("assignments") is not None:
+            changes = changes_between_assignments(prev_row["assignments"], row["assignments"])
+        else:
+            changes = changes_between(period["start_date"], prev_row["cells"], row["cells"])
+        check_change_authorization(conn, period, row, changes)
+
+    # Strict unified order (S33-Q2):
+    # 1. hard-rule check (422 PUBLISH_BLOCKED)
+    # 2. week1 dependency stale (409 WEEK1_DEPENDENCY_STALE, above approval/drift gates)
+    # 3. multi-assignment / approval / input-drift gates
+    check_publishable(conn, scope.ward_id, period, row)
+    raise_if_week1_dependency_stale(conn, scope.ward_id, row, approved_record or latest_for_version)
+
     if _row_is_multi(row) or (prev_row is not None and _row_is_multi(prev_row)):
         if approved_record is None:
             raise ApiError(
@@ -283,16 +300,6 @@ def publish(
             "请先送审并等待科护士长或护理部审批通过",
         )
 
-    changes: list[dict[str, Any]] = []
-    if prev_row is not None:
-        if prev_row.get("assignments") is not None and row.get("assignments") is not None:
-            changes = changes_between_assignments(prev_row["assignments"], row["assignments"])
-        else:
-            changes = changes_between(period["start_date"], prev_row["cells"], row["cells"])
-        check_change_authorization(conn, period, row, changes)
-
-    # FIRST hard-rule check (422 PUBLISH_BLOCKED), THEN drift check (409)
-    check_publishable(conn, scope.ward_id, period, row)
     if approved_record is not None and has_input_drifted(
         conn, scope.ward_id, period, approved_record
     ):
@@ -334,6 +341,15 @@ def publish(
     )
     conn.execute(
         "UPDATE schedule_period SET published_version = %s WHERE id = %s", (version, period["id"])
+    )
+    invalidate_dependent_week_approvals(
+        conn,
+        tenant_id=scope.tenant_id,
+        ward_id=scope.ward_id,
+        week1_period_id=period["id"],
+        new_published_version=version,
+        request=request,
+        scope=scope,
     )
     audit.record(
         conn,

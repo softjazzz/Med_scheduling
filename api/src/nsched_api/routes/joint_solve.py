@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nsched_api import audit
 from nsched_api.auth import (
@@ -20,12 +20,17 @@ from nsched_api.auth import (
 from nsched_api.db import Conn, Database
 from nsched_api.domain.joint_jobs import (
     cancel_joint_job,
+    create_fortnight_joint_job,
     create_joint_job,
     joint_job_out,
     list_joint_jobs,
     load_joint_job,
 )
-from nsched_api.domain.preflight import run_joint_preflight, run_single_preflight
+from nsched_api.domain.preflight import (
+    run_fortnight_joint_preflight,
+    run_joint_preflight,
+    run_single_preflight,
+)
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.ids import uuid7
@@ -48,13 +53,34 @@ class WardPeriodRef(BaseModel):
     period_id: uuid.UUID
 
 
+class WardFortnightPeriodRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ward_id: uuid.UUID
+    week1_period_id: uuid.UUID
+    week2_period_id: uuid.UUID
+
+
 class JointSolveCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    ward_periods: list[WardPeriodRef] = Field(min_length=2, max_length=20)
+    split_mode: Literal["single_period", "fortnight_split"] = "single_period"
+    ward_periods: list[WardPeriodRef] | None = Field(default=None, min_length=2, max_length=20)
+    fortnight_wards: list[WardFortnightPeriodRef] | None = Field(
+        default=None, min_length=2, max_length=20
+    )
     department_load_balance_enabled: bool = True
     max_spread: int = Field(default=0, ge=0, le=500)
     time_limit_s: int | None = Field(default=None, ge=5, le=300)
+
+    @model_validator(mode="after")
+    def _check_mode_payload(self) -> JointSolveCreate:
+        if self.split_mode == "single_period":
+            if not self.ward_periods or self.fortnight_wards is not None:
+                raise ValueError("single_period 仅接受 ward_periods")
+        elif not self.fortnight_wards or self.ward_periods is not None:
+            raise ValueError("fortnight_split 仅接受 fortnight_wards")
+        return self
 
 
 class Empty(BaseModel):
@@ -68,8 +94,21 @@ class SinglePreflightRequest(BaseModel):
 class JointPreflightRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    ward_periods: list[WardPeriodRef] = Field(min_length=2, max_length=20)
+    split_mode: Literal["single_period", "fortnight_split"] = "single_period"
+    ward_periods: list[WardPeriodRef] | None = Field(default=None, min_length=2, max_length=20)
+    fortnight_wards: list[WardFortnightPeriodRef] | None = Field(
+        default=None, min_length=2, max_length=20
+    )
     department_load_balance_enabled: bool = True
+
+    @model_validator(mode="after")
+    def _check_mode_payload(self) -> JointPreflightRequest:
+        if self.split_mode == "single_period":
+            if not self.ward_periods or self.fortnight_wards is not None:
+                raise ValueError("single_period 仅接受 ward_periods")
+        elif not self.fortnight_wards or self.ward_periods is not None:
+            raise ValueError("fortnight_split 仅接受 fortnight_wards")
+        return self
 
 
 def _support_out(row: dict[str, Any]) -> dict[str, Any]:
@@ -224,17 +263,34 @@ def start_joint_job(
     body: JointSolveCreate,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
-        pairs = [(wp.ward_id, wp.period_id) for wp in body.ward_periods]
-        job_row, ward_rows, anchor_ward_id = create_joint_job(
-            conn,
-            tenant_id=scope.tenant_id,
-            department_id=scope.department_id,
-            ward_period_pairs=pairs,
-            user_id=scope.principal.user_id,
-            requested_time_limit=body.time_limit_s,
-            department_load_balance_enabled=body.department_load_balance_enabled,
-            max_spread=body.max_spread,
-        )
+        if body.split_mode == "fortnight_split":
+            assert body.fortnight_wards is not None
+            triples = [
+                (fw.ward_id, fw.week1_period_id, fw.week2_period_id) for fw in body.fortnight_wards
+            ]
+            job_row, ward_rows, anchor_ward_id = create_fortnight_joint_job(
+                conn,
+                tenant_id=scope.tenant_id,
+                department_id=scope.department_id,
+                fortnight_wards=triples,
+                user_id=scope.principal.user_id,
+                requested_time_limit=body.time_limit_s,
+                department_load_balance_enabled=body.department_load_balance_enabled,
+                max_spread=body.max_spread,
+            )
+        else:
+            assert body.ward_periods is not None
+            pairs = [(wp.ward_id, wp.period_id) for wp in body.ward_periods]
+            job_row, ward_rows, anchor_ward_id = create_joint_job(
+                conn,
+                tenant_id=scope.tenant_id,
+                department_id=scope.department_id,
+                ward_period_pairs=pairs,
+                user_id=scope.principal.user_id,
+                requested_time_limit=body.time_limit_s,
+                department_load_balance_enabled=body.department_load_balance_enabled,
+                max_spread=body.max_spread,
+            )
         anchor = WardScope(scope.principal, anchor_ward_id)
         audit.record(
             conn,
@@ -245,6 +301,7 @@ def start_joint_job(
             str(job_row["id"]),
             {
                 "department_id": str(scope.department_id),
+                "split_mode": body.split_mode,
                 "ward_ids": [str(w["ward_id"]) for w in ward_rows],
                 "period_ids": [str(w["period_id"]) for w in ward_rows],
             },
@@ -319,8 +376,21 @@ def joint_solve_preflight(
     body: JointPreflightRequest,
     db: Annotated[Database, Depends(database)],
 ) -> dict[str, Any]:
-    pairs = [(wp.ward_id, wp.period_id) for wp in body.ward_periods]
     with db.tx_for_scope(scope) as conn:
+        if body.split_mode == "fortnight_split":
+            assert body.fortnight_wards is not None
+            triples = [
+                (fw.ward_id, fw.week1_period_id, fw.week2_period_id) for fw in body.fortnight_wards
+            ]
+            return run_fortnight_joint_preflight(
+                conn,
+                tenant_id=scope.tenant_id,
+                department_id=scope.department_id,
+                fortnight_wards=triples,
+                department_load_balance_enabled=body.department_load_balance_enabled,
+            )
+        assert body.ward_periods is not None
+        pairs = [(wp.ward_id, wp.period_id) for wp in body.ward_periods]
         return run_joint_preflight(
             conn,
             tenant_id=scope.tenant_id,

@@ -24,6 +24,7 @@ from nsched_api.domain.rosters import (
 )
 from nsched_api.domain.snapshot import build
 from nsched_api.domain.wards import lock_config
+from nsched_api.domain.week_dependency import resolve_prev_week_dependency
 from nsched_api.domain.workbench import validation
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
@@ -324,6 +325,7 @@ def execute_swap(
         for s in (body.staff_a, body.staff_b):
             sources.setdefault(s, {})[body.date.isoformat()] = "swap"
         checked = validation(problem, cells_to_roster(cells, period["start_date"]))
+        dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
         version = insert_version(
             conn,
             tenant_id=scope.tenant_id,
@@ -345,6 +347,10 @@ def execute_swap(
                     for staff in (body.staff_a, body.staff_b)
                 ],
             },
+            depends_on_period_id=dep.period_id if dep is not None else None,
+            depends_on_version=dep.version if dep is not None else None,
+            depends_on_published_version=dep.published_version if dep is not None else None,
+            depends_on_fingerprint=dep.fingerprint if dep is not None else None,
         )
         assert move_head(conn, period_id, published, version)
         period = load_period(conn, scope.ward_id, period_id)

@@ -264,14 +264,14 @@ class Worker:
             tenant_id, ward_ids, department_ids=(department_id,)
         ) as conn:
             job = conn.execute(
-                "SELECT id, department_id, start_date, end_date, problem, options "
+                "SELECT id, department_id, start_date, end_date, split_mode, problem, options "
                 "FROM joint_solve_job WHERE id = %s",
                 (job_id,),
             ).fetchone()
             assert job is not None
             job_wards = conn.execute(
                 f"SELECT {JOINT_WARD_COLUMNS} FROM joint_solve_job_ward "
-                "WHERE joint_job_id = %s ORDER BY ward_id",
+                "WHERE joint_job_id = %s ORDER BY ward_id, week_index",
                 (job_id,),
             ).fetchall()
         return job, job_wards

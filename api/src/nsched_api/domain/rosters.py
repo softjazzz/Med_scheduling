@@ -43,7 +43,8 @@ ALLOWED_SCOPE_LEVELS_BY_SLOT: dict[str, frozenset[str]] = {
 VERSION_COLUMNS = (
     "id, period_id, version, source, parent_version, cells, cell_sources, locks, input_id, "
     "job_id, joint_job_id, rule_set_version, config_version, requests_version, hard_violations, "
-    "publishable, note, created_at, change_authorization, assignments, has_multi_assignments"
+    "publishable, note, created_at, change_authorization, assignments, has_multi_assignments, "
+    "depends_on_period_id, depends_on_version, depends_on_published_version, depends_on_fingerprint"
 )
 
 
@@ -563,6 +564,10 @@ def insert_version(
     change_authorization: Mapping[str, Any] | None = None,
     assignments: Sequence[Mapping[str, Any]] | None = None,
     has_multi_assignments: bool = False,
+    depends_on_period_id: uuid.UUID | None = None,
+    depends_on_version: int | None = None,
+    depends_on_published_version: int | None = None,
+    depends_on_fingerprint: str | None = None,
 ) -> int:
     """Append the next version of the period (the period row must be locked)."""
     row = conn.execute(
@@ -577,9 +582,11 @@ def insert_version(
             (id, tenant_id, ward_id, period_id, version, source, parent_version, cells,
              cell_sources, locks, input_id, job_id, joint_job_id, rule_set_version, config_version,
              requests_version, hard_violations, publishable, note, created_by,
-             change_authorization, assignments, has_multi_assignments)
+             change_authorization, assignments, has_multi_assignments,
+             depends_on_period_id, depends_on_version, depends_on_published_version,
+             depends_on_fingerprint)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             uuid7(),
@@ -605,6 +612,10 @@ def insert_version(
             Jsonb(dict(change_authorization)) if change_authorization is not None else None,
             Jsonb(list(assignments)) if assignments is not None else None,
             bool(has_multi_assignments),
+            depends_on_period_id,
+            depends_on_version,
+            depends_on_published_version,
+            depends_on_fingerprint,
         ),
     )
     return version

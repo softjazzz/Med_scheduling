@@ -158,12 +158,34 @@ def _normalize_external_segments(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _needs_external_published_nights(
+    has_gov_config: bool,
+    rules: list[dict[str, Any]],
+) -> tuple[bool, int]:
+    """Return (should_load_external_nights, max_interval_hours) across governance and rules."""
+    needed = has_gov_config
+    max_interval = 48
+    for r in rules:
+        tmpl = str(r.get("template") or "")
+        params = r.get("params") or {}
+        if tmpl == "T06" and bool(params.get("include_external_published_nights")):
+            needed = True
+        elif tmpl == "T05" and str(params.get("kind") or "") == "min_shift_interval":
+            needed = True
+            raw_h = params.get("min_interval_hours")
+            if isinstance(raw_h, int | float) and raw_h > max_interval:
+                max_interval = int(raw_h)
+    return needed, max_interval
+
+
 def _external_published_nights(
     conn: Conn,
     ward_id: uuid.UUID,
     period: dict[str, Any],
     codes: set[str],
     night_interval_hours: int,
+    *,
+    replaced_period_ids: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     margin_days = math.ceil(night_interval_hours / 24) + 2
     start_d: date = period["start_date"]
@@ -180,7 +202,7 @@ def _external_published_nights(
         """,
         (ward_id, range_start, range_end),
     ).fetchall()
-    period_id_str = str(period["id"])
+    replaced_pids = replaced_period_ids or {str(period["id"])}
     external: list[dict[str, Any]] = []
     replaced: set[str] = set()
     for row in rows:
@@ -202,7 +224,7 @@ def _external_published_nights(
             entry["source_ward_id"] = str(row["source_ward_id"])
         if source_pid is not None:
             entry["source_period_id"] = source_pid
-            if source_pid == period_id_str:
+            if source_pid in replaced_pids:
                 replaced.add(aid)
         external.append(entry)
     return external, sorted(replaced)
@@ -217,6 +239,7 @@ def build(
     extra_rules: list[dict[str, Any]] | None = None,
     *,
     apply_default_governance: bool = False,
+    extra_period_ids: list[uuid.UUID] | None = None,
 ) -> Snapshot:
     """``fixed``: locked or published cells (S08, S10) as engine ``Fixed`` entries;
     ``baseline`` and ``extra_rules`` serve gap repair (S10). Cells of people or shift
@@ -228,15 +251,16 @@ def build(
     shifts = load_shift_types(conn, ward_id)
     staff = load_staff(conn, ward_id)
     rule_set_version, entries = head_entries(conn, ward_id)
+    all_period_ids = [period["id"], *(extra_period_ids or ())]
     requests = conn.execute(
         """
         SELECT r.id, r.kind, r.start_date, r.end_date, r.wish_mode, r.wish_target,
                r.shift_codes, s.code
         FROM period_request r JOIN staff s ON s.id = r.staff_id
-        WHERE r.period_id = %s AND r.withdrawn_at IS NULL AND s.archived_at IS NULL
+        WHERE r.period_id = ANY(%s) AND r.withdrawn_at IS NULL AND s.archived_at IS NULL
         ORDER BY r.created_at, r.id
         """,
-        (period["id"],),
+        (all_period_ids,),
     ).fetchall()
     rules, notices = for_period(entries, period["start_date"], period["end_date"])
     prune_selectors(
@@ -390,9 +414,6 @@ def build(
                     },
                 }
             )
-            external_nights, replaced_ids = _external_published_nights(
-                conn, ward_id, period, codes, night_interval
-            )
         if work_codes:
             daily_max = int(gov_values["daily_work_minutes_max"])
             rules.append(
@@ -423,6 +444,21 @@ def build(
                     "max": daily_max,
                 },
             }
+        )
+
+    need_ext_nights, rule_interval_hours = _needs_external_published_nights(has_gov_config, rules)
+    if need_ext_nights:
+        eff_interval = max(
+            int(gov_values["night_interval_hours"]) if has_gov_config else 0,
+            rule_interval_hours,
+        )
+        external_nights, replaced_ids = _external_published_nights(
+            conn,
+            ward_id,
+            period,
+            codes,
+            eff_interval,
+            replaced_period_ids={str(pid) for pid in all_period_ids},
         )
 
     def known(cells: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -13,12 +13,14 @@ from nsched_api import audit
 from nsched_api.auth import TenantScope, WardScope
 from nsched_api.db import Conn, trusted
 from nsched_api.domain.rosters import load_version
+from nsched_api.domain.week_dependency import raise_if_week1_dependency_stale
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 
 APPROVAL_SELECT = """
     SELECT a.id, a.tenant_id, a.ward_id, a.period_id, a.roster_version,
            a.rule_set_version, a.config_version, a.requests_version,
+           a.depends_on_period_id, a.depends_on_version, a.depends_on_published_version,
            a.status, a.submitted_by, a.submitted_at, a.submit_note,
            a.decided_by, a.decided_at, a.decision_note,
            a.invalidated_reason, a.invalidated_at, a.version,
@@ -224,6 +226,76 @@ def invalidate_active_approvals(
     return rows
 
 
+def invalidate_dependent_week_approvals(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    week1_period_id: uuid.UUID,
+    new_published_version: int,
+    actor_user_id: uuid.UUID | None = None,
+    trace_id: str | None = None,
+    request: Request | None = None,
+    scope: WardScope | None = None,
+) -> list[dict[str, Any]]:
+    """Invalidate active week2 approvals whose week1 dependency no longer matches."""
+    rows = conn.execute(
+        """
+        UPDATE roster_approval
+           SET status = 'invalidated',
+               invalidated_reason = 'week1_dependency_changed',
+               invalidated_at = now(),
+               version = version + 1
+         WHERE tenant_id = %s
+           AND ward_id = %s
+           AND depends_on_period_id = %s
+           AND status IN ('pending_approval', 'approved')
+           AND coalesce(depends_on_published_version, depends_on_version) <> %s
+        RETURNING id, period_id, roster_version
+        """,
+        (tenant_id, ward_id, week1_period_id, new_published_version),
+    ).fetchall()
+    for row in rows:
+        detail = {
+            "period_id": str(row["period_id"]),
+            "roster_version": row["roster_version"],
+            "reason": "week1_dependency_changed",
+            "week1_period_id": str(week1_period_id),
+            "new_week1_published_version": new_published_version,
+        }
+        if request is not None and scope is not None:
+            audit.record(
+                conn,
+                request,
+                scope,
+                "roster.approval.invalidate",
+                "roster_approval",
+                str(row["id"]),
+                detail,
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO audit_event
+                    (id, tenant_id, ward_id, actor_user_id, action, target_type, target_id,
+                     detail, trace_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    uuid7(),
+                    tenant_id,
+                    ward_id,
+                    actor_user_id,
+                    "roster.approval.invalidate",
+                    "roster_approval",
+                    str(row["id"]),
+                    Jsonb(detail),
+                    trace_id or "",
+                ),
+            )
+    return rows
+
+
 def submit_approval(
     conn: Conn,
     request: Request,
@@ -258,6 +330,18 @@ def submit_approval(
 
     row = load_version(conn, period["id"], expected_version)
     check_publishable(conn, scope.ward_id, period, row)
+    dep_chk = raise_if_week1_dependency_stale(conn, scope.ward_id, row)
+
+    dep_pid = row.get("depends_on_period_id")
+    dep_ver = row.get("depends_on_version")
+    dep_pub = row.get("depends_on_published_version")
+    if dep_pid is not None and dep_pub is None and dep_chk.current_week1_version is not None:
+        w1_pub_row = conn.execute(
+            "SELECT published_version FROM schedule_period WHERE id = %s AND ward_id = %s",
+            (dep_pid, scope.ward_id),
+        ).fetchone()
+        if w1_pub_row is not None and w1_pub_row["published_version"] is not None:
+            dep_pub = int(w1_pub_row["published_version"])
 
     ward = _ward_versions(conn, scope.ward_id)
     approval_id = uuid7()
@@ -267,8 +351,9 @@ def submit_approval(
         INSERT INTO roster_approval (
             id, tenant_id, ward_id, period_id, roster_version,
             rule_set_version, config_version, requests_version,
+            depends_on_period_id, depends_on_version, depends_on_published_version,
             status, submitted_by, submit_note
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending_approval', %s, %s)
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending_approval', %s, %s)
         """,
         (
             approval_id,
@@ -279,6 +364,9 @@ def submit_approval(
             ward["rule_set_version"],
             ward["config_version"],
             period["requests_version"],
+            dep_pid,
+            dep_ver,
+            dep_pub,
             scope.principal.user_id,
             cleaned_note,
         ),
@@ -368,7 +456,9 @@ def decide_approval(
     if not scope.principal.can_decide_approval(scope.ward_id):
         raise ApiError(403, "ROLE_FORBIDDEN", "仅科护士长或护理部可执行审批操作")
     approval = conn.execute(
-        "SELECT id, roster_version, rule_set_version, config_version, requests_version, status "
+        "SELECT id, roster_version, rule_set_version, config_version, requests_version, "
+        "depends_on_period_id, depends_on_version, depends_on_published_version, "
+        "status, invalidated_reason "
         "FROM roster_approval "
         "WHERE id = %s AND period_id = %s AND ward_id = %s FOR UPDATE",
         (approval_id, period["id"], scope.ward_id),
@@ -376,6 +466,15 @@ def decide_approval(
     if approval is None:
         raise ApiError(404, "APPROVAL_NOT_FOUND", "没有找到这条审批记录")
     if approval["status"] == "invalidated":
+        if (
+            decision == "approve"
+            and approval.get("invalidated_reason") == "week1_dependency_changed"
+            and period["roster_version"] == expected_version
+            and approval["roster_version"] == expected_version
+        ):
+            row = load_version(conn, period["id"], expected_version)
+            check_publishable(conn, scope.ward_id, period, row)
+            raise_if_week1_dependency_stale(conn, scope.ward_id, row, approval)
         raise ApiError(409, "APPROVAL_INVALIDATED", "审批期间班表已变更，原审批已自动失效")
     if approval["status"] != "pending_approval":
         raise ApiError(409, "APPROVAL_STATE_CONFLICT", "当前审批状态不允许再次审批或驳回")
@@ -422,9 +521,10 @@ def decide_approval(
         )
         return approval_out(_load_approval_view(conn, approval_id))
 
-    # Approve path: FIRST hard-rule revalidation (422 PUBLISH_BLOCKED), THEN drift check (409)
+    # Approve path: 1. hard-rule check (422) -> 2. week1 dependency stale (409) -> 3. input drift
     row = load_version(conn, period["id"], expected_version)
     check_publishable(conn, scope.ward_id, period, row)
+    raise_if_week1_dependency_stale(conn, scope.ward_id, row, approval)
     if has_input_drifted(conn, scope.ward_id, period, approval):
         raise ApiError(
             409,

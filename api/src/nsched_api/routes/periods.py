@@ -19,6 +19,10 @@ from nsched_api.domain.approvals import (
     load_active_approval,
     load_active_approvals_by_period,
 )
+from nsched_api.domain.week_dependency import (
+    WeekDependencyCheck,
+    evaluate_period_week1_dependency,
+)
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.ids import uuid7
@@ -77,6 +81,7 @@ def period_out(
     row: dict,
     *,
     active_approval: dict[str, Any] | None = None,
+    dependency: WeekDependencyCheck | None = None,
     is_nurse: bool = False,
 ) -> dict[str, Any]:
     return {
@@ -94,6 +99,18 @@ def period_out(
         "workflow_status": derive_workflow_status(row, active_approval, is_nurse=is_nurse),
         "active_approval": (
             None if is_nurse or active_approval is None else approval_out(active_approval)
+        ),
+        "week1_dependency_stale": False if is_nurse or dependency is None else dependency.stale,
+        "depends_on_period_id": (
+            None
+            if is_nurse or dependency is None or dependency.depends_on_period_id is None
+            else str(dependency.depends_on_period_id)
+        ),
+        "depends_on_week1_version": (
+            None if is_nurse or dependency is None else dependency.expected_week1_version
+        ),
+        "current_week1_version": (
+            None if is_nurse or dependency is None else dependency.current_week1_version
         ),
     }
 
@@ -162,10 +179,20 @@ def list_periods(
             if scope.principal.is_nurse
             else load_active_approvals_by_period(conn, [r["id"] for r in rows])
         )
+        dep_by_period = (
+            {}
+            if scope.principal.is_nurse
+            else {
+                r["id"]: evaluate_period_week1_dependency(conn, scope.ward_id, r)
+                for r in rows
+                if r["roster_version"] > 0
+            }
+        )
     return [
         period_out(
             r,
             active_approval=active_by_period.get(r["id"]),
+            dependency=dep_by_period.get(r["id"]),
             is_nurse=scope.principal.is_nurse,
         )
         for r in rows
@@ -179,7 +206,14 @@ def get_period(
     with db.tx_for_scope(scope) as conn:
         row = load_period(conn, scope.ward_id, period_id)
         active = None if scope.principal.is_nurse else load_active_approval(conn, period_id)
-    return period_out(row, active_approval=active, is_nurse=scope.principal.is_nurse)
+        dep = (
+            None
+            if scope.principal.is_nurse
+            else evaluate_period_week1_dependency(conn, scope.ward_id, row)
+        )
+    return period_out(
+        row, active_approval=active, dependency=dep, is_nurse=scope.principal.is_nurse
+    )
 
 
 @router.post("/wards/{ward_id}/periods", status_code=201)

@@ -90,6 +90,7 @@ def _evaluate_ward_preflight(
     period_row: dict[str, Any],
     support_in_staff: int,
     support_out_staff: int,
+    extra_period_ids: list[uuid.UUID] | None = None,
 ) -> tuple[dict[str, Any], int, int]:
     """Compute one ward's supply/demand stats; returns (summary, local_deficit, night_deficit)."""
     ward_id: uuid.UUID = ward_row["id"]
@@ -115,18 +116,19 @@ def _evaluate_ward_preflight(
         s["code"] for s in shift_rows if s.get("is_night") or "night" in (s.get("tags") or ())
     }
 
-    # Leave requests in this period for eligible staff
+    # Leave requests in this period (or merged fortnight periods) for eligible staff
+    all_pids = [period_id, *(extra_period_ids or ())]
     leave_rows = conn.execute(
         """
         SELECT r.start_date, r.end_date, s.code
           FROM period_request r
           JOIN staff s ON s.id = r.staff_id
-         WHERE r.period_id = %s
+         WHERE r.period_id = ANY(%s)
            AND r.kind = 'leave'
            AND r.withdrawn_at IS NULL
            AND s.archived_at IS NULL
         """,
-        (period_id,),
+        (all_pids,),
     ).fetchall()
     leave_on_day: dict[date, set[str]] = {d: set() for d in dates}
     for lr in leave_rows:
@@ -491,6 +493,222 @@ def run_joint_preflight(
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return {
         "scope": "joint",
+        "risk_level": overall,
+        "elapsed_ms": elapsed_ms,
+        "soft_objective_order": soft_objective_order(
+            department_load_balance_enabled=department_load_balance_enabled
+        ),
+        "wards": summaries,
+        "risks": risks,
+    }
+
+
+def run_fortnight_joint_preflight(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    department_id: uuid.UUID,
+    fortnight_wards: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]],
+    department_load_balance_enabled: bool = True,
+) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    if len(fortnight_wards) < 2:
+        raise ApiError(422, "JOINT_WARDS_TOO_FEW", "大科联合排班至少需要选择 2 个病区")
+
+    ordered = sorted(fortnight_wards, key=lambda x: x[0])
+    ward_ids = [w for w, _p1, _p2 in ordered]
+    all_period_ids = [pid for _w, p1, p2 in ordered for pid in (p1, p2)]
+    if len(set(ward_ids)) != len(ward_ids) or len(set(all_period_ids)) != len(all_period_ids):
+        raise ApiError(422, "JOINT_DUPLICATE_WARD", "联合排班病区或周期不能重复")
+
+    ward_rows = conn.execute(
+        "SELECT id, code, name, department_id FROM ward WHERE id = ANY(%s) ORDER BY id",
+        (ward_ids,),
+    ).fetchall()
+    ward_by_id = {w["id"]: w for w in ward_rows}
+    for wid in ward_ids:
+        w = ward_by_id.get(wid)
+        if w is None or w["department_id"] != department_id:
+            raise ApiError(403, "WARD_FORBIDDEN", "所选病区不属于当前大科或没有访问权限")
+
+    period_rows = conn.execute(
+        "SELECT id, ward_id, start_date, end_date, holidays FROM schedule_period "
+        "WHERE id = ANY(%s) ORDER BY id",
+        (all_period_ids,),
+    ).fetchall()
+    period_by_id = {p["id"]: p for p in period_rows}
+
+    w1_s: date | None = None
+    w1_e: date | None = None
+    w2_s: date | None = None
+    w2_e: date | None = None
+    for wid, p1_id, p2_id in ordered:
+        p1 = period_by_id.get(p1_id)
+        p2 = period_by_id.get(p2_id)
+        if p1 is None or p1["ward_id"] != wid or p2 is None or p2["ward_id"] != wid:
+            raise ApiError(404, "PERIOD_NOT_FOUND", "没有找到对应病区的排班周期")
+        if (p1["end_date"] - p1["start_date"]).days + 1 != 7 or (
+            p2["end_date"] - p2["start_date"]
+        ).days + 1 != 7:
+            raise ApiError(
+                422,
+                "FORTNIGHT_WEEK_LENGTH_INVALID",
+                "14 天拆两周联合求解要求每周周期长度严格为 7 天",
+            )
+        if p2["start_date"] != p1["end_date"] + timedelta(days=1):
+            raise ApiError(
+                422,
+                "FORTNIGHT_WEEKS_NOT_CONTIGUOUS",
+                "第 2 周起始日期必须紧邻第 1 周结束日期的次日，不能存在间隔或重叠",
+            )
+        if w1_s is None:
+            w1_s, w1_e = p1["start_date"], p1["end_date"]
+            w2_s, w2_e = p2["start_date"], p2["end_date"]
+        elif (
+            p1["start_date"] != w1_s
+            or p1["end_date"] != w1_e
+            or p2["start_date"] != w2_s
+            or p2["end_date"] != w2_e
+        ):
+            raise ApiError(422, "JOINT_PERIOD_MISMATCH", "联合排班的各病区两周起止日期必须完全一致")
+
+    support_rows = conn.execute(
+        """
+        SELECT staff_id, home_ward_id, support_ward_id
+          FROM staff_support_ward
+         WHERE tenant_id = %s
+           AND department_id = %s
+           AND revoked_at IS NULL
+           AND home_ward_id = ANY(%s)
+           AND support_ward_id = ANY(%s)
+        """,
+        (tenant_id, department_id, ward_ids, ward_ids),
+    ).fetchall()
+    in_by_ward: dict[uuid.UUID, set[uuid.UUID]] = {wid: set() for wid in ward_ids}
+    out_by_ward: dict[uuid.UUID, set[uuid.UUID]] = {wid: set() for wid in ward_ids}
+    for sr in support_rows:
+        in_by_ward[sr["support_ward_id"]].add(sr["staff_id"])
+        out_by_ward[sr["home_ward_id"]].add(sr["staff_id"])
+
+    summaries: list[dict[str, Any]] = []
+    deficits: list[tuple[dict[str, Any], int, int]] = []
+    for wid, p1_id, p2_id in ordered:
+        p1 = period_by_id[p1_id]
+        p2 = period_by_id[p2_id]
+        merged_period = {
+            "id": p1["id"],
+            "ward_id": wid,
+            "start_date": p1["start_date"],
+            "end_date": p2["end_date"],
+            "holidays": sorted(set(p1["holidays"] or ()) | set(p2["holidays"] or ())),
+        }
+        s, loc_def, night_def = _evaluate_ward_preflight(
+            conn,
+            ward_row=ward_by_id[wid],
+            period_row=merged_period,
+            support_in_staff=len(in_by_ward[wid]),
+            support_out_staff=len(out_by_ward[wid]),
+            extra_period_ids=[p2_id],
+        )
+        s["week1_period_id"] = str(p1_id)
+        s["week2_period_id"] = str(p2_id)
+        summaries.append(s)
+        deficits.append((s, loc_def, night_def))
+
+    total_supply = sum(s["supply_person_shifts"] for s in summaries)
+    total_demand = sum(s["demand_person_shifts"] for s in summaries)
+    total_night_supply = sum(s["night_supply_person_shifts"] for s in summaries)
+    total_night_demand = sum(s["night_demand_person_shifts"] for s in summaries)
+
+    risks: list[dict[str, Any]] = []
+    for s, loc_def, night_def in deficits:
+        days = s["days"]
+        sup_cap = s["support_in_staff"] * days
+        ward_risks: list[dict[str, Any]] = []
+        if loc_def > 0:
+            if sup_cap >= loc_def and total_supply >= total_demand:
+                ward_risks.append(
+                    {
+                        "level": "yellow",
+                        "code": "NEEDS_CROSS_WARD_SUPPORT",
+                        "ward_id": s["ward_id"],
+                        "ward_name": s["ward_name"],
+                        "message": (
+                            f"{s['ward_name']}本区存在 {loc_def} 人班缺口，"
+                            f"可通过已授权跨区支援（{s['support_in_staff']} 人）补足"
+                        ),
+                    }
+                )
+            else:
+                ward_risks.append(
+                    {
+                        "level": "red",
+                        "code": "COVERAGE_DEFICIT",
+                        "ward_id": s["ward_id"],
+                        "ward_name": s["ward_name"],
+                        "message": (
+                            f"{s['ward_name']}存在 {loc_def} 人班覆盖缺口，"
+                            "且跨区支援或大科总供应不足以补齐"
+                        ),
+                    }
+                )
+        if night_def > 0:
+            if sup_cap >= night_def and total_night_supply >= total_night_demand:
+                if not any(r["code"] == "NEEDS_CROSS_WARD_SUPPORT" for r in ward_risks):
+                    ward_risks.append(
+                        {
+                            "level": "yellow",
+                            "code": "NEEDS_CROSS_WARD_SUPPORT",
+                            "ward_id": s["ward_id"],
+                            "ward_name": s["ward_name"],
+                            "message": (
+                                f"{s['ward_name']}夜班存在 {night_def} 人班缺口，需启用跨区支援补足"
+                            ),
+                        }
+                    )
+            else:
+                ward_risks.append(
+                    {
+                        "level": "red",
+                        "code": "NIGHT_COVERAGE_DEFICIT",
+                        "ward_id": s["ward_id"],
+                        "ward_name": s["ward_name"],
+                        "message": (
+                            f"{s['ward_name']}夜班存在 {night_def} 人班缺口"
+                            "（已扣减请假与孕哺夜班禁忌）"
+                        ),
+                    }
+                )
+        if (
+            not ward_risks
+            and s["demand_person_shifts"] > 0
+            and s["supply_person_shifts"] < int(s["demand_person_shifts"] * 1.15)
+        ):
+            ward_risks.append(
+                {
+                    "level": "yellow",
+                    "code": "TIGHT_BUFFER",
+                    "ward_id": s["ward_id"],
+                    "ward_name": s["ward_name"],
+                    "message": f"{s['ward_name']}可用人班余量偏紧，建议留意大科负荷均衡",
+                }
+            )
+        if any(r["level"] == "red" for r in ward_risks):
+            s["risk_level"] = "red"
+        elif any(r["level"] == "yellow" for r in ward_risks):
+            s["risk_level"] = "yellow"
+        risks.extend(ward_risks)
+
+    overall = (
+        "red"
+        if any(r["level"] == "red" for r in risks)
+        else "yellow"
+        if any(r["level"] == "yellow" for r in risks)
+        else "green"
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "scope": "joint_fortnight",
         "risk_level": overall,
         "elapsed_ms": elapsed_ms,
         "soft_objective_order": soft_objective_order(

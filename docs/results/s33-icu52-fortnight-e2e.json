@@ -1,0 +1,153 @@
+{
+  "schema": "nsched-s33-icu52-fortnight-e2e/v1",
+  "source_kind": "dev_synthetic_assumption",
+  "synthetic_dev_fixture": true,
+  "generated_at": "2026-11-26T11:30:12.963134+00:00",
+  "environment": {
+    "python": "3.12.15",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "migration_head": "0018"
+  },
+  "scale": {
+    "wards": 2,
+    "staff_per_ward": 26,
+    "total_staff": 52,
+    "days": 14,
+    "weeks": 2,
+    "support_authorized_staff": 4
+  },
+  "preflight": {
+    "scope": "joint_fortnight",
+    "risk_level": "green",
+    "elapsed_ms": 12.11,
+    "wall_s": 0.018
+  },
+  "joint_solve": {
+    "split_mode": "fortnight_split",
+    "status": "succeeded",
+    "result_status": "optimal",
+    "publishable": true,
+    "solve_wall_s": 1.788,
+    "stages": [
+      {
+        "tier": "dept_balance",
+        "bound": 0,
+        "optimal": true,
+        "seconds": 0.96,
+        "objective": 0
+      }
+    ],
+    "stats": {
+      "seed": 0,
+      "workers": 8,
+      "hint_mode": "current_assignment",
+      "search_seed": 0,
+      "wall_time_s": 1.5619999999980791,
+      "build_time_s": 0.2029999999977008,
+      "check_time_s": 0.0,
+      "time_limit_s": 27,
+      "cp_sat_status": "OPTIMAL",
+      "num_variables": 4032,
+      "budget_strategy": "current",
+      "num_constraints": 4156,
+      "objective_scope": "all",
+      "ortools_version": "9.15.6755",
+      "model_size_phase": "compiled_before_tier_bounds",
+      "oncall_variables": 0,
+      "engine_wall_time_s": 1.5619999999980791,
+      "solver_wall_time_s": 1.1845821,
+      "assignment_variables": 3640,
+      "optimized_rule_count": 1,
+      "stats_schema_version": "nsched-solve-stats/v3",
+      "diagnosis_wall_time_s": 0.0,
+      "legacy_fields_version": "nsched-solve-stats/v2",
+      "model_variables_total": 4032,
+      "diagnosis_solver_calls": 0,
+      "solver_wall_time_scope": "main_schedule_solves",
+      "feasibility_budget_mode": "tier_share",
+      "model_boolean_variables": 3976,
+      "model_constraints_total": 4156,
+      "model_integer_variables": 56,
+      "feasibility_cp_sat_status": "OPTIMAL",
+      "optimized_rule_ids_sha256": "sha256:14c907d57c534c6d47979cefc7610b864f18f0fc0f3f4b0ef664e28d9e77dbb3",
+      "diagnosis_solver_wall_time_s": 0.0,
+      "feasibility_remaining_before_s": 26.735000000000582,
+      "initial_hint_validation_time_s": 0.0,
+      "diagnosis_solver_wall_time_scope": "diagnostic_subsolves"
+    }
+  },
+  "weekly_versions": [
+    {
+      "ward_code": "ICU-A",
+      "week_index": 1,
+      "period_id": "01a2179e-c034-793d-997e-753b7d431897",
+      "version": 1,
+      "days": 7,
+      "staff_count": 26,
+      "hard_violations": 0,
+      "independent_validate_hard_violations": 0,
+      "publishable": true,
+      "float_out_shifts": 2,
+      "external_support_in_shifts": 0,
+      "depends_on_period_id": null,
+      "depends_on_week1_version": null
+    },
+    {
+      "ward_code": "ICU-A",
+      "week_index": 2,
+      "period_id": "01a2179e-c03d-7c86-92e0-369fea4cab00",
+      "version": 1,
+      "days": 7,
+      "staff_count": 26,
+      "hard_violations": 0,
+      "independent_validate_hard_violations": 0,
+      "publishable": true,
+      "float_out_shifts": 1,
+      "external_support_in_shifts": 0,
+      "depends_on_period_id": "01a2179e-c034-793d-997e-753b7d431897",
+      "depends_on_week1_version": 1
+    },
+    {
+      "ward_code": "ICU-B",
+      "week_index": 1,
+      "period_id": "01a2179e-c044-7859-94e3-2a8aefaf4dd5",
+      "version": 1,
+      "days": 7,
+      "staff_count": 26,
+      "hard_violations": 0,
+      "independent_validate_hard_violations": 0,
+      "publishable": true,
+      "float_out_shifts": 0,
+      "external_support_in_shifts": 2,
+      "depends_on_period_id": null,
+      "depends_on_week1_version": null
+    },
+    {
+      "ward_code": "ICU-B",
+      "week_index": 2,
+      "period_id": "01a2179e-c04c-78ba-b7c5-5483bdfaa88b",
+      "version": 1,
+      "days": 7,
+      "staff_count": 26,
+      "hard_violations": 0,
+      "independent_validate_hard_violations": 0,
+      "publishable": true,
+      "float_out_shifts": 0,
+      "external_support_in_shifts": 1,
+      "depends_on_period_id": "01a2179e-c044-7859-94e3-2a8aefaf4dd5",
+      "depends_on_week1_version": 1
+    }
+  ],
+  "assertions": {
+    "all_4_versions_zero_hard_violations": true,
+    "no_cross_ward_double_coverage": true,
+    "week1_published_both_wards": true,
+    "nurse_sees_only_published_week1_redacted": true,
+    "nurse_blocked_unpublished_week2_403": true,
+    "icu_b_week2_smooth_publish_ok": true,
+    "icu_a_week1_v2_invalidated_week2_approval": true,
+    "icu_a_week2_stale_blocked_409": true,
+    "icu_a_week2_revalidated_and_published_v2": true
+  },
+  "total_wall_s": 8.774
+}

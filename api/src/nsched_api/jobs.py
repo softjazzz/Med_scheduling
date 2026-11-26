@@ -18,6 +18,7 @@ from nsched_api.domain.diagnosis import diagnosis_out
 from nsched_api.domain.issue_text import translate
 from nsched_api.domain.rosters import insert_version, move_head, period_dates, roster_to_cells
 from nsched_api.domain.snapshot import Snapshot, build
+from nsched_api.domain.week_dependency import WeekDependencySnapshot, resolve_prev_week_dependency
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 from nsched_api.routes.periods import ensure_planned
@@ -282,7 +283,10 @@ def create_job(
     ).fetchone()
     if locked is None:
         raise ApiError(409, "JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务")
-    options = time_budget(len(snap.problem["staff"]), requested_time_limit)
+    options: dict[str, Any] = dict(time_budget(len(snap.problem["staff"]), requested_time_limit))
+    dep = resolve_prev_week_dependency(conn, ward_id, period)
+    if dep is not None:
+        options["week1_dependency"] = dep.to_dict()
     row = conn.execute(
         f"""
         INSERT INTO solve_job (id, tenant_id, ward_id, period_id, input_id, options,
@@ -355,6 +359,7 @@ def write_result(
         cells = roster_to_cells(
             result.roster, period_dates(period["start_date"], period["end_date"])
         )
+        dep = WeekDependencySnapshot.from_dict((job.get("options") or {}).get("week1_dependency"))
         version = insert_version(
             conn,
             tenant_id=tenant_id,
@@ -371,6 +376,10 @@ def write_result(
                 for f in problem.fixed
                 if f.reason == "locked"
             ],
+            depends_on_period_id=dep.period_id if dep is not None else None,
+            depends_on_version=dep.version if dep is not None else None,
+            depends_on_published_version=dep.published_version if dep is not None else None,
+            depends_on_fingerprint=dep.fingerprint if dep is not None else None,
         )
         # repair results are candidates the head nurse confirms (S10 AC-08)
         if not is_repair:

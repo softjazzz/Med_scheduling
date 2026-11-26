@@ -44,6 +44,11 @@ from nsched_api.domain.rosters import (
 )
 from nsched_api.domain.snapshot import build
 from nsched_api.domain.wards import lock_config
+from nsched_api.domain.week_dependency import (
+    WeekDependencyCheck,
+    evaluate_week1_dependency,
+    resolve_prev_week_dependency,
+)
 from nsched_api.domain.workbench import (
     cell_sources,
     evaluate_cell_candidates,
@@ -127,6 +132,12 @@ class Adopt(BaseModel):
     expected_version: int  # the period's current roster version
 
 
+class RevalidateDependency(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+
+
 def _ward(conn: Conn, ward_id: uuid.UUID) -> dict[str, Any]:
     row = conn.execute(
         "SELECT rule_set_version, config_version FROM ward WHERE id = %s", (ward_id,)
@@ -135,7 +146,14 @@ def _ward(conn: Conn, ward_id: uuid.UUID) -> dict[str, Any]:
     return row
 
 
-def version_summary(row: dict, ward: dict, period: dict) -> dict[str, Any]:
+def version_summary(
+    row: dict,
+    ward: dict,
+    period: dict,
+    *,
+    dependency: WeekDependencyCheck | None = None,
+    is_nurse: bool = False,
+) -> dict[str, Any]:
     return {
         "version": row["version"],
         "source": row["source"],
@@ -149,6 +167,18 @@ def version_summary(row: dict, ward: dict, period: dict) -> dict[str, Any]:
         "rule_set_version": row["rule_set_version"],
         "note": row["note"],
         "created_at": row["created_at"].isoformat(),
+        "week1_dependency_stale": False if is_nurse or dependency is None else dependency.stale,
+        "depends_on_period_id": (
+            None
+            if is_nurse or dependency is None or dependency.depends_on_period_id is None
+            else str(dependency.depends_on_period_id)
+        ),
+        "depends_on_week1_version": (
+            None if is_nurse or dependency is None else dependency.expected_week1_version
+        ),
+        "current_week1_version": (
+            None if is_nurse or dependency is None else dependency.current_week1_version
+        ),
     }
 
 
@@ -178,18 +208,36 @@ def list_versions(
         ward = _ward(conn, scope.ward_id)
         rows = conn.execute(
             "SELECT version, source, parent_version, job_id, hard_violations, publishable, "
-            "rule_set_version, config_version, requests_version, note, created_at "
+            "rule_set_version, config_version, requests_version, note, created_at, "
+            "depends_on_period_id, depends_on_version, depends_on_published_version, "
+            "depends_on_fingerprint "
             "FROM roster_version WHERE period_id = %s ORDER BY version DESC",
             (period_id,),
         ).fetchall()
-    if scope.principal.is_nurse:
-        published = period.get("published_version")
+        if scope.principal.is_nurse:
+            published = period.get("published_version")
+            return [
+                {
+                    k: v
+                    for k, v in version_summary(r, ward, period, is_nurse=True).items()
+                    if k != "note"
+                }
+                for r in rows
+                if published is not None and r["version"] == published
+            ]
         return [
-            {k: v for k, v in version_summary(r, ward, period).items() if k != "note"}
+            version_summary(
+                r,
+                ward,
+                period,
+                dependency=(
+                    evaluate_week1_dependency(conn, scope.ward_id, r)
+                    if r.get("depends_on_period_id") is not None
+                    else None
+                ),
+            )
             for r in rows
-            if published is not None and r["version"] == published
         ]
-    return [version_summary(r, ward, period) for r in rows]
 
 
 def _snapshot_shift_map(conn: Conn, input_id: uuid.UUID) -> dict[str, dict[str, Any]]:
@@ -219,10 +267,19 @@ def get_version(
         shift_map = (
             {} if row["assignments"] is not None else _snapshot_shift_map(conn, row["input_id"])
         )
+        dep_chk = (
+            None
+            if scope.principal.is_nurse or row.get("depends_on_period_id") is None
+            else evaluate_week1_dependency(conn, scope.ward_id, row)
+        )
     dates = period_dates(period["start_date"], period["end_date"])
     assignments = version_assignments(row, dates, scope.ward_id, shift_map)
     if scope.principal.is_nurse:
-        summary = {k: v for k, v in version_summary(row, ward, period).items() if k != "note"}
+        summary = {
+            k: v
+            for k, v in version_summary(row, ward, period, is_nurse=True).items()
+            if k != "note"
+        }
         return summary | {
             "dates": [d.isoformat() for d in dates],
             "cells": row["cells"],
@@ -230,7 +287,7 @@ def get_version(
             "has_multi_assignments": bool(row["has_multi_assignments"]),
             "cell_sources": row["cell_sources"],
         }
-    return version_summary(row, ward, period) | {
+    return version_summary(row, ward, period, dependency=dep_chk) | {
         "dates": [d.isoformat() for d in dates],
         "cells": row["cells"],
         "assignments": assignments,
@@ -238,6 +295,110 @@ def get_version(
         "cell_sources": row["cell_sources"],
         "locks": row["locks"],
     }
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/rosters/revalidate-dependency")
+def revalidate_dependency(
+    request: Request,
+    scope: WriteScope,
+    key: IdempotencyKey,
+    period_id: uuid.UUID,
+    body: RevalidateDependency,
+) -> JSONResponse:
+    """Revalidate head version against latest week1 authority and append an immutable version."""
+
+    def operation(conn: Conn) -> tuple[int, Any]:
+        lock_config(conn, scope.ward_id)
+        period = load_period(conn, scope.ward_id, period_id, lock=True)
+        ensure_planned(period)
+        if period["roster_version"] < 1:
+            raise ApiError(409, "NO_ROSTER", "这个周期还没有班表")
+        if period["roster_version"] != body.expected_version:
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "当前班表已被修改，请刷新后重试",
+                current_version=period["roster_version"],
+            )
+        head = load_version(conn, period_id, body.expected_version)
+        snap = build(conn, scope.ward_id, period)
+        input_row = store_input(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            snap=snap,
+            detail="请先修正配置",
+        )
+        problem = validated(snap, "请先修正配置")
+        checked = validation(
+            problem,
+            cells_to_roster(head["cells"], period["start_date"]),
+            assignments=head["assignments"],
+            ward_id=scope.ward_id,
+        )
+        dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
+        version = insert_version(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            source="manual",
+            cells=head["cells"],
+            input_row=input_row,
+            hard_violations=checked["hard_violations"],
+            parent_version=head["version"],
+            cell_sources=head["cell_sources"],
+            locks=head["locks"],
+            created_by=scope.principal.user_id,
+            note="基于第1周最新已发布版本重新校验",
+            change_authorization=head["change_authorization"],
+            assignments=head["assignments"],
+            has_multi_assignments=bool(head["has_multi_assignments"]),
+            depends_on_period_id=dep.period_id if dep is not None else None,
+            depends_on_version=dep.version if dep is not None else None,
+            depends_on_published_version=dep.published_version if dep is not None else None,
+            depends_on_fingerprint=dep.fingerprint if dep is not None else None,
+        )
+        moved = move_head(conn, period_id, body.expected_version, version)
+        assert moved
+        invalidate_active_approvals(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            reason="roster_version_changed",
+            request=request,
+            scope=scope,
+        )
+        audit.record(
+            conn,
+            request,
+            scope,
+            "roster.revalidate_dependency",
+            "roster_version",
+            f"{period_id}:{version}",
+            {
+                "parent_version": head["version"],
+                "hard_violations": checked["hard_violations"],
+                "depends_on_period_id": str(dep.period_id) if dep is not None else None,
+                "depends_on_version": dep.version if dep is not None else None,
+                "depends_on_published_version": (
+                    dep.published_version if dep is not None else None
+                ),
+            },
+        )
+        return 200, {
+            "version": version,
+            "hard_violations": checked["hard_violations"],
+            "publishable": checked["hard_violations"] == 0,
+            "week1_dependency_stale": False,
+            "depends_on_period_id": str(dep.period_id) if dep is not None else None,
+            "depends_on_version": dep.version if dep is not None else None,
+            "depends_on_published_version": dep.published_version if dep is not None else None,
+        }
+
+    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/rosters/{version}/adopt")
@@ -654,6 +815,7 @@ def save_manual_version(
             }
             for lock in body.locks
         ]
+        dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
         version = insert_version(
             conn,
             tenant_id=scope.tenant_id,
@@ -691,6 +853,10 @@ def save_manual_version(
             else None,
             assignments=assignments,
             has_multi_assignments=has_multi,
+            depends_on_period_id=dep.period_id if dep is not None else None,
+            depends_on_version=dep.version if dep is not None else None,
+            depends_on_published_version=dep.published_version if dep is not None else None,
+            depends_on_fingerprint=dep.fingerprint if dep is not None else None,
         )
         moved = move_head(conn, period_id, body.expected_version, version)
         assert moved
