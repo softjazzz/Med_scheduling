@@ -44,6 +44,7 @@
 | S28 | 合成验收基准与双线演示种子包（采购 1C） | PRD §17.8、§17.9 | S07、S14、S26、S27 | 采购阶段一 | **已完成（2026-11-25，阶段一全量门禁收口）**：固化 30 人跨月可行/硬冲突基准、52 人 ICU（`26+26`）与 80 人四病区多病区来源契约、7 点计时观测产物（[基线 JSON](../results/s28-stage1-procurement-baseline.json)）；零迁移打通公开 API ↔ 引擎路线 A 校验桥接；交付 3 套 SaaS 双线护理演示科室种子包（默认 `code_only` 纯代号模式）并完成阶段一 1A+1B+1C 端到端贯通（[报告](S28-synthetic-acceptance-benchmarks/report.md)）；未推送 |
 | S29 | 护理部锁定模板、冬夏基准、规则开关授权与护理规则芯片（采购 2A） | PRD §17.1、§17.2、§17.4、§17.9 | S13、S15、S23、S26、S27、S28 | 采购阶段二 | **已实现（2026-11-25，专项门禁提交）**：完成迁移 `0014`、护理部锁定模板与受控同步、冬夏基准与休假绩效锁、4 硬开关 + 5 参数多院区确定性继承与分级授权、12 项护理规则芯片与 4 元组转班构建器、前端模板锁与治理面板（[报告](S29-templates-rules-governance/report.md)）；未跑全量门禁，暂不推送 |
 | S30 | 完整日期约束（采购 2B） | PRD §17.1–§17.4、§17.8–§17.9 | S26、S27、S28、S29 | 采购阶段二 | **已实现（2026-11-25，专项门禁提交）**：完成全时段轴跨午夜重叠、带教 1:2 与实习生排除、区间资格与孕哺禁忌、单日工时与听班非休息、48h 夜班间隔、自然月跨病区夜班扣重、迁移 `0015` 与 S29 治理快照贯通、S23 `0015` 演练同步、双向随机交叉验证及 52×14 合成开发夹具规模观测（[报告](S30-full-date-constraints/report.md)）；未跑全量门禁，暂不推送 |
+| S31 | 周审批、发布、工作台双胶囊交互与 30 人 × 7 天验收（采购 2C） | PRD §17.4、§17.5、§17.8、§17.9 | S08、S10、S22、S23、S25、S26、S27、S29、S30 | 采购阶段二 | 规格待审（[spec](S31-weekly-approval-publish-workbench/spec.md)、[plan](S31-weekly-approval-publish-workbench/plan.md)、[tasks](S31-weekly-approval-publish-workbench/tasks.md)） |
 
 S18 2026-10-24 交接复核的文件集、次数参数及 E3 来源绑定修补见[报告](S18-solver-quality-baseline/evidence-review-fixes-2026-10-24.md)；44 个旧 JSON 的 Git 字节保真见[独立报告](S18-solver-quality-baseline/legacy-artifact-bytes-2026-10-24.md)。不改历史实验结论或生产预算。
 
