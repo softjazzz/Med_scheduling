@@ -7,7 +7,7 @@ from datetime import date
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from nsched_engine.problem.validate import ValidatedProblem, parse_problem
 from nsched_engine.solve import diff
@@ -17,8 +17,14 @@ from nsched_api import audit
 from nsched_api.auth import ManagerReadScope, ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.approvals import invalidate_active_approvals
+from nsched_api.domain.batch_ops import (
+    ConflictStrategy,
+    compute_batch_edit,
+    compute_copy_from_week,
+)
 from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.explain import explain
+from nsched_api.domain.monthly import build_monthly_roster, export_monthly_workbook
 from nsched_api.domain.org import ward_topology, writable_ward_departments
 from nsched_api.domain.publishing import (
     changes_between_assignments,
@@ -56,7 +62,7 @@ from nsched_api.domain.workbench import (
     validation,
 )
 from nsched_api.errors import ApiError
-from nsched_api.idempotency import IdempotencyKey, run_write
+from nsched_api.idempotency import IdempotencyKey, require_key, run_write
 from nsched_api.jobs import store_input, validated
 from nsched_api.routes.periods import ensure_planned, load_period
 
@@ -136,6 +142,39 @@ class RevalidateDependency(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_version: int = Field(ge=1)
+
+
+class BatchCellTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    staff: str = Field(min_length=1, max_length=64)
+    date: date
+
+
+class BatchEditRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=0)
+    action: Literal["fill", "clear"]
+    shift_code: str | None = Field(default=None, max_length=32)
+    strategy: ConflictStrategy = "override"
+    cells: list[BatchCellTarget] = Field(min_length=1, max_length=5000)
+    dry_run: bool = False
+    note: str | None = Field(default=None, max_length=200)
+
+
+class CopyFromWeekRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=0)
+    source_period_id: uuid.UUID
+    source_ward_id: uuid.UUID | None = None
+    source_version: int | None = Field(default=None, ge=1)
+    strategy: ConflictStrategy = "empty_only"
+    allow_cross_month: bool = False
+    include_oncall: bool = False
+    dry_run: bool = False
+    note: str | None = Field(default=None, max_length=200)
 
 
 def _ward(conn: Conn, ward_id: uuid.UUID) -> dict[str, Any]:
@@ -1000,6 +1039,507 @@ def export_version(
     # S21D AC-D3: the file name follows the same rule as the in-sheet draft mark.
     suffix = "-草案" if draft else ""
     filename = quote(f"{ward['name']}-{period['start_date']}-v{version}{suffix}.xlsx")
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + filename},
+    )
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/rosters/batch-edit")
+def batch_edit_roster(
+    request: Request,
+    scope: WriteScope,
+    period_id: uuid.UUID,
+    body: BatchEditRequest,
+    db: Annotated[Database, Depends(database)],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> JSONResponse:
+    """Batch primary-slot fill/clear with 3 conflict strategies and lock protection (S34 T1)."""
+
+    def _run(conn: Conn, *, write: bool) -> tuple[int, dict[str, Any]]:
+        if write:
+            lock_config(conn, scope.ward_id)
+        period = load_period(conn, scope.ward_id, period_id, lock=write)
+        ensure_planned(period)
+        if period["published_version"] is not None:
+            raise ApiError(
+                409,
+                "PERIOD_PUBLISHED",
+                "已发布周期禁止批量修改",
+                "已发布班次受强保护，如需修改请走缺岗修复、换班或单格显式解锁流程",
+            )
+        if period["roster_version"] != body.expected_version:
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "当前班表已被修改，请刷新后重试",
+                current_version=period["roster_version"],
+            )
+        parent = (
+            load_version(conn, period_id, body.expected_version)
+            if body.expected_version > 0
+            else None
+        )
+        dates = period_dates(period["start_date"], period["end_date"])
+        staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
+        shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
+
+        if body.action == "fill":
+            if not body.shift_code or body.shift_code not in shift_by_code:
+                raise ApiError(
+                    422,
+                    "SHIFT_INVALID",
+                    "班次代码无效或已归档",
+                    errors=[{"path": "shift_code", "message": "请选择病区在用班种"}],
+                )
+        elif body.shift_code is not None:
+            raise ApiError(
+                422,
+                "SHIFT_INVALID",
+                "批量清除操作不应传入班次代码",
+                errors=[{"path": "shift_code", "message": "action=clear 时 shift_code 必须为空"}],
+            )
+
+        valid_staff = staff_codes | (set(parent["cells"].keys()) if parent is not None else set())
+        bad_cells: list[dict[str, str]] = []
+        targets: list[tuple[str, date]] = []
+        for c in body.cells:
+            if c.staff not in valid_staff or not dates[0] <= c.date <= dates[-1]:
+                bad_cells.append({"path": "cells", "message": f"{c.staff} {c.date}"})
+            else:
+                targets.append((c.staff, c.date))
+        if bad_cells:
+            raise ApiError(
+                422,
+                "CELLS_INVALID",
+                "目标格子包含无效人员或超出周期范围的日期",
+                errors=bad_cells[:20],
+            )
+
+        res = compute_batch_edit(
+            parent=parent,
+            ward_id=scope.ward_id,
+            dates=dates,
+            staff_codes=staff_codes,
+            shift_by_code=shift_by_code,
+            action=body.action,
+            shift_code=body.shift_code,
+            strategy=body.strategy,
+            targets=targets,
+        )
+
+        summary_base: dict[str, Any] = {
+            "dry_run": body.dry_run,
+            "applied_count": res.applied_count,
+            "skipped_locked_count": len(res.skipped_locked),
+            "skipped_filled_count": res.skipped_filled_count,
+            "unchanged_count": res.unchanged_count,
+            "skipped_locked": res.skipped_locked,
+        }
+        if body.dry_run:
+            return 200, summary_base | {"no_op": res.applied_count == 0, "version": None}
+        if res.applied_count == 0:
+            return 200, summary_base | {"no_op": True, "version": None}
+
+        snap = build(conn, scope.ward_id, period)
+        input_row = store_input(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            snap=snap,
+            detail="请先修正配置",
+        )
+        problem = validated(snap, "请先修正配置")
+        checked = validation(
+            problem,
+            cells_to_roster(res.cells, period["start_date"]),
+            assignments=res.assignments,
+            ward_id=scope.ward_id,
+        )
+        sources = cell_sources(
+            res.cells,
+            parent["cells"] if parent else None,
+            parent["cell_sources"] if parent else {},
+            dates,
+        )
+        dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
+        version = insert_version(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            source="manual",
+            cells=res.cells,
+            input_row=input_row,
+            hard_violations=checked["hard_violations"],
+            parent_version=body.expected_version or None,
+            cell_sources=sources,
+            locks=parent["locks"] if parent is not None else [],
+            created_by=scope.principal.user_id,
+            note=body.note,
+            change_authorization=None,
+            assignments=res.assignments,
+            has_multi_assignments=res.has_multi_assignments,
+            depends_on_period_id=dep.period_id if dep is not None else None,
+            depends_on_version=dep.version if dep is not None else None,
+            depends_on_published_version=dep.published_version if dep is not None else None,
+            depends_on_fingerprint=dep.fingerprint if dep is not None else None,
+        )
+        moved = move_head(conn, period_id, body.expected_version, version)
+        assert moved
+        invalidate_active_approvals(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            reason="roster_version_changed",
+            request=request,
+            scope=scope,
+        )
+        audit.record(
+            conn,
+            request,
+            scope,
+            "roster.batch_edit",
+            "roster_version",
+            f"{period_id}:{version}",
+            {
+                "action": body.action,
+                "shift_code": body.shift_code,
+                "strategy": body.strategy,
+                "applied_count": res.applied_count,
+                "skipped_locked_count": len(res.skipped_locked),
+                "skipped_filled_count": res.skipped_filled_count,
+                "hard_violations": checked["hard_violations"],
+            },
+        )
+        return 201, summary_base | {
+            "no_op": False,
+            "version": version,
+            "hard_violations": checked["hard_violations"],
+            "publishable": checked["hard_violations"] == 0,
+        }
+
+    if body.dry_run:
+        with db.tx_for_scope(scope) as conn:
+            status, payload = _run(conn, write=False)
+        return JSONResponse(payload, status_code=status)
+
+    key = require_key(idempotency_key)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        lambda conn: _run(conn, write=True),
+    )
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/rosters/copy-from-week")
+def copy_from_week_roster(
+    request: Request,
+    scope: WriteScope,
+    period_id: uuid.UUID,
+    body: CopyFromWeekRequest,
+    db: Annotated[Database, Depends(database)],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> JSONResponse:
+    """Copy a same-length week roster with 3 conflict strategies and cross-month guard (S34 T1)."""
+    src_ward_id = body.source_ward_id or scope.ward_id
+    if src_ward_id != scope.ward_id:
+        if src_ward_id not in scope.principal.read_ward_ids:
+            raise ApiError(403, "WARD_FORBIDDEN", "没有源病区的访问权限")
+        if scope.principal.role == "scheduler_specialist" and (
+            scope.ward_id not in scope.principal.cross_ward_copy_ward_ids
+            or src_ward_id not in scope.principal.cross_ward_copy_ward_ids
+        ):
+            raise ApiError(
+                403,
+                "CROSS_WARD_COPY_FORBIDDEN",
+                "当前专员账号未授权在源病区与目标病区之间跨区复制",
+            )
+
+    def _run(conn: Conn, *, write: bool) -> tuple[int, dict[str, Any]]:
+        if body.source_period_id == period_id:
+            raise ApiError(
+                422,
+                "COPY_SAME_PERIOD",
+                "不能从当前周期复制到自身",
+                errors=[{"path": "source_period_id", "message": "请选择其他源周期"}],
+            )
+        if src_ward_id != scope.ward_id and scope.principal.role == "head_nurse":
+            has_copy_grant = (
+                scope.ward_id in scope.principal.cross_ward_copy_ward_ids
+                and src_ward_id in scope.principal.cross_ward_copy_ward_ids
+            )
+            if not has_copy_grant:
+                src_topo = ward_topology(conn, src_ward_id)
+                dst_topo = ward_topology(conn, scope.ward_id)
+                if (
+                    src_topo.department_id is None
+                    or src_topo.department_id != dst_topo.department_id
+                ):
+                    raise ApiError(
+                        403,
+                        "CROSS_WARD_COPY_FORBIDDEN",
+                        "无权跨病区复制非同大科病区班表",
+                    )
+
+        if write:
+            lock_config(conn, scope.ward_id)
+        period = load_period(conn, scope.ward_id, period_id, lock=write)
+        ensure_planned(period)
+        if period["published_version"] is not None:
+            raise ApiError(
+                409,
+                "PERIOD_PUBLISHED",
+                "已发布周期禁止跨周复制覆写",
+                "已发布班次受强保护，如需修改请走缺岗修复、换班或单格显式解锁流程",
+            )
+        if period["roster_version"] != body.expected_version:
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "当前班表已被修改，请刷新后重试",
+                current_version=period["roster_version"],
+            )
+
+        src_period = load_period(conn, src_ward_id, body.source_period_id)
+        src_ver = (
+            body.source_version
+            if body.source_version is not None
+            else (
+                src_period["published_version"]
+                if src_period["published_version"] is not None
+                else src_period["roster_version"]
+            )
+        )
+        if not src_ver or src_ver <= 0:
+            raise ApiError(409, "SOURCE_NO_ROSTER", "源周期暂无可复制的班表版本")
+        src_row = load_version(conn, body.source_period_id, src_ver)
+
+        src_dates = period_dates(src_period["start_date"], src_period["end_date"])
+        dst_dates = period_dates(period["start_date"], period["end_date"])
+        if len(src_dates) != len(dst_dates) or len(dst_dates) > 14:
+            raise ApiError(
+                422,
+                "COPY_PERIOD_LENGTH_MISMATCH",
+                "源周期与目标周期天数不一致，无法按天对齐复制",
+                errors=[
+                    {
+                        "path": "source_period_id",
+                        "message": f"源周期 {len(src_dates)} 天，目标周期 {len(dst_dates)} 天",
+                    }
+                ],
+            )
+
+        source_months = sorted({d.strftime("%Y-%m") for d in src_dates})
+        target_months = sorted({d.strftime("%Y-%m") for d in dst_dates})
+        cross_month = source_months != target_months
+        if not body.dry_run and cross_month and not body.allow_cross_month:
+            raise ApiError(
+                422,
+                "CROSS_MONTH_COPY_CONFIRM_REQUIRED",
+                "跨自然月复制需要显式确认",
+                "源周与目标周跨越不同自然月，请确认后再执行复制",
+                errors=[
+                    {
+                        "path": "allow_cross_month",
+                        "message": (
+                            f"源月份 {', '.join(source_months)} -> "
+                            f"目标月份 {', '.join(target_months)}"
+                        ),
+                    }
+                ],
+                details={"source_months": source_months, "target_months": target_months},
+            )
+
+        parent = (
+            load_version(conn, period_id, body.expected_version)
+            if body.expected_version > 0
+            else None
+        )
+        staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
+        shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
+        target_topology = ward_topology(conn, scope.ward_id)
+        ward_depts = writable_ward_departments(conn, scope.principal)
+
+        res = compute_copy_from_week(
+            source_row=src_row,
+            source_ward_id=src_ward_id,
+            source_dates=src_dates,
+            target_parent=parent,
+            target_ward_id=scope.ward_id,
+            target_dates=dst_dates,
+            target_staff_codes=staff_codes,
+            target_shift_by_code=shift_by_code,
+            strategy=body.strategy,
+            include_oncall=body.include_oncall,
+            principal=scope.principal,
+            target_topology=target_topology,
+            writable_ward_depts=ward_depts,
+        )
+
+        summary_base: dict[str, Any] = {
+            "dry_run": body.dry_run,
+            "previous_version": body.expected_version,
+            "source_period_id": str(body.source_period_id),
+            "source_ward_id": str(src_ward_id),
+            "source_version": src_ver,
+            "cross_month": cross_month,
+            "source_months": source_months,
+            "target_months": target_months,
+            "affected_count": res.applied_count,
+            "applied_count": res.applied_count,
+            "skipped_locked_count": len(res.skipped_locked),
+            "skipped_filled_count": res.skipped_filled_count,
+            "skipped_unmatched_staff_count": res.skipped_unmatched_staff_count,
+            "skipped_unknown_shift_count": res.skipped_unknown_shift_count,
+            "skipped_forbidden_scope_count": res.skipped_forbidden_scope_count,
+            "unchanged_count": res.unchanged_count,
+            "skipped_locked": res.skipped_locked,
+        }
+        if body.dry_run:
+            return 200, summary_base | {"no_op": res.applied_count == 0, "version": None}
+        if res.applied_count == 0:
+            return 200, summary_base | {"no_op": True, "version": None}
+
+        snap = build(conn, scope.ward_id, period)
+        input_row = store_input(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            snap=snap,
+            detail="请先修正配置",
+        )
+        problem = validated(snap, "请先修正配置")
+        checked = validation(
+            problem,
+            cells_to_roster(res.cells, period["start_date"]),
+            assignments=res.assignments,
+            ward_id=scope.ward_id,
+        )
+        sources = cell_sources(
+            res.cells,
+            parent["cells"] if parent else None,
+            parent["cell_sources"] if parent else {},
+            dst_dates,
+        )
+        dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
+        version = insert_version(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            source="manual",
+            cells=res.cells,
+            input_row=input_row,
+            hard_violations=checked["hard_violations"],
+            parent_version=body.expected_version or None,
+            cell_sources=sources,
+            locks=parent["locks"] if parent is not None else [],
+            created_by=scope.principal.user_id,
+            note=body.note,
+            change_authorization=None,
+            assignments=res.assignments,
+            has_multi_assignments=res.has_multi_assignments,
+            depends_on_period_id=dep.period_id if dep is not None else None,
+            depends_on_version=dep.version if dep is not None else None,
+            depends_on_published_version=dep.published_version if dep is not None else None,
+            depends_on_fingerprint=dep.fingerprint if dep is not None else None,
+        )
+        moved = move_head(conn, period_id, body.expected_version, version)
+        assert moved
+        invalidate_active_approvals(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            reason="roster_version_changed",
+            request=request,
+            scope=scope,
+        )
+        audit.record(
+            conn,
+            request,
+            scope,
+            "roster.copy_from_week",
+            "roster_version",
+            f"{period_id}:{version}",
+            {
+                "source_period_id": str(body.source_period_id),
+                "source_ward_id": str(src_ward_id),
+                "source_version": src_ver,
+                "strategy": body.strategy,
+                "cross_month": cross_month,
+                "include_oncall": body.include_oncall,
+                "applied_count": res.applied_count,
+                "skipped_locked_count": len(res.skipped_locked),
+                "skipped_forbidden_scope_count": res.skipped_forbidden_scope_count,
+                "hard_violations": checked["hard_violations"],
+            },
+        )
+        return 201, summary_base | {
+            "no_op": False,
+            "version": version,
+            "hard_violations": checked["hard_violations"],
+            "publishable": checked["hard_violations"] == 0,
+        }
+
+    if body.dry_run:
+        with db.tx_for_scope(scope) as conn:
+            status, payload = _run(conn, write=False)
+        return JSONResponse(payload, status_code=status)
+
+    key = require_key(idempotency_key)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        lambda conn: _run(conn, write=True),
+    )
+
+
+@router.get("/wards/{ward_id}/rosters/monthly")
+def get_monthly_roster(
+    scope: ReadScope,
+    db: Annotated[Database, Depends(database)],
+    month: Annotated[str, Query(min_length=1, max_length=16)],
+) -> dict[str, Any]:
+    """Read-only natural-month aggregated roster and server-side summary (S34 T2 / AC-02)."""
+    with db.tx_for_scope(scope) as conn:
+        data = build_monthly_roster(conn, scope.ward_id, month, is_nurse=scope.principal.is_nurse)
+    return {k: v for k, v in data.items() if not k.startswith("_")}
+
+
+@router.get("/wards/{ward_id}/rosters/monthly/export.xlsx")
+def export_monthly_roster(
+    request: Request,
+    scope: ReadScope,
+    db: Annotated[Database, Depends(database)],
+    month: Annotated[str, Query(min_length=1, max_length=16)],
+) -> Response:
+    """Monthly Excel export reusing the exact same server-side monthly aggregation (S34 T2)."""
+    with db.tx_for_scope(scope) as conn:
+        data = build_monthly_roster(conn, scope.ward_id, month, is_nurse=scope.principal.is_nurse)
+        if scope.principal.is_nurse and not data["periods"]:
+            raise ApiError(403, "ROSTER_NOT_PUBLISHED", "该月份暂无已发布班表可导出")
+        content, draft = export_monthly_workbook(data, is_nurse=scope.principal.is_nurse)
+        audit.record(
+            conn,
+            request,
+            scope,
+            "roster.monthly_export",
+            "ward",
+            str(scope.ward_id),
+            {"month": month, "draft": draft},
+        )
+    suffix = "-草案" if draft else ""
+    filename = quote(f"{data['ward_name']}-{month}-月度排班{suffix}.xlsx")
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
