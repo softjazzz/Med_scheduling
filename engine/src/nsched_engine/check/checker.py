@@ -25,6 +25,7 @@ from nsched_engine.problem.models import (
     OncallAssignment,
     RuleInstance,
     ShiftType,
+    StaffSelector,
 )
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
@@ -32,6 +33,7 @@ from nsched_engine.templates.params import (
     AvailabilityParams,
     CounterParams,
     CoverageParams,
+    DepartmentBalanceParams,
     EligibilityParams,
     FairnessParams,
     PairingParams,
@@ -86,11 +88,14 @@ def evaluate_schedule(
     problem: ValidatedProblem,
     roster: Roster,
     oncall_assignments: Sequence[OncallAssignment] = (),
+    ward_assignments: Mapping[tuple[str, date], str] | None = None,
 ) -> Evaluation:
-    ctx = _Context.build(problem, roster, oncall_assignments)
+    ctx = _Context.build(problem, roster, oncall_assignments, ward_assignments)
     violations: list[Violation] = []
     violations.extend(_daily_state(ctx))
     violations.extend(_structural(ctx))
+    if ctx.is_multi_ward:
+        violations.extend(_multi_ward(ctx))
     violations.extend(_fixed(ctx))
     if oncall_assignments or ctx.index.oncall_codes or ctx.index.oncall_only_codes:
         violations.extend(_route_a(ctx))
@@ -128,6 +133,7 @@ class _Context:
     oncall_by_cell: Mapping[tuple[str, date], tuple[OncallAssignment, ...]] = field(
         default_factory=dict
     )
+    ward_assignments: Mapping[tuple[str, date], str] = field(default_factory=dict)
 
     @classmethod
     def build(
@@ -135,6 +141,7 @@ class _Context:
         problem: ValidatedProblem,
         roster: Roster,
         oncall: Sequence[OncallAssignment] = (),
+        ward_assignments: Mapping[tuple[str, date], str] | None = None,
     ) -> _Context:
         grouped: dict[tuple[str, date], list[OncallAssignment]] = defaultdict(list)
         for item in oncall:
@@ -145,7 +152,15 @@ class _Context:
             roster,
             tuple(oncall),
             {k: tuple(v) for k, v in grouped.items()},
+            dict(ward_assignments) if ward_assignments is not None else {},
         )
+
+    @property
+    def is_multi_ward(self) -> bool:
+        return self.index.is_multi_ward
+
+    def service_ward(self, staff_id: str, day: date) -> str | None:
+        return self.ward_assignments.get((staff_id, day))
 
     @property
     def dates(self) -> tuple[date, ...]:
@@ -233,6 +248,44 @@ def _structural(ctx: _Context) -> Iterator[Violation]:
                 )
 
 
+def _multi_ward(ctx: _Context) -> Iterator[Violation]:
+    for staff_id in sorted(ctx.index.staff):
+        allowed = set(ctx.index.allowed_wards(staff_id))
+        for day in ctx.dates:
+            shift = ctx.shift(staff_id, day)
+            is_prim_work = shift is not None and shift.slot == "primary" and shift.state == "work"
+            assigned_ward = ctx.service_ward(staff_id, day)
+            if is_prim_work:
+                assert shift is not None
+                if assigned_ward is None:
+                    yield Violation(
+                        "multi_ward.missing_ward",
+                        "structural",
+                        staff_id,
+                        (day,),
+                        (shift.code,),
+                        "work shift missing service ward assignment",
+                    )
+                elif assigned_ward not in allowed:
+                    yield Violation(
+                        "multi_ward.unauthorized_ward",
+                        "structural",
+                        staff_id,
+                        (day,),
+                        (shift.code,),
+                        f"staff {staff_id} is not authorized for ward {assigned_ward}",
+                    )
+            elif assigned_ward is not None and assigned_ward not in allowed:
+                yield Violation(
+                    "multi_ward.unauthorized_ward",
+                    "structural",
+                    staff_id,
+                    (day,),
+                    (shift.code if shift is not None else "",),
+                    f"staff {staff_id} is not authorized for ward {assigned_ward}",
+                )
+
+
 def _fixed(ctx: _Context) -> Iterator[Violation]:
     for cell in ctx.problem.fixed:
         actual = ctx.roster.get((cell.staff_id, cell.date))
@@ -245,6 +298,21 @@ def _fixed(ctx: _Context) -> Iterator[Violation]:
                 (actual or "",),
                 f"{cell.reason} cell must be {cell.shift_code}",
             )
+            continue
+        if ctx.is_multi_ward:
+            shift = ctx.index.shifts.get(cell.shift_code)
+            if shift is not None and shift.slot == "primary" and shift.state == "work":
+                expected_ward = cell.ward_id or ctx.index.staff[cell.staff_id].home_ward_id
+                actual_ward = ctx.service_ward(cell.staff_id, cell.date)
+                if actual_ward != expected_ward:
+                    yield Violation(
+                        "fixed",
+                        "structural",
+                        cell.staff_id,
+                        (cell.date,),
+                        (actual or "",),
+                        f"{cell.reason} cell must serve ward {expected_ward}, got {actual_ward}",
+                    )
 
 
 # -- T02 - T07 -------------------------------------------------------------------------------
@@ -471,15 +539,33 @@ def _coverage(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[
     ]
     shifts = resolve_shifts(p.shifts, ctx.problem)
     codes = tuple(sorted(shifts))
+    work_codes = ctx.index.work_codes
     for day in resolve_dates(p.dates, ctx.problem):
-        count = sum(1 for s in staff if ctx.code(s, day) in shifts)
-        if ctx.oncall_by_cell:
-            count += sum(
+        if p.ward_id is None:
+            count = sum(1 for s in staff if ctx.code(s, day) in shifts)
+            if ctx.oncall_by_cell:
+                count += sum(
+                    1
+                    for s in staff
+                    for a in ctx.oncall_by_cell.get((s, day), ())
+                    if a.shift_code in shifts
+                )
+        else:
+            count = sum(
                 1
                 for s in staff
-                for a in ctx.oncall_by_cell.get((s, day), ())
-                if a.shift_code in shifts
+                if (code := ctx.code(s, day)) in shifts
+                and code in work_codes
+                and ctx.service_ward(s, day) == p.ward_id
             )
+            if ctx.oncall_by_cell:
+                count += sum(
+                    1
+                    for s in staff
+                    if ctx.index.staff[s].home_ward_id == p.ward_id
+                    for a in ctx.oncall_by_cell.get((s, day), ())
+                    if a.shift_code in shifts
+                )
         if p.min is not None and count < p.min:
             yield _v(
                 rule,
@@ -901,6 +987,7 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
     group_b = sorted(resolve_staff(p.staff_b, ctx.problem))
     shifts = resolve_shifts(p.shifts, ctx.problem)
     days = resolve_dates(p.dates, ctx.problem)
+    work_codes = ctx.index.work_codes
     if p.mode == "mentor":
         if p.max_mentees_per_mentor is not None:
             cap = p.max_mentees_per_mentor
@@ -908,6 +995,30 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
             mentors_pool = [m for m in group_b if m not in group_a_set]
             for day in days:
                 for code in sorted(shifts):
+                    if ctx.is_multi_ward and code in work_codes:
+                        for ward_id in ctx.index.ward_ids:
+                            mentee_cnt = sum(
+                                1
+                                for a in group_a
+                                if ctx.code(a, day) == code and ctx.service_ward(a, day) == ward_id
+                            )
+                            mentor_cnt = sum(
+                                1
+                                for m in mentors_pool
+                                if ctx.code(m, day) == code and ctx.service_ward(m, day) == ward_id
+                            )
+                            excess = mentee_cnt - cap * mentor_cnt
+                            if excess > 0:
+                                yield _v(
+                                    rule,
+                                    None,
+                                    (day,),
+                                    (code,),
+                                    f"ward {ward_id}: {mentee_cnt} mentees exceed "
+                                    f"{cap} * {mentor_cnt} mentors",
+                                    excess,
+                                )
+                        continue
                     mentee_cnt = sum(1 for a in group_a if ctx.has_shift(a, day, code))
                     mentor_cnt = sum(1 for m in mentors_pool if ctx.has_shift(m, day, code))
                     excess = mentee_cnt - cap * mentor_cnt
@@ -924,6 +1035,22 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
         for mentee in group_a:
             for day in days:
                 for code in sorted(shifts):
+                    if ctx.is_multi_ward and code in work_codes:
+                        if ctx.code(mentee, day) == code:
+                            ward_id = ctx.service_ward(mentee, day)
+                            if ward_id is not None and not any(
+                                ctx.code(m, day) == code and ctx.service_ward(m, day) == ward_id
+                                for m in group_b
+                                if m != mentee
+                            ):
+                                yield _v(
+                                    rule,
+                                    mentee,
+                                    (day,),
+                                    (code,),
+                                    f"no mentor on the same shift in ward {ward_id}",
+                                )
+                        continue
                     if ctx.has_shift(mentee, day, code) and not any(
                         ctx.has_shift(m, day, code) for m in group_b if m != mentee
                     ):
@@ -938,6 +1065,19 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
                         yield _v(rule, a, (day,), (code,), f"{a} and {b} share {code}")
             else:
                 for code in sorted(shifts):
+                    if ctx.is_multi_ward and code in work_codes:
+                        for ward_id in ctx.index.ward_ids:
+                            a_on = ctx.code(a, day) == code and ctx.service_ward(a, day) == ward_id
+                            b_on = ctx.code(b, day) == code and ctx.service_ward(b, day) == ward_id
+                            if a_on != b_on:
+                                yield _v(
+                                    rule,
+                                    a,
+                                    (day,),
+                                    (code,),
+                                    f"{a} and {b} differ on {code} in ward {ward_id}",
+                                )
+                        continue
                     if ctx.has_shift(a, day, code) != ctx.has_shift(b, day, code):
                         yield _v(rule, a, (day,), (code,), f"{a} and {b} differ on {code}")
 
@@ -1065,6 +1205,70 @@ def _pattern_occurrence(
                 )
 
 
+def _department_balance(
+    ctx: _Context, rule: RuleInstance, p: TemplateParams
+) -> Iterator[Violation]:
+    assert isinstance(p, DepartmentBalanceParams)
+    wards = tuple(p.ward_ids) if p.ward_ids else ctx.index.ward_ids
+    if len(wards) < 2:
+        return
+    c_sel = resolve_shifts(p.shifts, ctx.problem) & ctx.index.work_codes
+    if not c_sel:
+        return
+    days = resolve_dates(p.dates, ctx.problem)
+    if not days:
+        return
+    cov_staff = [s.id for s in ctx.problem.staff if s.counts_for_coverage]
+    empty_staff_selector = StaffSelector()
+
+    # Independent computation of default baseline demand R_{w, d} (AC-02 6-condition predicate)
+    t02_rules_info: list[tuple[str, int, frozenset[date]]] = []
+    for r in ctx.problem.rules:
+        if r.template != "T02" or r.priority != "hard":
+            continue
+        rp = ctx.problem.params[r.id]
+        assert isinstance(rp, CoverageParams)
+        if rp.ward_id is None or rp.min is None or rp.staff != empty_staff_selector:
+            continue
+        r_shifts = resolve_shifts(rp.shifts, ctx.problem)
+        if not r_shifts or not (r_shifts <= c_sel):
+            continue
+        t02_rules_info.append((rp.ward_id, rp.min, frozenset(resolve_dates(rp.dates, ctx.problem))))
+
+    codes_tuple = tuple(sorted(c_sel))
+    for day in days:
+        surpluses: list[int] = []
+        details: list[str] = []
+        for ward_id in wards:
+            if ward_id in p.ward_targets:
+                r_wd = p.ward_targets[ward_id]
+            else:
+                r_wd = sum(
+                    r_min
+                    for r_w, r_min, r_days in t02_rules_info
+                    if r_w == ward_id and day in r_days
+                )
+            actual = sum(
+                1
+                for s in cov_staff
+                if ctx.code(s, day) in c_sel and ctx.service_ward(s, day) == ward_id
+            )
+            delta = actual - r_wd
+            surpluses.append(delta)
+            details.append(f"{ward_id}: actual={actual}, target={r_wd}, surplus={delta:+d}")
+        spread = max(surpluses) - min(surpluses)
+        excess = spread - p.max_spread
+        if excess > 0:
+            yield _v(
+                rule,
+                None,
+                (day,),
+                codes_tuple,
+                f"spread {spread} exceeds {p.max_spread} ({'; '.join(details)})",
+                excess,
+            )
+
+
 _TEMPLATE_CHECKS: dict[
     str, Callable[[_Context, RuleInstance, TemplateParams], Iterator[Violation]]
 ] = {
@@ -1080,4 +1284,5 @@ _TEMPLATE_CHECKS: dict[
     "T11": _preference,
     "T12": _stability,
     "T13": _pattern_occurrence,
+    "T14": _department_balance,
 }

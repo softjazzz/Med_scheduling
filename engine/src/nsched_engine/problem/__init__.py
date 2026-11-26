@@ -17,6 +17,7 @@ from nsched_engine.problem.models import (
     ShiftType,
     Staff,
     StaffSelector,
+    WardConfig,
 )
 from nsched_engine.problem.validate import ParseResult, ValidatedProblem, parse_problem
 
@@ -39,6 +40,7 @@ __all__ = [
     "Staff",
     "StaffSelector",
     "ValidatedProblem",
+    "WardConfig",
     "fingerprint",
     "parse_problem",
 ]

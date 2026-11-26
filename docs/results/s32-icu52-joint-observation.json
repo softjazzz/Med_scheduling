@@ -1,0 +1,178 @@
+{
+  "schema_version": "s32-icu52-joint-observation/v1",
+  "generated_at": "2026-11-26T08:07:59+00:00",
+  "source_kind": "dev_synthetic_assumption",
+  "synthetic_dev_fixture": true,
+  "data_source_note": "合成开发夹具（dev_synthetic_assumption），仅用于 S32 3A ICU 52 人（26+26）多病区联合求解规模与均衡观测，非真实医院验收数据。",
+  "scenario_id": "icu52_14d_joint_multi_ward",
+  "title": "52-nurse (26+26) x 14-day ICU multi-ward joint solve synthetic dev fixture (ICU-A + ICU-B with T14 dept_balance)",
+  "dependencies": {
+    "ortools": "9.15.6755",
+    "pydantic": "2.13.5",
+    "python": "3.12.15"
+  },
+  "machine": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel"
+  },
+  "solver_options": {
+    "workers": 8,
+    "seed": 0,
+    "time_limit_s": 30.0
+  },
+  "scenario_sha256": "sha256:30eb26f4a4657580b34ce2d71ada3abb4046043b527deae06fc280b4e1d9bc2e",
+  "problem_fingerprint": "sha256:09d5dd1a5a6d0c5ff1471121903d824b1efb706cc73df39e35bb49ff7862fef1",
+  "staff_count": 52,
+  "horizon_days": 14,
+  "wards": [
+    {
+      "id": "ICU-A",
+      "display_name": "重症医学科A区"
+    },
+    {
+      "id": "ICU-B",
+      "display_name": "重症医学科B区"
+    }
+  ],
+  "timing_points_s": {
+    "parse_and_validate_s": 0.007121,
+    "model_compile_s": 0.64,
+    "first_feasible_wall_s": 7.305003,
+    "solver_wall_s": 18.388735,
+    "diagnose_wall_s": 0.0,
+    "independent_check_s": 0.040926,
+    "end_to_end_wall_s": 19.867642
+  },
+  "model_size": {
+    "assignment_variables": 4966,
+    "oncall_variables": 1064,
+    "model_variables_total": 8539,
+    "model_boolean_variables": 8438,
+    "model_integer_variables": 101,
+    "model_constraints_total": 16481,
+    "template_deltas": [
+      {
+        "template": "T02",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 228
+      },
+      {
+        "template": "T03",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 0
+      },
+      {
+        "template": "T05",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 7330
+      },
+      {
+        "template": "T06",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 926
+      },
+      {
+        "template": "T08",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 56
+      },
+      {
+        "template": "T10",
+        "model_variables_total": 45,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 45,
+        "model_constraints_total": 45
+      },
+      {
+        "template": "T14",
+        "model_variables_total": 56,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 56,
+        "model_constraints_total": 56
+      }
+    ]
+  },
+  "status": "optimal",
+  "publishable": true,
+  "independent_hard_violations": 0,
+  "coverage_aggregate_consistent": true,
+  "cross_ward_support_shifts": 73,
+  "dept_balance_measure": 0,
+  "dept_balance_breach_count": 0,
+  "stages": [
+    {
+      "tier": "dept_balance",
+      "objective": 0,
+      "bound": 0,
+      "optimal": true,
+      "seconds": 1.123941
+    },
+    {
+      "tier": "normal",
+      "objective": 0,
+      "bound": 0,
+      "optimal": true,
+      "seconds": 10.087411
+    }
+  ],
+  "ward_coverage_summary": {
+    "ICU-A": {
+      "display_name": "重症医学科A区",
+      "min_daily_coverage": 12,
+      "max_daily_coverage": 12,
+      "total_coverage_shifts": 168,
+      "float_in_count": 33,
+      "float_out_count": 40,
+      "daily_coverage": {
+        "2026-11-02": 12,
+        "2026-11-03": 12,
+        "2026-11-04": 12,
+        "2026-11-05": 12,
+        "2026-11-06": 12,
+        "2026-11-07": 12,
+        "2026-11-08": 12,
+        "2026-11-09": 12,
+        "2026-11-10": 12,
+        "2026-11-11": 12,
+        "2026-11-12": 12,
+        "2026-11-13": 12,
+        "2026-11-14": 12,
+        "2026-11-15": 12
+      }
+    },
+    "ICU-B": {
+      "display_name": "重症医学科B区",
+      "min_daily_coverage": 12,
+      "max_daily_coverage": 12,
+      "total_coverage_shifts": 168,
+      "float_in_count": 40,
+      "float_out_count": 33,
+      "daily_coverage": {
+        "2026-11-02": 12,
+        "2026-11-03": 12,
+        "2026-11-04": 12,
+        "2026-11-05": 12,
+        "2026-11-06": 12,
+        "2026-11-07": 12,
+        "2026-11-08": 12,
+        "2026-11-09": 12,
+        "2026-11-10": 12,
+        "2026-11-11": 12,
+        "2026-11-12": 12,
+        "2026-11-13": 12,
+        "2026-11-14": 12,
+        "2026-11-15": 12
+      }
+    }
+  }
+}

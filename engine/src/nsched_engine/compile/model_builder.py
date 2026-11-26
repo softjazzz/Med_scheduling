@@ -27,13 +27,14 @@ from datetime import date, datetime, timedelta
 from ortools.sat.python import cp_model
 
 from nsched_engine.index import ProblemIndex, matches_external_night, shift_bounds
-from nsched_engine.problem.models import DateSelector, RuleInstance
+from nsched_engine.problem.models import DateSelector, RuleInstance, StaffSelector
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
     AvailabilityParams,
     CounterParams,
     CoverageParams,
+    DepartmentBalanceParams,
     EligibilityParams,
     FairnessParams,
     PairingParams,
@@ -50,9 +51,10 @@ from nsched_engine.templates.params import (
 )
 
 Key = tuple[str, int, str]
+WardKey = tuple[str, int, str, str]
 Term = cp_model.IntVar | int
 MINUTES_PER_DAY = 24 * 60
-TIERS = ("high", "normal", "low")
+TIERS = ("dept_balance", "high", "normal", "low")
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,12 @@ class ModelBuilder:
         self.model = cp_model.CpModel()
         self.x: dict[Key, cp_model.IntVar] = {}
         self.oncall_x: dict[Key, cp_model.IntVar] = {}
+        self.xw: dict[WardKey, cp_model.IntVar] = {}
+        self.is_multi_ward = self.index.is_multi_ward
+        self.ward_ids = self.index.ward_ids
+        self.allowed_wards: dict[str, tuple[str, ...]] = {
+            s.id: self.index.allowed_wards(s.id) for s in problem.staff
+        }
         self.assumptions: dict[str, cp_model.IntVar] = {}
         self.penalties: dict[str, list[cp_model.LinearExprT]] = defaultdict(list)
         self.staff_ids = tuple(s.id for s in problem.staff)
@@ -135,6 +143,8 @@ class ModelBuilder:
 
     def build(self) -> ModelBuilder:
         self._create_variables()
+        if self.is_multi_ward:
+            self._create_multi_ward_variables()
         self._daily_state()
         if self.oncall_codes or self.index.oncall_only_codes:
             self._route_a_constraints()
@@ -171,6 +181,28 @@ class ModelBuilder:
 
     def oncall_var(self, staff_id: str, day: int, code: str) -> cp_model.IntVar | None:
         return self.oncall_x.get((staff_id, day, code))
+
+    def ward_var(self, staff_id: str, day: int, ward_id: str, code: str) -> cp_model.IntVar | None:
+        return self.xw.get((staff_id, day, ward_id, code))
+
+    def ward_vars_for(
+        self, staff_id: str, day: int, ward_id: str, codes: frozenset[str]
+    ) -> list[cp_model.IntVar]:
+        work_codes = self.index.work_codes
+        found = [
+            v
+            for c in self.codes
+            if c in codes and c in work_codes
+            if (v := self.ward_var(staff_id, day, ward_id, c)) is not None
+        ]
+        if self.oncall_codes and self.index.staff[staff_id].home_ward_id == ward_id:
+            found.extend(
+                v
+                for c in self.oncall_codes
+                if c in codes
+                if (v := self.oncall_var(staff_id, day, c)) is not None
+            )
+        return found
 
     def vars_for(self, staff_id: str, day: int, codes: frozenset[str]) -> list[cp_model.IntVar]:
         found = [
@@ -247,6 +279,44 @@ class ModelBuilder:
                     self.model.add(var == 1)
                 else:
                     self.model.add_bool_or([])
+
+    def _create_multi_ward_variables(self) -> None:
+        """Linear ward-service split xw[s, i, w, c] with zero extra vars for single-ward staff."""
+        work_codes = self.index.work_codes
+        for staff_id in self.staff_ids:
+            allowed = self.allowed_wards[staff_id]
+            for i, day in enumerate(self.index.dates):
+                for code in self.codes:
+                    if code not in work_codes:
+                        continue
+                    x_var = self.var(staff_id, i, code)
+                    if x_var is None:
+                        continue
+                    if len(allowed) == 1:
+                        self.xw[(staff_id, i, allowed[0], code)] = x_var
+                    else:
+                        w_vars: list[cp_model.IntVar] = []
+                        for ward_id in allowed:
+                            w_var = self.model.new_bool_var(
+                                f"xw[{staff_id},{day.isoformat()},{ward_id},{code}]"
+                            )
+                            self.xw[(staff_id, i, ward_id, code)] = w_var
+                            w_vars.append(w_var)
+                        self.model.add(sum(w_vars) == x_var)
+        for fixed_cell in self.problem.fixed:
+            shift = self.index.shifts[fixed_cell.shift_code]
+            if shift.slot != "primary" or shift.state != "work":
+                continue
+            day_idx = self.index.day(fixed_cell.date)
+            target_ward = fixed_cell.ward_id or self.index.staff[fixed_cell.staff_id].home_ward_id
+            if target_ward is None:
+                self.model.add_bool_or([])
+                continue
+            w_var = self.ward_var(fixed_cell.staff_id, day_idx, target_ward, fixed_cell.shift_code)
+            if w_var is not None:
+                self.model.add(w_var == 1)
+            else:
+                self.model.add_bool_or([])
 
     def _filtered_cells(self) -> set[Key]:
         """Cells removed by hard T03/T04 rules in normal mode (domain filtering)."""
@@ -524,7 +594,10 @@ def _coverage(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     shifts = resolve_shifts(p.shifts, b.problem)
     for day in resolve_dates(p.dates, b.problem):
         i = b.index.day(day)
-        cell_vars = [v for s in staff for v in b.vars_for(s, i, shifts)]
+        if p.ward_id is None:
+            cell_vars = [v for s in staff for v in b.vars_for(s, i, shifts)]
+        else:
+            cell_vars = [v for s in staff for v in b.ward_vars_for(s, i, p.ward_id, shifts)]
         if p.min is not None and p.min > 0:
             b.ge(cell_vars, p.min, rule)
         if p.max is not None:
@@ -903,6 +976,7 @@ def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     group_b = sorted(resolve_staff(p.staff_b, b.problem))
     shifts = sorted(resolve_shifts(p.shifts, b.problem))
     days = [b.index.day(d) for d in resolve_dates(p.dates, b.problem)]
+    work_codes = b.index.work_codes
     if p.mode == "mentor":
         if p.max_mentees_per_mentor is not None:
             cap = p.max_mentees_per_mentor
@@ -910,6 +984,31 @@ def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
             mentors_pool = [m for m in group_b if m not in group_a_set]
             for i in days:
                 for code in shifts:
+                    if b.is_multi_ward and code in work_codes:
+                        for ward_id in b.ward_ids:
+                            mentee_terms = [
+                                v
+                                for a in group_a
+                                if (v := b.ward_var(a, i, ward_id, code)) is not None
+                            ]
+                            if not mentee_terms:
+                                continue
+                            mentor_terms = [
+                                v
+                                for m in mentors_pool
+                                if (v := b.ward_var(m, i, ward_id, code)) is not None
+                            ]
+                            expr = sum(mentee_terms) - cap * sum(mentor_terms)
+                            if isinstance(expr, int):
+                                if expr > 0:
+                                    b.broken(rule, expr)
+                            elif not b.soft(rule):
+                                b.enforce(b.model.add(expr <= 0), rule)
+                            else:
+                                slack = b.model.new_int_var(0, len(mentee_terms), "")
+                                b.model.add_max_equality(slack, [expr, 0])
+                                b.penalize(rule, slack)
+                        continue
                     mentee_terms = [t for a in group_a for t in b.terms(a, i, frozenset({code}))]
                     if not mentee_terms:
                         continue
@@ -930,6 +1029,19 @@ def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
         for mentee in group_a:
             for i in days:
                 for code in shifts:
+                    if b.is_multi_ward and code in work_codes:
+                        for ward_id in b.allowed_wards[mentee]:
+                            own_var = b.ward_var(mentee, i, ward_id, code)
+                            if own_var is None:
+                                continue
+                            mentors = [
+                                v
+                                for m in group_b
+                                if m != mentee
+                                if (v := b.ward_var(m, i, ward_id, code)) is not None
+                            ]
+                            b.le([own_var], 0, rule, neg=mentors)
+                        continue
                     own = b.terms(mentee, i, frozenset({code}))
                     if not own:
                         continue
@@ -942,6 +1054,25 @@ def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     for a, c in pairs:
         for i in days:
             for code in shifts:
+                if p.mode == "together" and b.is_multi_ward and code in work_codes:
+                    for ward_id in b.ward_ids:
+                        va = b.ward_var(a, i, ward_id, code)
+                        vc = b.ward_var(c, i, ward_id, code)
+                        ta: list[Term] = [va] if va is not None else []
+                        tc: list[Term] = [vc] if vc is not None else []
+                        if not ta and not tc:
+                            continue
+                        diff = sum(ta) - sum(tc)
+                        if isinstance(diff, int):
+                            if diff != 0:
+                                b.broken(rule, 1)
+                        elif b.soft(rule):
+                            mismatch = b.model.new_bool_var("")
+                            b.model.add_abs_equality(mismatch, diff)
+                            b.penalize(rule, mismatch)
+                        else:
+                            b.enforce(b.model.add(diff == 0), rule)
+                    continue
                 ta, tc = b.terms(a, i, frozenset({code})), b.terms(c, i, frozenset({code}))
                 if p.mode == "apart":
                     if ta and tc:
@@ -1102,6 +1233,78 @@ def _pattern_occurrence(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) 
             b.ge(matches, p.min_occurrences, rule)
 
 
+# -- T14 ---------------------------------------------------------------------------------------
+
+
+def _department_balance(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
+    assert isinstance(p, DepartmentBalanceParams)
+    wards = tuple(p.ward_ids) if p.ward_ids else b.ward_ids
+    if len(wards) < 2:
+        return
+    c_sel = resolve_shifts(p.shifts, b.problem) & b.index.work_codes
+    if not c_sel:
+        return
+    days = resolve_dates(p.dates, b.problem)
+    if not days:
+        return
+    cov_staff = [s.id for s in b.problem.staff if s.counts_for_coverage]
+    empty_staff_selector = StaffSelector()
+
+    # Precompute default baseline demand R_{w, d} using the exact 6-condition predicate (AC-02)
+    t02_rules_info: list[tuple[str, int, frozenset[date]]] = []
+    for r in b.problem.rules:
+        if r.template != "T02" or r.priority != "hard":
+            continue
+        rp = b.problem.params[r.id]
+        assert isinstance(rp, CoverageParams)
+        if rp.ward_id is None or rp.min is None or rp.staff != empty_staff_selector:
+            continue
+        r_shifts = resolve_shifts(rp.shifts, b.problem)
+        if not r_shifts or not (r_shifts <= c_sel):
+            continue
+        t02_rules_info.append((rp.ward_id, rp.min, frozenset(resolve_dates(rp.dates, b.problem))))
+
+    for day in days:
+        i = b.index.day(day)
+        surplus_vars: list[cp_model.IntVar] = []
+        min_lb: int | None = None
+        max_ub: int | None = None
+        for ward_id in wards:
+            if ward_id in p.ward_targets:
+                r_wd = p.ward_targets[ward_id]
+            else:
+                r_wd = sum(
+                    r_min
+                    for r_w, r_min, r_days in t02_rules_info
+                    if r_w == ward_id and day in r_days
+                )
+            vars_w = [
+                v
+                for s in cov_staff
+                if ward_id in b.allowed_wards[s]
+                for c in c_sel
+                if (v := b.ward_var(s, i, ward_id, c)) is not None
+            ]
+            lb = -r_wd
+            ub = len(vars_w) - r_wd
+            surplus = b.model.new_int_var(lb, ub, "")
+            b.model.add(surplus == sum(vars_w) - r_wd)
+            surplus_vars.append(surplus)
+            min_lb = lb if min_lb is None else min(min_lb, lb)
+            max_ub = ub if max_ub is None else max(max_ub, ub)
+        assert min_lb is not None and max_ub is not None
+        hi = b.model.new_int_var(min_lb, max_ub, "")
+        lo = b.model.new_int_var(min_lb, max_ub, "")
+        b.model.add_max_equality(hi, surplus_vars)
+        b.model.add_min_equality(lo, surplus_vars)
+        if p.max_spread == 0:
+            b.penalize(rule, hi - lo)
+        else:
+            slack = b.model.new_int_var(0, max(0, max_ub - min_lb), "")
+            b.model.add_max_equality(slack, [hi - lo - p.max_spread, 0])
+            b.penalize(rule, slack)
+
+
 _COMPILERS = {
     "T02": _coverage,
     "T03": _filtered,
@@ -1115,4 +1318,5 @@ _COMPILERS = {
     "T11": _preference,
     "T12": _stability,
     "T13": _pattern_occurrence,
+    "T14": _department_balance,
 }

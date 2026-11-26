@@ -13,6 +13,7 @@ from nsched_engine.problem.models import (
     Segment,
     ShiftType,
     Staff,
+    WardConfig,
 )
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import horizon_dates
@@ -59,6 +60,9 @@ class ProblemIndex:
     _effective_external_nights: tuple[ExternalPublishedNight, ...]
     _external_nights_by_staff: dict[str, tuple[ExternalPublishedNight, ...]]
     _day_of: dict[date, int]
+    wards: dict[str, WardConfig]
+    ward_ids: tuple[str, ...]
+    _allowed_wards_by_staff: dict[str, tuple[str, ...]]
 
     @classmethod
     def build(cls, problem: ValidatedProblem) -> ProblemIndex:
@@ -86,6 +90,14 @@ class ProblemIndex:
         start = problem.horizon.start
         earliest = min((d for _, d in tail), default=start)
         history = tuple(earliest + timedelta(days=i) for i in range((start - earliest).days))
+        wards = {w.id: w for w in problem.model.wards}
+        ward_ids = tuple(w.id for w in problem.model.wards)
+        allowed_wards: dict[str, tuple[str, ...]] = {}
+        for member in problem.staff:
+            ws = set(member.support_ward_ids)
+            if member.home_ward_id is not None:
+                ws.add(member.home_ward_id)
+            allowed_wards[member.id] = tuple(sorted(ws))
         return cls(
             problem=problem,
             dates=dates,
@@ -97,7 +109,17 @@ class ProblemIndex:
             _effective_external_nights=eff_ext,
             _external_nights_by_staff=ext_by_staff,
             _day_of={d: i for i, d in enumerate(dates)},
+            wards=wards,
+            ward_ids=ward_ids,
+            _allowed_wards_by_staff=allowed_wards,
         )
+
+    @property
+    def is_multi_ward(self) -> bool:
+        return bool(self.ward_ids)
+
+    def allowed_wards(self, staff_id: str) -> tuple[str, ...]:
+        return self._allowed_wards_by_staff.get(staff_id, ())
 
     def day(self, when: date) -> int:
         """Zero-based position of ``when`` in the horizon."""

@@ -35,7 +35,7 @@ State = Literal["work", "rest", "leave", "oncall_only"]
 Slot = Literal["primary", "standby", "oncall_tier2", "oncall_tier3"]
 OncallSlot = Literal["standby", "oncall_tier2", "oncall_tier3"]
 ONCALL_SLOTS: frozenset[str] = frozenset({"standby", "oncall_tier2", "oncall_tier3"})
-Priority = Literal["hard", "high", "normal", "low"]
+Priority = Literal["hard", "dept_balance", "high", "normal", "low"]
 
 MINUTES_PER_DAY = 24 * 60
 
@@ -87,6 +87,13 @@ class ShiftType(EngineModel):
     counts_as_work_day: bool | None = None
 
 
+class WardConfig(EngineModel):
+    """A ward participating in a multi-ward joint solve."""
+
+    id: Ident
+    display_name: str = Field(min_length=1, max_length=64)
+
+
 class Staff(EngineModel):
     id: Ident
     labels: StrSet = frozenset()
@@ -96,6 +103,8 @@ class Staff(EngineModel):
     long_absences: tuple[DateRange, ...] = ()
     params: dict[str, int | float | str] = Field(default_factory=dict)
     counts_for_coverage: bool = True
+    home_ward_id: Ident | None = None
+    support_ward_ids: StrSet = frozenset()
 
 
 class Horizon(EngineModel):
@@ -188,6 +197,7 @@ class Fixed(EngineModel):
     date: date
     shift_code: ShiftCode
     reason: Literal["locked", "published"]
+    ward_id: Ident | None = None
 
 
 class Cell(EngineModel):
@@ -261,3 +271,4 @@ class ScheduleProblem(EngineModel):
     history: History = History()
     emergency_allow_tier2_tier3: bool = False
     enforce_segment_overlap: bool = False
+    wards: tuple[WardConfig, ...] = ()

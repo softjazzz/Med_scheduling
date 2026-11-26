@@ -521,3 +521,373 @@ def test_s30_checker_valid_multi_assignment_accepted_by_solver(
         expr = builder.measure(rid)
         val = expr if isinstance(expr, int) else int(solver.value(expr))
         assert val == ev_reduced.measures[rid], (rid, val, ev_reduced.measures[rid])
+
+
+# -- S32 Multi-ward joint solve + T14 dept_balance cross-validation ----------------------------
+
+S32_SETTINGS = settings(
+    max_examples=100, deadline=None, suppress_health_check=[HealthCheck.too_slow]
+)
+
+_S32_SHIFTS: list[dict[str, Any]] = [
+    {
+        "code": "A",
+        "display_name": "白班",
+        "state": "work",
+        "segments": [{"start": "08:00", "end": "16:00"}],
+        "paid_minutes": 480,
+        "tags": ["day"],
+    },
+    {
+        "code": "P",
+        "display_name": "小夜",
+        "state": "work",
+        "segments": [{"start": "16:00", "end": "22:00"}],
+        "paid_minutes": 360,
+        "tags": ["evening"],
+    },
+    {"code": "R", "display_name": "休", "state": "rest", "tags": ["off"]},
+    {
+        "code": "OC",
+        "display_name": "仅听班",
+        "state": "oncall_only",
+        "slot": "primary",
+        "counts_as_rest_day": False,
+        "counts_as_work_day": False,
+    },
+    {
+        "code": "SB",
+        "display_name": "备班",
+        "state": "work",
+        "slot": "standby",
+        "segments": [{"start": "18:00", "end": "21:00"}],
+        "paid_minutes": 0,
+        "tags": ["oncall"],
+    },
+]
+
+
+@st.composite
+def _s32_multi_ward_problems(draw: st.DrawFn) -> dict[str, Any]:
+    start = date(2026, 11, 2)
+    days = draw(st.integers(min_value=2, max_value=4))
+    end = start + timedelta(days=days - 1)
+    staff: list[dict[str, Any]] = [
+        {
+            "id": "M-A1",
+            "labels": ["mentor", "N3"],
+            "home_ward_id": "W-A",
+            "support_ward_ids": ["W-B"] if draw(st.booleans()) else [],
+        },
+        {
+            "id": "N-A2",
+            "labels": ["N2"],
+            "home_ward_id": "W-A",
+            "support_ward_ids": ["W-B"] if draw(st.booleans()) else [],
+        },
+        {
+            "id": "I-A3",
+            "labels": ["intern"],
+            "home_ward_id": "W-A",
+            "support_ward_ids": ["W-B"] if draw(st.booleans()) else [],
+            "counts_for_coverage": False,
+        },
+        {
+            "id": "M-B1",
+            "labels": ["mentor", "N3"],
+            "home_ward_id": "W-B",
+            "support_ward_ids": ["W-A"] if draw(st.booleans()) else [],
+        },
+        {
+            "id": "N-B2",
+            "labels": ["N2"],
+            "home_ward_id": "W-B",
+            "support_ward_ids": [],  # always single-ward for unauthorized-ward test
+        },
+    ]
+    priorities = st.sampled_from(["hard", "high", "normal"])
+    rules: list[dict[str, Any]] = []
+
+    if draw(st.booleans()):
+        rules.append(
+            {
+                "id": "cov-wa-a",
+                "template": "T02",
+                "priority": draw(priorities),
+                "business_label": "W-A白班覆盖",
+                "params": {
+                    "ward_id": "W-A",
+                    "shifts": {"codes": ["A"]},
+                    "min": draw(st.integers(1, 2)),
+                },
+            }
+        )
+    if draw(st.booleans()):
+        rules.append(
+            {
+                "id": "cov-wb-a",
+                "template": "T02",
+                "priority": draw(priorities),
+                "business_label": "W-B白班覆盖",
+                "params": {
+                    "ward_id": "W-B",
+                    "shifts": {"codes": ["A"]},
+                    "min": draw(st.integers(1, 2)),
+                },
+            }
+        )
+    if draw(st.booleans()):
+        rules.append(
+            {
+                "id": "cov-dept-work",
+                "template": "T02",
+                "priority": draw(priorities),
+                "business_label": "大科总在岗",
+                "params": {"shifts": {"codes": ["A", "P"]}, "min": draw(st.integers(2, 3))},
+            }
+        )
+    if draw(st.booleans()):
+        rules.append(
+            {
+                "id": "cov-wb-sb",
+                "template": "T02",
+                "priority": draw(priorities),
+                "business_label": "W-B备班覆盖",
+                "params": {"ward_id": "W-B", "shifts": {"codes": ["SB"]}, "min": 1},
+            }
+        )
+    if draw(st.booleans()):
+        cap = draw(st.sampled_from([None, 1, 2]))
+        mentor_params: dict[str, Any] = {
+            "mode": "mentor",
+            "staff_a": {"labels_any": ["intern"]},
+            "staff_b": {"labels_any": ["mentor"]},
+            "shifts": {"codes": ["A"]},
+        }
+        if cap is not None:
+            mentor_params["max_mentees_per_mentor"] = cap
+        rules.append(
+            {
+                "id": "s32-mentor",
+                "template": "T08",
+                "priority": draw(priorities),
+                "business_label": "同病区带教",
+                "params": mentor_params,
+            }
+        )
+    if draw(st.booleans()):
+        rules.append(
+            {
+                "id": "s32-together",
+                "template": "T08",
+                "priority": draw(priorities),
+                "business_label": "同病区同班",
+                "params": {
+                    "mode": "together",
+                    "staff_a": {"ids": ["M-A1"]},
+                    "staff_b": {"ids": ["N-A2"]},
+                    "shifts": {"codes": ["A"]},
+                },
+            }
+        )
+    if draw(st.booleans()):
+        t14_params: dict[str, Any] = {
+            "shifts": {"codes": ["A", "P"]},
+            "max_spread": draw(st.integers(0, 1)),
+        }
+        if draw(st.booleans()):
+            t14_params["ward_targets"] = {"W-A": 1, "W-B": 1}
+        rules.append(
+            {
+                "id": "s32-dept-balance",
+                "template": "T14",
+                "priority": "dept_balance",
+                "business_label": "大科负荷均衡",
+                "params": t14_params,
+            }
+        )
+    if draw(st.booleans()):
+        rules.append(
+            {
+                "id": "s32-pref",
+                "template": "T11",
+                "priority": draw(st.sampled_from(["high", "normal"])),
+                "business_label": "个人意愿",
+                "params": {
+                    "staff": {"ids": [draw(st.sampled_from(["N-A2", "N-B2"]))]},
+                    "shifts": {"codes": [draw(st.sampled_from(["A", "R"]))]},
+                    "kind": draw(st.sampled_from(["prefer", "avoid"])),
+                },
+            }
+        )
+
+    fixed: list[dict[str, Any]] = []
+    if draw(st.booleans()):
+        fixed.append(
+            {
+                "staff_id": "M-A1",
+                "date": start.isoformat(),
+                "shift_code": "A",
+                "reason": "locked",
+                "ward_id": "W-B"
+                if "W-B" in staff[0]["support_ward_ids"] and draw(st.booleans())
+                else "W-A",
+            }
+        )
+
+    return {
+        "schema_version": "nsched-problem/v1",
+        "horizon": {"start": start.isoformat(), "end": end.isoformat()},
+        "wards": [
+            {"id": "W-A", "display_name": "病区A"},
+            {"id": "W-B", "display_name": "病区B"},
+        ],
+        "shift_types": _S32_SHIFTS,
+        "staff": staff,
+        "rules": rules,
+        "fixed": fixed,
+        "enforce_segment_overlap": True,
+    }
+
+
+@S32_SETTINGS
+@given(_s32_multi_ward_problems())
+def test_s32_multi_ward_solver_output_passes_checker_and_measures_agree(
+    payload: dict[str, Any],
+) -> None:
+    """S32 Property 1: multi-ward solver output passes evaluate_schedule with 0 divergence."""
+    parsed = parse_problem(payload)
+    assume(parsed.problem is not None)
+    assert parsed.problem is not None
+
+    result = solve(parsed.problem, OPTS)
+    event(f"s32_status={result.status}")
+    assert result.status in {"feasible", "optimal", "time_limit", "infeasible"}, (
+        result.status,
+        result.violations,
+        result.message,
+    )
+    if result.roster is not None:
+        ev = evaluate_schedule(
+            parsed.problem,
+            result.roster,
+            oncall_assignments=result.oncall_assignments,
+            ward_assignments=result.ward_assignments,
+        )
+        assert ev.violations == ()
+        assert result.solver_measures == {
+            r: m for r, m in ev.measures.items() if r in result.solver_measures
+        }
+        # Per-ward coverage sum strictly equals department aggregate coverage on every day
+        index = ProblemIndex.build(parsed.problem)
+        for day in index.dates:
+            per_ward_sum = sum(
+                1
+                for wid in index.ward_ids
+                for s in parsed.problem.staff
+                if s.counts_for_coverage
+                and result.roster[(s.id, day)] in index.work_codes
+                and result.ward_assignments.get((s.id, day)) == wid
+            )
+            dept_total = sum(
+                1
+                for s in parsed.problem.staff
+                if s.counts_for_coverage and result.roster[(s.id, day)] in index.work_codes
+            )
+            assert per_ward_sum == dept_total
+
+
+@S32_SETTINGS
+@given(_s32_multi_ward_problems(), st.data())
+def test_s32_multi_ward_checker_valid_roster_accepted_by_solver(
+    payload: dict[str, Any], data: st.DataObject
+) -> None:
+    """S32 Property 2: any checker-valid multi-ward assignment is accepted by ModelBuilder."""
+    subset = dict(payload)
+    subset["rules"] = [r for r in payload["rules"] if data.draw(st.booleans())]
+    sub_parsed = parse_problem(subset)
+    assume(sub_parsed.problem is not None)
+    assert sub_parsed.problem is not None
+    sub_res = solve(sub_parsed.problem, OPTS)
+    assume(sub_res.roster is not None)
+    assert sub_res.roster is not None
+    roster = sub_res.roster
+    oncall = sub_res.oncall_assignments
+    ward_assign = sub_res.ward_assignments
+
+    full_parsed = parse_problem(payload)
+    assume(full_parsed.problem is not None)
+    assert full_parsed.problem is not None
+    index = ProblemIndex.build(full_parsed.problem)
+
+    ev_full = evaluate_schedule(
+        full_parsed.problem,
+        roster,
+        oncall_assignments=oncall,
+        ward_assignments=ward_assign,
+    )
+    broken = {v.rule_id for v in ev_full.violations}
+    reduced_payload = dict(payload)
+    reduced_payload["rules"] = [r for r in payload["rules"] if r["id"] not in broken]
+    reduced_payload["fixed"] = [
+        {
+            "staff_id": s,
+            "date": d.isoformat(),
+            "shift_code": c,
+            "reason": "locked",
+            **(
+                {"ward_id": ward_assign[(s, d)]}
+                if c in index.work_codes and (s, d) in ward_assign
+                else {}
+            ),
+        }
+        for (s, d), c in sorted(roster.items())
+    ]
+    reduced_payload["oncall_fixed"] = [
+        {
+            "staff_id": a.staff_id,
+            "date": a.date.isoformat(),
+            "shift_code": a.shift_code,
+            "slot": a.slot,
+            "reason": "locked",
+        }
+        for a in oncall
+    ]
+    reduced = parse_problem(reduced_payload)
+    assert reduced.problem is not None, reduced.issues
+    ev_reduced = evaluate_schedule(
+        reduced.problem,
+        roster,
+        oncall_assignments=oncall,
+        ward_assignments=ward_assign,
+    )
+    assert ev_reduced.violations == ()
+
+    # Unauthorized ward check: placing single-ward N-B2 in W-A must fail checker
+    bad_wards = dict(ward_assign)
+    bad_wards[("N-B2", index.dates[0])] = "W-A"
+    ev_bad = evaluate_schedule(
+        reduced.problem,
+        roster,
+        oncall_assignments=oncall,
+        ward_assignments=bad_wards,
+    )
+    assert any(v.rule_id == "multi_ward.unauthorized_ward" for v in ev_bad.violations)
+
+    builder = ModelBuilder(reduced.problem).build()
+    oncall_keys = {(a.staff_id, builder.index.day(a.date), a.shift_code) for a in oncall}
+    for key, var in builder.oncall_x.items():
+        builder.model.add(var == int(key in oncall_keys))
+    solver = cp_model.CpSolver()
+    solver.parameters.num_workers = 1
+    solver.parameters.max_time_in_seconds = 10
+    status = solver.solve(builder.model)
+    assert status in (cp_model.OPTIMAL, cp_model.FEASIBLE), (
+        solver.status_name(status),
+        reduced_payload["rules"],
+    )
+    soft = [r.id for r in reduced.problem.rules if r.priority != "hard"]
+    for rid in soft:
+        expr = builder.measure(rid)
+        val = expr if isinstance(expr, int) else int(solver.value(expr))
+        assert val == ev_reduced.measures[rid], (rid, val, ev_reduced.measures[rid])

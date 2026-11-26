@@ -16,6 +16,7 @@ from nsched_engine.problem.models import (
     DateRange,
     DateSelector,
     EngineModel,
+    Ident,
     ShiftSelector,
     StaffSelector,
 )
@@ -41,6 +42,7 @@ class CoverageParams(EngineModel):
     staff: StaffSelector = StaffSelector()
     shifts: ShiftSelector
     dates: DateSelector = DateSelector()
+    ward_id: Ident | None = None
     min: int | None = Field(default=None, ge=0, le=500)
     max: int | None = Field(default=None, ge=0, le=500)
 
@@ -327,6 +329,27 @@ class PatternOccurrenceParams(EngineModel):
         yield "dates", self.dates
 
 
+class DepartmentBalanceParams(EngineModel):
+    """T14: daily cross-ward staffing surplus spread across participating wards (soft-only)."""
+
+    template: Literal["T14"] = "T14"
+    ward_ids: tuple[Ident, ...] = ()
+    shifts: ShiftSelector = ShiftSelector(states=frozenset({"work"}))
+    dates: DateSelector = DateSelector()
+    ward_targets: dict[Ident, int] = Field(default_factory=dict)
+    max_spread: int = Field(default=0, ge=0, le=500)
+
+    @model_validator(mode="after")
+    def _targets_non_negative(self) -> Self:
+        if any(v < 0 for v in self.ward_targets.values()):
+            raise _out_of_range("ward_targets values must be non-negative")
+        return self
+
+    def selectors(self) -> Iterator[tuple[str, Selector]]:
+        yield "shifts", self.shifts
+        yield "dates", self.dates
+
+
 TemplateParams = (
     CoverageParams
     | EligibilityParams
@@ -343,6 +366,7 @@ TemplateParams = (
     | PreferenceParams
     | StabilityParams
     | PatternOccurrenceParams
+    | DepartmentBalanceParams
 )
 
 PARAM_ADAPTERS: dict[str, TypeAdapter[TemplateParams]] = {
@@ -358,6 +382,7 @@ PARAM_ADAPTERS: dict[str, TypeAdapter[TemplateParams]] = {
     "T11": TypeAdapter(PreferenceParams),
     "T12": TypeAdapter(StabilityParams),
     "T13": TypeAdapter(PatternOccurrenceParams),
+    "T14": TypeAdapter(DepartmentBalanceParams),
 }
 
 # Raw selector fields per template, used to keep checking references when the
@@ -385,7 +410,8 @@ RAW_SELECTOR_FIELDS: dict[str, dict[str, type[EngineModel]]] = {
     "T11": {"staff": StaffSelector, "shifts": ShiftSelector, "dates": DateSelector},
     "T12": {"staff": StaffSelector, "dates": DateSelector},
     "T13": {"staff": StaffSelector, "dates": DateSelector},
+    "T14": {"shifts": ShiftSelector, "dates": DateSelector},
 }
 
-SUPPORTED_PRIORITIES = frozenset({"hard", "high", "normal", "low"})
-SOFT_ONLY_TEMPLATES = frozenset({"T12"})
+SUPPORTED_PRIORITIES = frozenset({"hard", "dept_balance", "high", "normal", "low"})
+SOFT_ONLY_TEMPLATES = frozenset({"T12", "T14"})

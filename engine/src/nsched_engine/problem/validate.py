@@ -33,6 +33,7 @@ from nsched_engine.problem.models import (
     ShiftType,
     Staff,
     StaffSelector,
+    WardConfig,
 )
 from nsched_engine.selectors import resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
@@ -40,6 +41,8 @@ from nsched_engine.templates.params import (
     RAW_SELECTOR_FIELDS,
     SOFT_ONLY_TEMPLATES,
     SUPPORTED_PRIORITIES,
+    CoverageParams,
+    DepartmentBalanceParams,
     FairnessParams,
     Selector,
     TemplateParams,
@@ -138,13 +141,16 @@ class _SemanticChecker:
     def run(self) -> dict[str, TemplateParams]:
         m = self.model
         self.horizon_ok = self._check_horizon(m.horizon)
+        self.ward_ids = {w.id for w in m.wards}
         self.shift_codes = {s.code for s in m.shift_types}
         self.shifts_by_code = {s.code: s for s in m.shift_types}
         self.staff_ids = {s.id for s in m.staff}
+        self.staff_by_id = {s.id: s for s in m.staff}
         self.labels = {label for s in m.staff for label in s.labels}
         self.pools = {pool for s in m.staff for pool in s.pools}
         self.tags = {tag for s in m.shift_types for tag in s.tags}
         self.sites = {s.site for s in m.shift_types if s.site is not None}
+        self._check_wards(m.wards)
         self._check_shift_types(m.shift_types)
         self._check_staff(m.staff)
         params = self._check_rules(m.rules)
@@ -234,15 +240,59 @@ class _SemanticChecker:
                     break
             spans.append(span)
 
+    # -- wards ---------------------------------------------------------------------
+
+    def _check_wards(self, wards: Sequence[WardConfig]) -> None:
+        seen: set[str] = set()
+        for i, ward in enumerate(wards):
+            base = f"wards[{i}]"
+            if ward.id in seen:
+                self.add(IssueCode.DUPLICATE_WARD_ID, f"{base}.id", f"duplicate {ward.id}")
+            seen.add(ward.id)
+
     # -- staff ---------------------------------------------------------------------
 
     def _check_staff(self, staff: Sequence[Staff]) -> None:
         seen: set[str] = set()
+        multi_ward = bool(self.model.wards)
         for i, member in enumerate(staff):
             base = f"staff[{i}]"
             if member.id in seen:
                 self.add(IssueCode.DUPLICATE_STAFF_ID, f"{base}.id", f"duplicate {member.id}")
             seen.add(member.id)
+            if multi_ward:
+                if member.home_ward_id is None:
+                    self.add(
+                        IssueCode.PARAM_INVALID,
+                        f"{base}.home_ward_id",
+                        "home_ward_id is required in multi-ward mode",
+                    )
+                elif member.home_ward_id not in self.ward_ids:
+                    self.add(
+                        IssueCode.UNKNOWN_WARD,
+                        f"{base}.home_ward_id",
+                        f"unknown ward {member.home_ward_id}",
+                    )
+                for sw in sorted(member.support_ward_ids):
+                    if sw not in self.ward_ids:
+                        self.add(
+                            IssueCode.UNKNOWN_WARD,
+                            f"{base}.support_ward_ids",
+                            f"unknown ward {sw}",
+                        )
+            else:
+                if member.home_ward_id is not None:
+                    self.add(
+                        IssueCode.UNKNOWN_WARD,
+                        f"{base}.home_ward_id",
+                        "home_ward_id requires wards to be declared",
+                    )
+                if member.support_ward_ids:
+                    self.add(
+                        IssueCode.UNKNOWN_WARD,
+                        f"{base}.support_ward_ids",
+                        "support_ward_ids requires wards to be declared",
+                    )
             if (
                 member.employment_start is not None
                 and member.employment_end is not None
@@ -413,6 +463,32 @@ class _SemanticChecker:
                 self.add(
                     IssueCode.UNKNOWN_SHIFT, f"{base}.shift_code", f"unknown {cell.shift_code}"
                 )
+            if cell.ward_id is not None:
+                if not self.ward_ids or cell.ward_id not in self.ward_ids:
+                    self.add(
+                        IssueCode.UNKNOWN_WARD,
+                        f"{base}.ward_id",
+                        f"unknown ward {cell.ward_id}",
+                    )
+                else:
+                    shift = self.shifts_by_code.get(cell.shift_code)
+                    if shift is not None and (shift.state != "work" or shift.slot != "primary"):
+                        self.add(
+                            IssueCode.SHIFT_STATE_MISMATCH,
+                            f"{base}.ward_id",
+                            "fixed ward_id is only allowed for primary work shifts",
+                        )
+                    member = self.staff_by_id.get(cell.staff_id)
+                    if member is not None:
+                        allowed = (
+                            {member.home_ward_id} if member.home_ward_id is not None else set()
+                        ) | set(member.support_ward_ids)
+                        if cell.ward_id not in allowed:
+                            self.add(
+                                IssueCode.PARAM_INVALID,
+                                f"{base}.ward_id",
+                                f"staff {cell.staff_id} is not authorized for ward {cell.ward_id}",
+                            )
             if self.horizon_ok and not self._in_horizon(cell.date):
                 self.add(IssueCode.DATE_OUT_OF_HORIZON, f"{base}.date", "outside horizon")
             key = (cell.staff_id, cell.date)
@@ -423,6 +499,61 @@ class _SemanticChecker:
     # -- S02: template-specific checks, baseline and history -------------------------
 
     def _check_template_specific(self, params: TemplateParams, prefix: str) -> None:
+        if (
+            isinstance(params, CoverageParams)
+            and params.ward_id is not None
+            and (not self.ward_ids or params.ward_id not in self.ward_ids)
+        ):
+            self.add(
+                IssueCode.UNKNOWN_WARD,
+                f"{prefix}.ward_id",
+                f"unknown ward {params.ward_id}",
+            )
+        if isinstance(params, DepartmentBalanceParams):
+            if len(self.ward_ids) < 2:
+                self.add(
+                    IssueCode.PARAM_INVALID,
+                    prefix,
+                    "T14 requires at least 2 wards",
+                )
+            if params.ward_ids:
+                seen_w: set[str] = set()
+                for idx_w, wid in enumerate(params.ward_ids):
+                    if wid in seen_w:
+                        self.add(
+                            IssueCode.DUPLICATE_WARD_ID,
+                            f"{prefix}.ward_ids[{idx_w}]",
+                            f"duplicate ward {wid}",
+                        )
+                    seen_w.add(wid)
+                    if wid not in self.ward_ids:
+                        self.add(
+                            IssueCode.UNKNOWN_WARD,
+                            f"{prefix}.ward_ids[{idx_w}]",
+                            f"unknown ward {wid}",
+                        )
+                if len(seen_w) < 2:
+                    self.add(
+                        IssueCode.PARAM_INVALID,
+                        f"{prefix}.ward_ids",
+                        "T14 requires at least 2 distinct wards",
+                    )
+                participating = seen_w
+            else:
+                participating = self.ward_ids
+            for wid, target in sorted(params.ward_targets.items()):
+                if wid not in participating:
+                    self.add(
+                        IssueCode.UNKNOWN_WARD,
+                        f"{prefix}.ward_targets.{wid}",
+                        f"ward {wid} is not in participating wards",
+                    )
+                if target < 0:
+                    self.add(
+                        IssueCode.PARAM_OUT_OF_RANGE,
+                        f"{prefix}.ward_targets.{wid}",
+                        "ward_targets must be non-negative",
+                    )
         if isinstance(params, WorkloadParams) and params.target_minutes is None:
             missing = sorted(
                 s.id

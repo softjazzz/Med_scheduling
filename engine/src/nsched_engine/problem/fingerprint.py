@@ -43,6 +43,10 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
         dumped = member.model_dump(mode="json")
         if dumped.get("counts_for_coverage") is True:
             dumped.pop("counts_for_coverage", None)
+        if dumped.get("home_ward_id") is None:
+            dumped.pop("home_ward_id", None)
+        if not dumped.get("support_ward_ids"):
+            dumped.pop("support_ward_ids", None)
         dumped["long_absences"] = sorted(
             dumped["long_absences"], key=lambda r: (r["start"], r["end"])
         )
@@ -54,7 +58,9 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
         params_dumped = _without_absent_monthly_nth_weekdays(
             PARAM_ADAPTERS[rule.template].dump_python(params, mode="json")
         )
-        if rule.template == "T03" and params_dumped.get("ranges") is None:
+        if rule.template == "T02" and params_dumped.get("ward_id") is None:
+            params_dumped.pop("ward_id", None)
+        elif rule.template == "T03" and params_dumped.get("ranges") is None:
             params_dumped.pop("ranges", None)
         elif (
             rule.template == "T06"
@@ -63,12 +69,16 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
             params_dumped.pop("include_external_published_nights", None)
         elif rule.template == "T08" and params_dumped.get("max_mentees_per_mentor") is None:
             params_dumped.pop("max_mentees_per_mentor", None)
+        elif rule.template == "T14" and params_dumped.get("ward_ids"):
+            params_dumped["ward_ids"] = sorted(params_dumped["ward_ids"])
         dumped["params"] = params_dumped
         rules.append(dumped)
-    fixed = sorted(
-        (cell.model_dump(mode="json") for cell in model.fixed),
-        key=lambda c: (c["staff_id"], c["date"]),
-    )
+    fixed = []
+    for cell in sorted(model.fixed, key=lambda c: (c.staff_id, c.date)):
+        cell_dumped = cell.model_dump(mode="json")
+        if cell_dumped.get("ward_id") is None:
+            cell_dumped.pop("ward_id", None)
+        fixed.append(cell_dumped)
 
     def cells(items) -> list[dict[str, Any]]:
         return sorted(
@@ -108,6 +118,11 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
         "rules": rules,
         "fixed": fixed,
     }
+    if model.wards:
+        out["wards"] = sorted(
+            (w.model_dump(mode="json") for w in model.wards),
+            key=lambda w: w["id"],
+        )
     if model.oncall_fixed:
         out["oncall_fixed"] = sorted(
             (c.model_dump(mode="json") for c in model.oncall_fixed),

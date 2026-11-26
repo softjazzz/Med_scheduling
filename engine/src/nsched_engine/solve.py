@@ -160,6 +160,8 @@ class SolveResult:
     breaches: dict[str, tuple[Violation, ...]] = field(default_factory=dict)
     trace: SolveTrace | None = None
     oncall_assignments: tuple[OncallAssignment, ...] = ()
+    ward_assignments: dict[tuple[str, date], str] = field(default_factory=dict)
+    ward_summaries: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def overall_status(stages: tuple[StageResult, ...]) -> Status:
@@ -565,6 +567,10 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
 
     roster = _roster(builder, values)
     oncall_assignments = _oncall_assignments(builder, values)
+    ward_assignments = _ward_assignments(builder, values) if builder.is_multi_ward else {}
+    ward_summaries = (
+        _ward_summaries(builder, roster, ward_assignments) if builder.is_multi_ward else {}
+    )
     if options.capture_trace:
         snapshots.append(
             _solution_snapshot(
@@ -577,8 +583,16 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         )
     check_started = time.monotonic()
     evaluation = (
-        evaluate_schedule(problem, roster, oncall_assignments=oncall_assignments)
-        if oncall_assignments or builder.oncall_codes or builder.index.oncall_only_codes
+        evaluate_schedule(
+            problem,
+            roster,
+            oncall_assignments=oncall_assignments,
+            ward_assignments=ward_assignments if builder.is_multi_ward else None,
+        )
+        if builder.is_multi_ward
+        or oncall_assignments
+        or builder.oncall_codes
+        or builder.index.oncall_only_codes
         else evaluate(problem, roster)
     )
     stats["check_time_s"] = time.monotonic() - check_started
@@ -611,6 +625,8 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
         breaches=evaluation.breaches,
         trace=_trace(options.capture_trace, model_samples, solver_calls, snapshots),
         oncall_assignments=oncall_assignments,
+        ward_assignments=ward_assignments,
+        ward_summaries=ward_summaries,
     )
 
 
@@ -620,6 +636,7 @@ class _Values:
     measures: dict[str, int]
     full_solution: tuple[int, ...] | None = None
     oncall_cells: dict[tuple[str, int, str], int] = field(default_factory=dict)
+    ward_cells: dict[tuple[str, int, str, str], int] = field(default_factory=dict)
 
 
 class _FirstSolutionRecorder(cp_model.CpSolverSolutionCallback):
@@ -652,11 +669,12 @@ def _capture_values(
 ) -> _Values:
     cells = {key: int(boolean_value(var)) for key, var in builder.x.items()}
     oncall_cells = {key: int(boolean_value(var)) for key, var in builder.oncall_x.items()}
+    ward_cells = {key: int(boolean_value(var)) for key, var in builder.xw.items()}
     measures = {}
     for rule_id in soft:
         expr = builder.measure(rule_id)
         measures[rule_id] = expr if isinstance(expr, int) else int(value(expr))
-    return _Values(cells, measures, full_solution, oncall_cells)
+    return _Values(cells, measures, full_solution, oncall_cells, ward_cells)
 
 
 def _snapshot(
@@ -701,6 +719,9 @@ def _apply_values_hint(builder: ModelBuilder, values: _Values) -> None:
     for key, variable in builder.oncall_x.items():
         if key in values.oncall_cells:
             builder.model.add_hint(variable, values.oncall_cells[key])
+    for key, variable in builder.xw.items():
+        if len(builder.allowed_wards[key[0]]) >= 2 and key in values.ward_cells:
+            builder.model.add_hint(variable, values.ward_cells[key])
 
 
 def _apply_full_solution_hint(builder: ModelBuilder, values: tuple[int, ...] | None) -> None:
@@ -750,6 +771,69 @@ def _oncall_assignments(builder: ModelBuilder, values: _Values) -> tuple[OncallA
         if on
     ]
     return tuple(sorted(items, key=lambda a: (a.staff_id, a.date, a.slot, a.shift_code)))
+
+
+def _ward_assignments(builder: ModelBuilder, values: _Values) -> dict[tuple[str, date], str]:
+    return {
+        (staff_id, builder.index.dates[day]): ward_id
+        for (staff_id, day, ward_id, _code), on in values.ward_cells.items()
+        if on
+    }
+
+
+def _ward_summaries(
+    builder: ModelBuilder,
+    roster: Roster,
+    ward_assignments: Mapping[tuple[str, date], str],
+) -> dict[str, dict[str, Any]]:
+    work_codes = builder.index.work_codes
+    summaries: dict[str, dict[str, Any]] = {}
+    for ward_id in builder.ward_ids:
+        daily_coverage: dict[str, int] = {}
+        float_in: list[dict[str, str]] = []
+        float_out: list[dict[str, str]] = []
+        for day in builder.index.dates:
+            day_iso = day.isoformat()
+            cov = 0
+            for staff_id in builder.staff_ids:
+                code = roster.get((staff_id, day))
+                if code not in work_codes:
+                    continue
+                service_ward = ward_assignments.get((staff_id, day))
+                member = builder.index.staff[staff_id]
+                if service_ward == ward_id:
+                    if member.counts_for_coverage:
+                        cov += 1
+                    if member.home_ward_id != ward_id:
+                        float_in.append(
+                            {
+                                "staff_id": staff_id,
+                                "date": day_iso,
+                                "shift_code": code,
+                                "home_ward_id": member.home_ward_id or "",
+                            }
+                        )
+                elif member.home_ward_id == ward_id and service_ward is not None:
+                    float_out.append(
+                        {
+                            "staff_id": staff_id,
+                            "date": day_iso,
+                            "shift_code": code,
+                            "service_ward_id": service_ward,
+                        }
+                    )
+            daily_coverage[day_iso] = cov
+        summaries[ward_id] = {
+            "ward_id": ward_id,
+            "display_name": builder.index.wards[ward_id].display_name,
+            "daily_coverage": daily_coverage,
+            "total_coverage_shifts": sum(daily_coverage.values()),
+            "float_in_count": len(float_in),
+            "float_out_count": len(float_out),
+            "float_in": float_in,
+            "float_out": float_out,
+        }
+    return summaries
 
 
 def _solution_snapshot(
