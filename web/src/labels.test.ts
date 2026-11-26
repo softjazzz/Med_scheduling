@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { stageText } from "./labels";
+import { CELL_SOURCE_TEXT, PREFLIGHT_RISK_TEXT, PRIORITY_TEXT, stageText, VERSION_SOURCE_TEXT } from "./labels";
 
 describe("stageText", () => {
   it("shows a proven bound", () => {
@@ -13,5 +13,22 @@ describe("stageText", () => {
     const text = stageText({ tier: "high", objective: 60, bound: null, optimal: false, seconds: 142 });
     expect(text).not.toContain("null");
     expect(text).toBe("尽量满足（高）：偏离 60，理论下限未求出");
+  });
+
+  it("renders dept_balance tier in Chinese", () => {
+    expect(stageText({ tier: "dept_balance", objective: 0, bound: 0, optimal: true, seconds: 0.4 })).toBe(
+      "大科负荷均衡：偏离 0，理论下限 0（已证明最优）",
+    );
+  });
+});
+
+describe("S32 Chinese labels", () => {
+  it("maps dept_balance and joint_solve to Chinese without leaking raw enums", () => {
+    expect(PRIORITY_TEXT.dept_balance).toBe("大科负荷均衡");
+    expect(VERSION_SOURCE_TEXT.joint_solve).toBe("大科联合生成");
+    expect(CELL_SOURCE_TEXT.joint_float_out).toBe("跨区支援");
+    expect(PREFLIGHT_RISK_TEXT.green).toContain("绿灯");
+    expect(PREFLIGHT_RISK_TEXT.yellow).toContain("黄灯");
+    expect(PREFLIGHT_RISK_TEXT.red).toContain("红灯");
   });
 });

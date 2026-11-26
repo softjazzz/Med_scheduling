@@ -5,6 +5,7 @@ import type {
   GovernanceSourceLevel,
   Job,
   OncallSlot,
+  PreflightRiskLevel,
   RuleEntry,
   SolveResult,
   Stage,
@@ -71,6 +72,7 @@ export const JOB_TEXT: Record<Job["status"], string> = {
 
 export const PRIORITY_TEXT: Record<string, string> = {
   hard: "必须遵守",
+  dept_balance: "大科负荷均衡",
   high: "尽量满足（高）",
   normal: "尽量满足（中）",
   low: "尽量满足（低）",
@@ -110,6 +112,7 @@ export const CELL_SOURCE_TEXT: Record<string, string> = {
   locked: "锁定",
   repair: "缺岗修复",
   swap: "换班",
+  joint_float_out: "跨区支援",
 };
 
 export const VERSION_SOURCE_TEXT: Record<string, string> = {
@@ -117,6 +120,14 @@ export const VERSION_SOURCE_TEXT: Record<string, string> = {
   manual: "手工修改",
   repair: "缺岗修复",
   swap: "换班",
+  import: "历史导入",
+  joint_solve: "大科联合生成",
+};
+
+export const PREFLIGHT_RISK_TEXT: Record<PreflightRiskLevel, string> = {
+  green: "绿灯 · 供需充足",
+  yellow: "黄灯 · 余量偏紧或需跨区支援",
+  red: "红灯 · 存在覆盖缺口",
 };
 
 export const POOL_TEXT: Record<string, string> = {

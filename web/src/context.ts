@@ -10,6 +10,8 @@ export interface Session {
   refreshMe: () => Promise<void>;
   periodId: string | null;
   setPeriodId: (id: string | null) => void;
+  /** Switch active ward (and optionally target period), e.g. from joint solve results. */
+  selectWard: (wardId: string, periodId?: string | null) => void;
   /** The workbench reports whether it holds edits that leaving would discard (S21B). */
   setUnsaved: (unsaved: boolean) => void;
   /** Ask before discarding unsaved edits; resolves true when leaving may proceed. */

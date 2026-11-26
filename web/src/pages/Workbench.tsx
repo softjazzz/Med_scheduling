@@ -8,6 +8,7 @@ import {
   PlusOutlined,
   PrinterOutlined,
   RedoOutlined,
+  RocketOutlined,
   RollbackOutlined,
   SaveOutlined,
   SendOutlined,
@@ -40,6 +41,7 @@ import { InsightTabs } from "../components/InsightTabs";
 import { type NewPeriod, PeriodModal } from "../components/PeriodModal";
 import { JobProgress, JobResult } from "../components/ResultPanel";
 import { type GridRow, RosterGrid } from "../components/RosterGrid";
+import { SmartSolveDrawer } from "../components/SmartSolveDrawer";
 import { useSession, wardPath } from "../context";
 import { VERSION_SOURCE_TEXT, WORKFLOW_STATUS_TEXT } from "../labels";
 import {
@@ -118,6 +120,7 @@ export function Workbench() {
   const [tab, setTab] = useState("violations");
   const [periodModal, setPeriodModal] = useState(false);
   const [approvalPanelOpen, setApprovalPanelOpen] = useState(false);
+  const [smartSolveOpen, setSmartSolveOpen] = useState(false);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [absenceDirty, setAbsenceDirty] = useState(false);
@@ -628,7 +631,7 @@ export function Workbench() {
       {rosterReady && roster && draft && viewed && (
         <div className="status-line">
           <strong className="version-stamp">{viewed.published ? "发布版" : "草案"} v{roster.version}</strong>
-          <Tag color={viewed.source === "solve" ? "blue" : "cyan"}>
+          <Tag color={viewed.source === "solve" || viewed.source === "joint_solve" ? "blue" : "cyan"}>
             {VERSION_SOURCE_TEXT[viewed.source] ?? viewed.source}
           </Tag>
           {viewed.publishable ? <Tag color="green">已保存版本无违规</Tag> : <Tag color="red">有违规，不可发布</Tag>}
@@ -712,6 +715,18 @@ export function Workbench() {
                 disabled={!!active || period.published_version !== null}
               >
                 {period.roster_version ? "重新生成" : "生成班表"}
+              </Button>
+            </Tooltip>
+          )}
+          {canWrite && !isNurse && period && (
+            <Tooltip title={period.published_version ? "已发布的周期不能发起智能排班" : undefined}>
+              <Button
+                icon={<RocketOutlined />}
+                data-testid="smart-solve-trigger"
+                onClick={() => setSmartSolveOpen(true)}
+                disabled={!!active || period.published_version !== null}
+              >
+                智能排班
               </Button>
             </Tooltip>
           )}
@@ -951,6 +966,42 @@ export function Workbench() {
           currentWardId={session.ward.id}
           periods={periods}
           currentPeriodId={period?.id ?? null}
+        />
+      )}
+
+      {canWrite && !isNurse && (
+        <SmartSolveDrawer
+          open={smartSolveOpen}
+          onClose={() => setSmartSolveOpen(false)}
+          period={period}
+          shifts={shiftsQ.data ?? []}
+          draftDirty={!!draft?.dirty}
+          onSingleCompleted={async (fresh) => {
+            await reloadPeriods();
+            await loadVersions();
+            if (fresh.result?.adopted && fresh.result.roster_version !== null) {
+              setViewing(fresh.result.roster_version, fresh.period_id);
+            }
+          }}
+          onJointCompleted={async (fresh) => {
+            await reloadPeriods();
+            await loadVersions();
+            const mine = fresh.wards.find((w) => w.ward_id === session.ward.id);
+            if (mine?.adopted && mine.result_roster_version !== null) {
+              setViewing(mine.result_roster_version, mine.period_id);
+            }
+          }}
+          onJumpToWard={(targetWardId, targetPeriodId) => {
+            if (targetWardId === session.ward.id) {
+              setPeriodId(targetPeriodId);
+              void reloadPeriods();
+              void loadVersions();
+            } else {
+              void confirmLeave().then((leave) => {
+                if (leave) session.selectWard(targetWardId, targetPeriodId);
+              });
+            }
+          }}
         />
       )}
 

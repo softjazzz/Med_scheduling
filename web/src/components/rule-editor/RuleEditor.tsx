@@ -45,7 +45,7 @@ import {
 } from "./SelectorEditors";
 
 type Params = Record<string, unknown>;
-type Priority = "hard" | "high" | "normal" | "low";
+type Priority = "hard" | "dept_balance" | "high" | "normal" | "low";
 
 interface Draft {
   id: string;

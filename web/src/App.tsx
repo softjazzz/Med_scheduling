@@ -184,6 +184,11 @@ export function App() {
       window.removeEventListener("nsched:proposals-changed", load);
     };
   }, [ward]);
+  const selectWard = useCallback((nextWardId: string, nextPeriodId: string | null = null) => {
+    setWardId(nextWardId);
+    setPeriodId(nextPeriodId);
+  }, []);
+
   const session = useMemo<Session | null>(
     () =>
       me && ward
@@ -194,11 +199,12 @@ export function App() {
             refreshMe: loadMe,
             periodId,
             setPeriodId,
+            selectWard,
             setUnsaved,
             confirmLeave,
           }
         : null,
-    [me, ward, loadMe, periodId, setUnsaved, confirmLeave],
+    [me, ward, loadMe, periodId, selectWard, setUnsaved, confirmLeave],
   );
 
   if (loading) return <Spin fullscreen tip="加载中" />;

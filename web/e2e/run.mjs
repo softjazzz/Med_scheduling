@@ -25,6 +25,7 @@ import { runAbsenceSuite } from "./absence-workbench.mjs";
 import { verifyS24Usability } from "./s24-usability.mjs";
 import { verifyAuroraWorkbench } from "./aurora-workbench.mjs";
 import { verifyS31WeeklyApproval } from "./s31-weekly-approval.mjs";
+import { verifyS32JointSolveDrawer } from "./s32-joint-solve-drawer.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1054,6 +1055,18 @@ async function main() {
       token: info.head_nurse_token,
       deptHeadNurseToken: info.dept_head_nurse_token,
       specialistToken: info.specialist_token,
+    })) {
+      check(true, description);
+    }
+
+    step = "s32-joint-solve-drawer";
+    for (const description of await verifyS32JointSolveDrawer({
+      page,
+      baseUrl,
+      wardId: info.ward,
+      token: info.head_nurse_token,
+      nurseToken: info.nurse_token,
+      s32: info.s32,
     })) {
       check(true, description);
     }

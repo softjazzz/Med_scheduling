@@ -15,6 +15,10 @@ export interface WardSummary {
   timezone: string;
   config_version: number;
   rule_set_version: number;
+  department_id?: string | null;
+  department_code?: string | null;
+  department_name?: string | null;
+  campus_id?: string | null;
   sites: Site[];
 }
 
@@ -162,7 +166,7 @@ export interface RuleEntry {
   rule: {
     id: string;
     template: string;
-    priority?: "hard" | "high" | "normal" | "low";
+    priority?: "hard" | "dept_balance" | "high" | "normal" | "low";
     weight?: number;
     business_label: string;
     params: Record<string, unknown>;
@@ -215,7 +219,7 @@ export interface RuleType {
   description: string;
   fields: FieldDef[];
   defaults: Record<string, unknown>;
-  default_priority: "hard" | "high" | "normal" | "low";
+  default_priority: "hard" | "dept_balance" | "high" | "normal" | "low";
   soft_only: boolean;
 }
 
@@ -387,7 +391,7 @@ export interface RepairDiff extends Diff {
 
 export interface VersionSummary {
   version: number;
-  source: "solve" | "manual" | "repair" | "swap";
+  source: "solve" | "manual" | "repair" | "swap" | "import" | "joint_solve";
   published: boolean;
   parent_version: number | null;
   hard_violations: number;
@@ -616,4 +620,106 @@ export interface AiConversation {
   busy: boolean;
   messages: { role: "user" | "assistant" | "event"; text: string }[];
   proposals: Proposal[];
+}
+
+// -- S32: Department joint solve & preflight -----------------------------------
+
+export type PreflightRiskLevel = "green" | "yellow" | "red";
+
+export interface PreflightSoftObjective {
+  rank: number;
+  tier: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface PreflightWardSummary {
+  ward_id: string;
+  ward_code: string;
+  ward_name: string;
+  period_id: string;
+  days: number;
+  total_staff: number;
+  eligible_staff: number;
+  intern_count: number;
+  leave_person_days: number;
+  pregnancy_restricted_staff: number;
+  support_in_staff: number;
+  support_out_staff: number;
+  supply_person_shifts: number;
+  demand_person_shifts: number;
+  night_supply_person_shifts: number;
+  night_demand_person_shifts: number;
+  deficit_person_shifts: number;
+  risk_level: PreflightRiskLevel;
+}
+
+export interface PreflightRiskItem {
+  level: PreflightRiskLevel;
+  code: string;
+  ward_id: string;
+  ward_name: string;
+  message: string;
+}
+
+export interface SolvePreflightResponse {
+  scope: "single" | "joint";
+  risk_level: PreflightRiskLevel;
+  elapsed_ms: number;
+  soft_objective_order: PreflightSoftObjective[];
+  wards: PreflightWardSummary[];
+  risks: PreflightRiskItem[];
+}
+
+export type RotationGroupMode = "together" | "stagger" | "none";
+
+export interface RotationMatrixConfig {
+  pattern: string[];
+  group_mode: RotationGroupMode;
+}
+
+export interface JointSolveWardResult {
+  ward_id: string;
+  period_id: string;
+  base_roster_version: number;
+  result_roster_version: number | null;
+  adopted: boolean;
+  stale_rejected: boolean;
+}
+
+export interface JointSolveJob {
+  id: string;
+  department_id: string;
+  start_date: string;
+  end_date: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  attempts: number;
+  cancel_requested: boolean;
+  time_limit_s: number | null;
+  elapsed_s: number | null;
+  error: string | null;
+  result_status: SolveResult["status"] | null;
+  publishable: boolean | null;
+  result_message: string | null;
+  stages: Stage[];
+  measures: Record<string, number>;
+  diagnosis: Diagnosis | null;
+  stats: Record<string, unknown>;
+  summary: { ward_summaries?: Record<string, Record<string, unknown>> };
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  wards: JointSolveWardResult[];
+}
+
+export interface SupportWardGrant {
+  id: string;
+  department_id: string;
+  staff_id: string;
+  staff_code: string | null;
+  staff_name: string | null;
+  home_ward_id: string;
+  support_ward_id: string;
+  created_at: string;
+  revoked_at: string | null;
 }

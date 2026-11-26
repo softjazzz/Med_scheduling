@@ -114,6 +114,7 @@ export async function runBrowserAcceptance(verify, { withWorker = false } = {}) 
       grid: info.grid,
       multiward: info.multiward,
       fixtures: info.fixtures,
+      s32: info.s32,
     });
     for (const check of checks) console.log(`ok ${check}`);
     if (errors.length) throw new Error(errors.join(" | "));
