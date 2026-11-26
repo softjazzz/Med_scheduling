@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0016", version == [{"version_num": "0016"}])
+        self.check("upgraded_to_0017", version == [{"version_num": "0017"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0016"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0017"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -438,35 +438,59 @@ class Rehearsal:
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
 
-        db = "rehearsal_down_0016"
+        db = "rehearsal_down_0017"
         self.restore(maintained, db)
-        period_id, rv_id, appr_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        dept_id, j_id = uuid.uuid4(), uuid.uuid4()
         with self.connect(db) as conn:
             conn.execute(
-                "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date, "
-                "roster_version, approval_required) "
-                "VALUES (%s, %s, %s, '2026-12-07', '2026-12-13', 1, true)",
-                (period_id, t, w),
+                "INSERT INTO department (id, tenant_id, code, name) "
+                "VALUES (%s, %s, 'DEPT_S32_REH', '合成演练大科S32')",
+                (dept_id, t),
             )
             conn.execute(
-                "INSERT INTO roster_version (id, tenant_id, ward_id, period_id, version, "
-                "source, cells, rule_set_version, config_version, requests_version, "
-                "hard_violations, publishable) "
-                "VALUES (%s, %s, %s, %s, 1, 'manual', '{}', 1, 1, 0, 0, true)",
-                (rv_id, t, w, period_id),
-            )
-            conn.execute(
-                "INSERT INTO roster_approval (id, tenant_id, ward_id, period_id, roster_version, "
-                "rule_set_version, config_version, requests_version, status, submitted_by) "
-                "VALUES (%s, %s, %s, %s, 1, 1, 1, 0, 'pending_approval', %s)",
-                (appr_id, t, w, period_id, head),
+                "INSERT INTO joint_solve_job "
+                "(id, tenant_id, department_id, start_date, end_date, fingerprint, problem, "
+                "requested_by) VALUES (%s, %s, %s, '2026-12-07', '2026-12-13', 'fp', '{}', %s)",
+                (j_id, t, dept_id, head),
             )
         self.refused(
             db,
-            "0016->0015",
-            "0015",
-            "SELECT id, status FROM roster_approval",
+            "0017->0016",
+            "0016",
+            "SELECT id, status FROM joint_solve_job",
         )
+
+        db = "rehearsal_down_0016"
+        self.restore(maintained, db)
+        if self.downgrade(db, "0016"):
+            period_id, rv_id, appr_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date, "
+                    "roster_version, approval_required) "
+                    "VALUES (%s, %s, %s, '2026-12-07', '2026-12-13', 1, true)",
+                    (period_id, t, w),
+                )
+                conn.execute(
+                    "INSERT INTO roster_version (id, tenant_id, ward_id, period_id, version, "
+                    "source, cells, rule_set_version, config_version, requests_version, "
+                    "hard_violations, publishable) "
+                    "VALUES (%s, %s, %s, %s, 1, 'manual', '{}', 1, 1, 0, 0, true)",
+                    (rv_id, t, w, period_id),
+                )
+                conn.execute(
+                    "INSERT INTO roster_approval (id, tenant_id, ward_id, period_id, "
+                    "roster_version, rule_set_version, config_version, requests_version, "
+                    "status, submitted_by) "
+                    "VALUES (%s, %s, %s, %s, 1, 1, 1, 0, 'pending_approval', %s)",
+                    (appr_id, t, w, period_id, head),
+                )
+            self.refused(
+                db,
+                "0016->0015",
+                "0015",
+                "SELECT id, status FROM roster_approval",
+            )
 
         db = "rehearsal_down_0015"
         self.restore(maintained, db)

@@ -26,6 +26,7 @@ APPROVAL_SUBMIT_ROLES = frozenset(
     {"head_nurse", "scheduler_specialist", "dept_head_nurse", "nursing_dept"}
 )
 APPROVAL_DECIDE_ROLES = frozenset({"dept_head_nurse", "nursing_dept"})
+JOINT_SOLVE_ROLES = frozenset({"dept_head_nurse", "nursing_dept"})
 PUBLISH_ROLES = frozenset({"head_nurse", "dept_head_nurse", "nursing_dept"})
 NON_PC_CHANNELS = frozenset({"mobile", "miniprogram", "h5", "wechat_miniprogram"})
 
@@ -74,6 +75,9 @@ class Principal:
 
     def can_decide_approval(self, ward_id: uuid.UUID) -> bool:
         return self.role in APPROVAL_DECIDE_ROLES and ward_id in self.write_ward_ids
+
+    def can_joint_solve_department(self, department_id: uuid.UUID) -> bool:
+        return self.role in JOINT_SOLVE_ROLES and department_id in self.write_department_ids
 
     def can_publish_ward(self, ward_id: uuid.UUID) -> bool:
         return self.role in PUBLISH_ROLES and ward_id in self.write_ward_ids
@@ -137,6 +141,22 @@ class TenantScope:
     """Tenant-level scope for org tree, self-restrictions, and specialist administration."""
 
     principal: Principal
+
+    @property
+    def tenant_id(self) -> uuid.UUID:
+        return self.principal.tenant_id
+
+    @property
+    def ward_id(self) -> uuid.UUID | None:
+        return None
+
+
+@dataclass(frozen=True)
+class DepartmentScope:
+    """Department-level scope for joint solving and cross-ward support authorization."""
+
+    principal: Principal
+    department_id: uuid.UUID
 
     @property
     def tenant_id(self) -> uuid.UUID:
@@ -248,6 +268,24 @@ def nursing_dept_scope(
     return TenantScope(principal)
 
 
+def department_joint_reader(
+    principal: CurrentPrincipal, department_id: Annotated[uuid.UUID, Path()]
+) -> DepartmentScope:
+    if principal.role not in JOINT_SOLVE_ROLES:
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色没有大科联合排班权限")
+    if department_id not in principal.read_department_ids:
+        raise ApiError(403, "WARD_FORBIDDEN", "没有这个大科的访问权限")
+    return DepartmentScope(principal, department_id)
+
+
+def department_joint_writer(
+    scope: Annotated[DepartmentScope, Depends(department_joint_reader)],
+) -> DepartmentScope:
+    if not scope.principal.can_joint_solve_department(scope.department_id):
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色仅可查看该大科，不能发起联合排班或修改配置")
+    return scope
+
+
 def require_pc_channel(request: Request) -> None:
     channel = (request.headers.get("X-Client-Channel") or "").strip().lower()
     if channel in NON_PC_CHANNELS:
@@ -260,3 +298,5 @@ ManagerReadScope = Annotated[WardScope, Depends(manager_reader)]
 CurrentTenantScope = Annotated[TenantScope, Depends(tenant_scope)]
 NursingDeptPrincipal = Annotated[Principal, Depends(nursing_dept_principal)]
 NursingDeptScope = Annotated[TenantScope, Depends(nursing_dept_scope)]
+DepartmentJointReadScope = Annotated[DepartmentScope, Depends(department_joint_reader)]
+DepartmentJointWriteScope = Annotated[DepartmentScope, Depends(department_joint_writer)]

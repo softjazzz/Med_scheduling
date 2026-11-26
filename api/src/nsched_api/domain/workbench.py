@@ -202,10 +202,144 @@ def _span(dates: tuple[date, ...]) -> list[date]:
     return [first + timedelta(days=i) for i in range((last - first).days + 1)]
 
 
+def _has_cross_ward_support(assignments: Sequence[Mapping[str, Any]] | None, ward_id: Any) -> bool:
+    ward_str = str(ward_id) if ward_id is not None else None
+    for item in assignments or ():
+        if item.get("is_external_support"):
+            return True
+        if ward_str is not None and item.get("slot") == "primary":
+            scope = item.get("service_scope")
+            if (
+                isinstance(scope, Mapping)
+                and scope.get("level") == "ward"
+                and str(scope.get("id") or "") != ward_str
+            ):
+                return True
+    return False
+
+
+def _evaluate_with_cross_ward_support(
+    problem: ValidatedProblem,
+    roster: Mapping[tuple[str, date], str],
+    assignments: Sequence[Mapping[str, Any]],
+    ward_id: Any,
+    oncall: list[OncallAssignment],
+) -> Any:
+    """S32-Q4 single-ward revalidation: exclude float-out coverage, include external support."""
+    from nsched_engine.problem.models import StaffSelector
+    from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
+
+    ward_str = str(ward_id) if ward_id is not None else ""
+    payload = problem.model.model_dump(mode="json")
+    payload["wards"] = [
+        {"id": "CURRENT", "display_name": "本病区"},
+        {"id": "EXT_OUT", "display_name": "外区支援"},
+    ]
+    local_ids = sorted(str(s["id"]) for s in payload["staff"])
+    for s in payload["staff"]:
+        s["home_ward_id"] = "CURRENT"
+        s["support_ward_ids"] = ["EXT_OUT"]
+
+    work_codes = {s["code"] for s in payload["shift_types"] if s.get("state") == "work"}
+    rest_code = next(
+        (str(s["code"]) for s in payload["shift_types"] if s.get("state") == "rest"),
+        None,
+    )
+    if rest_code is None:
+        rest_code = "__EXT_OFF__"
+        payload["shift_types"].append(
+            {
+                "code": rest_code,
+                "display_name": "外区非支援日",
+                "state": "rest",
+                "counts_as_work_day": False,
+                "counts_as_rest_day": True,
+                "paid_minutes": 0,
+            }
+        )
+
+    eval_roster = dict(roster)
+    ward_assignments: dict[tuple[str, date], str] = {}
+
+    float_out_keys: set[tuple[str, date]] = set()
+    ext_primary: dict[str, dict[date, str]] = {}
+    for item in assignments:
+        if item.get("slot") != "primary":
+            continue
+        raw_day = item["date"]
+        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+        staff_code = str(item["staff"])
+        if item.get("is_external_support"):
+            ext_primary.setdefault(staff_code, {})[day] = str(item["shift_code"])
+        else:
+            scope = item.get("service_scope")
+            if (
+                ward_str
+                and isinstance(scope, Mapping)
+                and scope.get("level") == "ward"
+                and str(scope.get("id") or "") != ward_str
+            ):
+                float_out_keys.add((staff_code, day))
+
+    for (s, d), code in eval_roster.items():
+        if code in work_codes:
+            ward_assignments[(s, d)] = "EXT_OUT" if (s, d) in float_out_keys else "CURRENT"
+
+    all_days = horizon_dates(problem.horizon)
+    local_set = set(local_ids)
+    for raw_ext_staff, day_map in sorted(ext_primary.items()):
+        ext_id = f"EXT_{raw_ext_staff}"[:64]
+        while ext_id in local_set:
+            ext_id = f"X{ext_id}"[:64]
+        local_set.add(ext_id)
+        payload["staff"].append(
+            {
+                "id": ext_id,
+                "home_ward_id": "EXT_OUT",
+                "support_ward_ids": ["CURRENT"],
+                "counts_for_coverage": True,
+            }
+        )
+        for day in all_days:
+            code = day_map.get(day)
+            if code is not None:
+                eval_roster[(ext_id, day)] = code
+                if code in work_codes:
+                    ward_assignments[(ext_id, day)] = "CURRENT"
+            else:
+                eval_roster[(ext_id, day)] = rest_code
+
+    for rule in payload.get("rules", []):
+        tmpl = rule.get("template")
+        params = rule.get("params") or {}
+        if tmpl == "T02":
+            params["ward_id"] = "CURRENT"
+        else:
+            for field_name, kind in RAW_SELECTOR_FIELDS.get(str(tmpl or ""), {}).items():
+                if kind is not StaffSelector:
+                    continue
+                sel = params.get(field_name)
+                if not isinstance(sel, dict):
+                    params[field_name] = {"ids": local_ids}
+                elif not sel.get("ids"):
+                    sel["ids"] = local_ids
+
+    parsed = parse_problem(payload)
+    assert parsed.problem is not None, parsed.issues
+    return evaluate_schedule(
+        parsed.problem,
+        eval_roster,
+        oncall_assignments=tuple(oncall),
+        ward_assignments=ward_assignments,
+    )
+
+
 def validation(
     problem: ValidatedProblem,
     roster: Mapping[tuple[str, date], str],
     assignments: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    ward_id: Any = None,
 ) -> dict:
     """Hard violations with per-cell and per-day marks; soft measures (S08 AC-01, S28-Q4).
 
@@ -213,21 +347,9 @@ def validation(
     minutes, taken from the quality report's own figures (S24 AC-01, AC-02).
     """
     non_primary = [a for a in (assignments or ()) if a.get("slot") != "primary"]
-    if non_primary:
-        payload = problem.model.model_dump(mode="json")
-        if not any(s.get("code") == ONCALL_ONLY_CODE for s in payload["shift_types"]):
-            payload["shift_types"].append(
-                {
-                    "code": ONCALL_ONLY_CODE,
-                    "display_name": "仅听班无主班",
-                    "state": "oncall_only",
-                    "counts_as_work_day": False,
-                    "counts_as_rest_day": False,
-                    "paid_minutes": 0,
-                }
-            )
-        parsed = parse_problem(payload)
-        assert parsed.problem is not None, parsed.issues
+    cross_ward = _has_cross_ward_support(assignments, ward_id)
+    if non_primary or cross_ward:
+        eval_problem = _with_oncall_only_shift(problem) if non_primary else problem
         eval_roster = dict(roster)
         oncall: list[OncallAssignment] = []
         for item in non_primary:
@@ -253,9 +375,14 @@ def validation(
             )
             if not eval_roster.get((staff_id, day)):
                 eval_roster[(staff_id, day)] = ONCALL_ONLY_CODE
-        evaluation = evaluate_schedule(
-            parsed.problem, eval_roster, oncall_assignments=tuple(oncall)
-        )
+        if cross_ward and assignments is not None:
+            evaluation = _evaluate_with_cross_ward_support(
+                eval_problem, eval_roster, assignments, ward_id, oncall
+            )
+        else:
+            evaluation = evaluate_schedule(
+                eval_problem, eval_roster, oncall_assignments=tuple(oncall)
+            )
     else:
         evaluation = evaluate(problem, roster)
     labels = rule_labels(problem)

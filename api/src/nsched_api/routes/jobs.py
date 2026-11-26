@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -23,10 +23,18 @@ from nsched_api.routes.periods import load_period
 router = APIRouter(tags=["solve-jobs"])
 
 
+class RotationMatrixConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pattern: list[str] = Field(min_length=2, max_length=7)
+    group_mode: Literal["together", "stagger", "none"] = "none"
+
+
 class JobCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     time_limit_s: int | None = Field(default=None, ge=5, le=300)
+    rotation_matrix: RotationMatrixConfig | None = None
 
 
 class Empty(BaseModel):
@@ -55,6 +63,11 @@ def start_job(
             period=period,
             user_id=scope.principal.user_id,
             requested_time_limit=body.time_limit_s,
+            rotation_matrix=(
+                body.rotation_matrix.model_dump(mode="python")
+                if body.rotation_matrix is not None
+                else None
+            ),
         )
         audit.record(conn, request, scope, "solve_job.create", "solve_job", str(row["id"]))
         return 202, job_out(row, None)
@@ -138,6 +151,10 @@ def cancel_job(
         if row["status"] == "queued":
             conn.execute(
                 "UPDATE solve_job SET status = 'cancelled', finished_at = now() WHERE id = %s",
+                (job_id,),
+            )
+            conn.execute(
+                "DELETE FROM solve_period_lock WHERE owner_kind = 'single' AND owner_job_id = %s",
                 (job_id,),
             )
         elif row["status"] == "running":

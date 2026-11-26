@@ -75,6 +75,7 @@ class Database:
         read_ward_ids: Collection[uuid.UUID] = (),
         write_ward_ids: Collection[uuid.UUID] = (),
         read_department_ids: Collection[uuid.UUID] = (),
+        write_department_ids: Collection[uuid.UUID] = (),
         read_campus_ids: Collection[uuid.UUID] = (),
         actor_role: str | None = None,
         actor_user_id: uuid.UUID | None = None,
@@ -88,6 +89,7 @@ class Database:
                 "set_config('app.read_ward_ids', %s, true), "
                 "set_config('app.write_ward_ids', %s, true), "
                 "set_config('app.read_department_ids', %s, true), "
+                "set_config('app.write_department_ids', %s, true), "
                 "set_config('app.read_campus_ids', %s, true), "
                 "set_config('app.actor_role', %s, true), "
                 "set_config('app.actor_user_id', %s, true), "
@@ -97,6 +99,7 @@ class Database:
                     ",".join(str(x) for x in read_ward_ids),
                     ",".join(str(x) for x in write_ward_ids),
                     ",".join(str(x) for x in read_department_ids),
+                    ",".join(str(x) for x in write_department_ids),
                     ",".join(str(x) for x in read_campus_ids),
                     "" if actor_role is None else actor_role,
                     "" if actor_user_id is None else str(actor_user_id),
@@ -113,6 +116,7 @@ class Database:
             principal.ward_ids if getattr(principal, "can_write", False) else (),
         )
         read_depts: Collection[uuid.UUID] = getattr(principal, "read_department_ids", ())
+        write_depts: Collection[uuid.UUID] = getattr(principal, "write_department_ids", ())
         read_campuses: Collection[uuid.UUID] = getattr(principal, "read_campus_ids", ())
         staff_id: uuid.UUID | None = getattr(principal, "staff_id", None)
         return self.tx(
@@ -120,6 +124,7 @@ class Database:
             read_ward_ids=read_wards,
             write_ward_ids=write_wards,
             read_department_ids=read_depts,
+            write_department_ids=write_depts,
             read_campus_ids=read_campuses,
             actor_role=principal.role,
             actor_user_id=principal.user_id,
@@ -136,5 +141,23 @@ class Database:
             tenant_id,
             read_ward_ids=(ward_id,),
             write_ward_ids=(ward_id,),
+            actor_role="worker",
+        )
+
+    def tx_for_worker_multi(
+        self,
+        tenant_id: uuid.UUID,
+        ward_ids: Collection[uuid.UUID],
+        *,
+        department_ids: Collection[uuid.UUID] = (),
+    ) -> AbstractContextManager[Conn]:
+        wards = tuple(ward_ids)
+        depts = tuple(department_ids)
+        return self.tx(
+            tenant_id,
+            read_ward_ids=wards,
+            write_ward_ids=wards,
+            read_department_ids=depts,
+            write_department_ids=depts,
             actor_role="worker",
         )

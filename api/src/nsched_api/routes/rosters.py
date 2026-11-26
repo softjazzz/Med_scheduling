@@ -82,7 +82,13 @@ class AssignmentInput(BaseModel):
     date: date
     slot: Literal["primary", "standby", "oncall_tier2", "oncall_tier3"] = "primary"
     shift_code: str = Field(min_length=1, max_length=32)
+    shift_version: int | None = None
     service_scope: ServiceScopeInput | None = None
+    segments: list[dict[str, Any]] | None = None
+    paid_minutes: int | None = None
+    source: str | None = Field(default=None, max_length=32)
+    is_external_support: bool = False
+    home_ward_id: str | None = Field(default=None, max_length=64)
 
 
 class Validate(BaseModel):
@@ -362,8 +368,7 @@ def validate_cells(
         raise ApiError(422, "ROSTER_PAYLOAD_REQUIRED", "必须提供班表格子或安排列表")
     with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
-        if body.base_version:
-            load_version(conn, period_id, body.base_version)
+        base_row = load_version(conn, period_id, body.base_version) if body.base_version else None
         dates = period_dates(period["start_date"], period["end_date"])
         resolved: list[dict[str, Any]] | None = None
         if body.assignments is not None:
@@ -380,6 +385,7 @@ def validate_cells(
                 principal=scope.principal,
                 topology=topology,
                 ward_departments=ward_depts,
+                parent_assignments=base_row["assignments"] if base_row is not None else None,
                 period_start=period["start_date"],
             )
             cells = project_primary_cells(resolved, dates, sorted(staff_codes))
@@ -392,7 +398,12 @@ def validate_cells(
             _check_cells(body.cells, len(dates))
             cells = body.cells
         problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
-    return validation(problem, cells_to_roster(cells, period["start_date"]), assignments=resolved)
+    return validation(
+        problem,
+        cells_to_roster(cells, period["start_date"]),
+        assignments=resolved,
+        ward_id=scope.ward_id,
+    )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/rosters/cell-candidates")
@@ -410,6 +421,9 @@ def cell_candidates(
         dates = period_dates(period["start_date"], period["end_date"])
         resolved: list[dict[str, Any]] | None = None
         if body.assignments is not None:
+            base_row = (
+                load_version(conn, period_id, body.base_version) if body.base_version > 0 else None
+            )
             staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
             shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
             topology = ward_topology(conn, scope.ward_id)
@@ -423,6 +437,7 @@ def cell_candidates(
                 principal=scope.principal,
                 topology=topology,
                 ward_departments=ward_depts,
+                parent_assignments=base_row["assignments"] if base_row is not None else None,
                 period_start=period["start_date"],
             )
             cells = project_primary_cells(resolved, dates, sorted(staff_codes))
@@ -589,7 +604,10 @@ def save_manual_version(
         )
         problem = validated(snap, "请先修正配置")
         checked = validation(
-            problem, cells_to_roster(cells, period["start_date"]), assignments=assignments
+            problem,
+            cells_to_roster(cells, period["start_date"]),
+            assignments=assignments,
+            ward_id=scope.ward_id,
         )
         if unlocked or unlocked_assign:
             audit.record(

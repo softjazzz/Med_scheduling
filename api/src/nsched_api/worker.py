@@ -24,6 +24,7 @@ from nsched_engine.solve import SolveOptions, SolveResult, solve
 from nsched_api.ai.bridge import BridgeClient, FakeBridge, make_bridge
 from nsched_api.ai.gateway import deliver_events
 from nsched_api.db import Database
+from nsched_api.domain.joint_jobs import JOINT_WARD_COLUMNS, write_joint_result
 from nsched_api.jobs import write_result
 from nsched_api.privacy_crypto import PrivacyCipher
 from nsched_api.settings import Settings
@@ -65,6 +66,23 @@ class Worker:
             return None
         return row["job_id"], row["tenant_id"], row["ward_id"]
 
+    def claim_joint(
+        self,
+    ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, tuple[uuid.UUID, ...]] | None:
+        with self.db.tx() as conn:
+            row = conn.execute(
+                "SELECT * FROM claim_joint_solve_job(%s, %s)",
+                (self.worker_id, max(1, self.lease_s)),
+            ).fetchone()
+        if row is None or row["job_id"] is None:
+            return None
+        return (
+            row["job_id"],
+            row["tenant_id"],
+            row["department_id"],
+            tuple(row["ward_ids"] or ()),
+        )
+
     def _renew(self, job_id: uuid.UUID, tenant_id: uuid.UUID, ward_id: uuid.UUID) -> bool:
         """Extend the lease; False when the job is no longer ours."""
         with self.db.tx_for_worker(tenant_id, ward_id) as conn:
@@ -75,19 +93,46 @@ class Worker:
             ).fetchone()
         return row is not None
 
+    def _renew_joint(
+        self,
+        job_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        department_id: uuid.UUID,
+        ward_ids: tuple[uuid.UUID, ...],
+    ) -> bool:
+        with self.db.tx_for_worker_multi(
+            tenant_id, ward_ids, department_ids=(department_id,)
+        ) as conn:
+            row = conn.execute(
+                "UPDATE joint_solve_job SET lease_until = now() + make_interval(secs => %s) "
+                "WHERE id = %s AND worker_id = %s AND status = 'running' RETURNING id",
+                (self.lease_s, job_id, self.worker_id),
+            ).fetchone()
+        return row is not None
+
     # -- processing ------------------------------------------------------------------------
 
     def run_once(self) -> uuid.UUID | None:
         claimed = self.claim()
-        if claimed is None:
-            return None
-        job_id, tenant_id, ward_id = claimed
-        try:
-            self._process(job_id, tenant_id, ward_id)
-        except Exception:
-            log.exception("job %s failed", job_id)
-            self._fail(job_id, tenant_id, ward_id)
-        return job_id
+        if claimed is not None:
+            job_id, tenant_id, ward_id = claimed
+            try:
+                self._process(job_id, tenant_id, ward_id)
+            except Exception:
+                log.exception("job %s failed", job_id)
+                self._fail(job_id, tenant_id, ward_id)
+            return job_id
+
+        claimed_joint = self.claim_joint()
+        if claimed_joint is not None:
+            job_id, tenant_id, department_id, ward_ids = claimed_joint
+            try:
+                self._process_joint(job_id, tenant_id, department_id, ward_ids)
+            except Exception:
+                log.exception("joint job %s failed", job_id)
+                self._fail_joint(job_id, tenant_id, department_id, ward_ids)
+            return job_id
+        return None
 
     def run_forever(self, stop: threading.Event, poll_s: float = 1.0) -> None:
         while not stop.is_set():
@@ -180,6 +225,11 @@ class Worker:
                     "lease_until = NULL WHERE id = %s",
                     (job["id"],),
                 )
+                conn.execute(
+                    "DELETE FROM solve_period_lock "
+                    "WHERE owner_kind = 'single' AND owner_job_id = %s",
+                    (job["id"],),
+                )
                 return
             write_result(
                 conn,
@@ -197,6 +247,138 @@ class Worker:
                 "UPDATE solve_job SET status = 'failed', finished_at = now(), lease_until = NULL, "
                 "error = %s WHERE id = %s AND worker_id = %s AND status = 'running'",
                 (CRASH_MESSAGE, job_id, self.worker_id),
+            )
+            conn.execute(
+                "DELETE FROM solve_period_lock WHERE owner_kind = 'single' AND owner_job_id = %s",
+                (job_id,),
+            )
+
+    def _load_joint(
+        self,
+        job_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        department_id: uuid.UUID,
+        ward_ids: tuple[uuid.UUID, ...],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        with self.db.tx_for_worker_multi(
+            tenant_id, ward_ids, department_ids=(department_id,)
+        ) as conn:
+            job = conn.execute(
+                "SELECT id, department_id, start_date, end_date, problem, options "
+                "FROM joint_solve_job WHERE id = %s",
+                (job_id,),
+            ).fetchone()
+            assert job is not None
+            job_wards = conn.execute(
+                f"SELECT {JOINT_WARD_COLUMNS} FROM joint_solve_job_ward "
+                "WHERE joint_job_id = %s ORDER BY ward_id",
+                (job_id,),
+            ).fetchall()
+        return job, job_wards
+
+    def _process_joint(
+        self,
+        job_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        department_id: uuid.UUID,
+        ward_ids: tuple[uuid.UUID, ...],
+    ) -> None:
+        job, job_wards = self._load_joint(job_id, tenant_id, department_id, ward_ids)
+        parsed = parse_problem(job["problem"])
+        if parsed.problem is None:
+            raise RuntimeError(f"stored joint input does not validate: {parsed.issues[:3]}")
+        problem = parsed.problem
+        options = SolveOptions(
+            time_limit_s=job["options"]["solve_s"],
+            workers=self.cpu_workers,
+            diagnose=True,
+            diagnose_time_limit_s=job["options"]["diagnose_s"],
+        )
+        box: dict[str, Any] = {}
+
+        def target() -> None:
+            try:
+                box["result"] = self.solve_fn(problem, options)
+            except BaseException as exc:
+                box["error"] = exc
+
+        thread = threading.Thread(target=target, name=f"joint-solve-{job_id}", daemon=True)
+        thread.start()
+        while thread.is_alive():
+            thread.join(self.heartbeat_s)
+            if thread.is_alive() and not self._renew_joint(
+                job_id, tenant_id, department_id, ward_ids
+            ):
+                log.warning("joint job %s: lease lost, abandoning", job_id)
+                return
+        if "error" in box:
+            raise box["error"]
+        self._finish_joint(
+            job, job_wards, tenant_id, department_id, ward_ids, problem, box["result"]
+        )
+
+    def _finish_joint(
+        self,
+        job: dict[str, Any],
+        job_wards: list[dict[str, Any]],
+        tenant_id: uuid.UUID,
+        department_id: uuid.UUID,
+        ward_ids: tuple[uuid.UUID, ...],
+        problem: ValidatedProblem,
+        result: SolveResult,
+    ) -> None:
+        with self.db.tx_for_worker_multi(
+            tenant_id, ward_ids, department_ids=(department_id,)
+        ) as conn:
+            current = conn.execute(
+                "SELECT status, worker_id, cancel_requested FROM joint_solve_job WHERE id = %s "
+                "FOR UPDATE",
+                (job["id"],),
+            ).fetchone()
+            if current is None or current["status"] != "running":
+                return
+            if current["worker_id"] != self.worker_id:
+                return
+            if current["cancel_requested"]:
+                conn.execute(
+                    "UPDATE joint_solve_job SET status = 'cancelled', finished_at = now(), "
+                    "lease_until = NULL WHERE id = %s",
+                    (job["id"],),
+                )
+                conn.execute(
+                    "DELETE FROM solve_period_lock "
+                    "WHERE owner_kind = 'joint' AND owner_job_id = %s",
+                    (job["id"],),
+                )
+                return
+            write_joint_result(
+                conn,
+                job=job,
+                job_wards=job_wards,
+                tenant_id=tenant_id,
+                problem=problem,
+                result=result,
+            )
+
+    def _fail_joint(
+        self,
+        job_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        department_id: uuid.UUID,
+        ward_ids: tuple[uuid.UUID, ...],
+    ) -> None:
+        with self.db.tx_for_worker_multi(
+            tenant_id, ward_ids, department_ids=(department_id,)
+        ) as conn:
+            conn.execute(
+                "UPDATE joint_solve_job SET status = 'failed', finished_at = now(), "
+                "lease_until = NULL, error = %s "
+                "WHERE id = %s AND worker_id = %s AND status = 'running'",
+                (CRASH_MESSAGE, job_id, self.worker_id),
+            )
+            conn.execute(
+                "DELETE FROM solve_period_lock WHERE owner_kind = 'joint' AND owner_job_id = %s",
+                (job_id,),
             )
 
 

@@ -31,6 +31,11 @@ UNIQUE_CONSTRAINTS = {
     ),
     "rule_set_version_pkey": ("VERSION_CONFLICT", "规则集已被他人修改，请刷新后重试"),
     "solve_job_one_active": ("JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务"),
+    "solve_period_lock_pkey": ("JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务"),
+    "staff_support_ward_active_uniq": (
+        "SUPPORT_WARD_ALREADY_GRANTED",
+        "该人员已获授权支援目标病区",
+    ),
     "roster_version_period_id_version_key": ("VERSION_CONFLICT", "班表已被他人修改，请刷新后重试"),
     "roster_approval_one_active_per_period": (
         "APPROVAL_ALREADY_ACTIVE",

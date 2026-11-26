@@ -139,7 +139,10 @@ def check_publishable(
 
     problem = validated(build(conn, ward_id, period), "请先修正配置")
     checked = validation(
-        problem, cells_to_roster(cells, period["start_date"]), assignments=assignments
+        problem,
+        cells_to_roster(cells, period["start_date"]),
+        assignments=assignments,
+        ward_id=ward_id,
     )
     if checked["hard_violations"]:
         raise ApiError(

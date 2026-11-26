@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from nsched_api.db import Conn
 from nsched_api.domain.approvals import invalidate_active_approvals
+from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.diagnosis import diagnosis_out
 from nsched_api.domain.issue_text import translate
 from nsched_api.domain.rosters import insert_version, move_head, period_dates, roster_to_cells
@@ -158,6 +159,64 @@ def locked_cells(conn: Conn, period: dict[str, Any]) -> list[dict[str, Any]]:
     return fixed
 
 
+def rotation_matrix_rules(
+    conn: Conn,
+    ward_id: uuid.UUID,
+    rotation_matrix: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Build temporary soft rules for a rotation matrix without mutating ward rule sets."""
+    if not rotation_matrix:
+        return []
+    pattern = [str(c) for c in (rotation_matrix.get("pattern") or [])]
+    if len(pattern) < 2:
+        return []
+    shifts = {s["code"] for s in load_shift_types(conn, ward_id)}
+    missing = [c for c in pattern if c not in shifts]
+    if missing:
+        raise ApiError(
+            422,
+            "PROBLEM_INVALID",
+            "轮班矩阵包含本科室未定义的班种",
+            f"未知班种：{'、'.join(missing)}",
+        )
+    rules: list[dict[str, Any]] = [
+        {
+            "id": "temp-rotation-matrix",
+            "template": "T05",
+            "priority": "low",
+            "business_label": "轮班矩阵铺底（临时软目标）",
+            "params": {
+                "kind": "sequence",
+                "steps": [{"codes": [c]} for c in pattern],
+            },
+        }
+    ]
+    group_mode = str(rotation_matrix.get("group_mode") or "none")
+    if group_mode in ("together", "stagger"):
+        staff = [s["code"] for s in load_staff(conn, ward_id)]
+        if len(staff) >= 2:
+            mid = len(staff) // 2
+            group_a = staff[:mid]
+            group_b = staff[mid:]
+            rules.append(
+                {
+                    "id": "temp-rotation-group",
+                    "template": "T08",
+                    "priority": "low",
+                    "business_label": (
+                        "轮班同组尽量同班" if group_mode == "together" else "轮班同组尽量错开"
+                    ),
+                    "params": {
+                        "staff_a": {"ids": group_a},
+                        "staff_b": {"ids": group_b},
+                        "shifts": {"states": ["work"]},
+                        "mode": "together" if group_mode == "together" else "apart",
+                    },
+                }
+            )
+    return rules
+
+
 def create_job(
     conn: Conn,
     *,
@@ -171,6 +230,7 @@ def create_job(
     baseline: list[dict[str, Any]] | None = None,
     extra_rules: list[dict[str, Any]] | None = None,
     repair: dict[str, Any] | None = None,
+    rotation_matrix: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Snapshot, validate, store input and job (S07 AC-03 .. AC-07). Period row is locked.
 
@@ -192,7 +252,15 @@ def create_job(
         raise ApiError(409, "JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务")
     if fixed is None:
         fixed = locked_cells(conn, period)
-    snap = build(conn, ward_id, period, fixed, baseline=baseline, extra_rules=extra_rules)
+    combined_extra = list(extra_rules or []) + rotation_matrix_rules(conn, ward_id, rotation_matrix)
+    snap = build(
+        conn,
+        ward_id,
+        period,
+        fixed,
+        baseline=baseline,
+        extra_rules=combined_extra or None,
+    )
     input_row = store_input(
         conn,
         tenant_id=tenant_id,
@@ -202,6 +270,18 @@ def create_job(
         detail="请按提示修改规则、人员或请假后再生成",
     )
     input_id = input_row["id"]
+    job_id = uuid7()
+    locked = conn.execute(
+        """
+        INSERT INTO solve_period_lock (period_id, tenant_id, ward_id, owner_kind, owner_job_id)
+        VALUES (%s, %s, %s, 'single', %s)
+        ON CONFLICT (period_id) DO NOTHING
+        RETURNING period_id
+        """,
+        (period["id"], tenant_id, ward_id, job_id),
+    ).fetchone()
+    if locked is None:
+        raise ApiError(409, "JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务")
     options = time_budget(len(snap.problem["staff"]), requested_time_limit)
     row = conn.execute(
         f"""
@@ -210,7 +290,7 @@ def create_job(
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING {JOB_COLUMNS}
         """,
         (
-            uuid7(),
+            job_id,
             tenant_id,
             ward_id,
             period["id"],
@@ -265,6 +345,8 @@ def write_result(
     adopted = False
     is_repair = job.get("kind") == "repair"
     if result.roster is not None and result.status in {"optimal", "feasible", "time_limit"}:
+        # Global ascending lock order: ward -> schedule_period -> solve_period_lock
+        conn.execute("SELECT id FROM ward WHERE id = %s FOR UPDATE", (ward_id,))
         period = conn.execute(
             "SELECT start_date, end_date FROM schedule_period WHERE id = %s FOR UPDATE",
             (job["period_id"],),
@@ -340,5 +422,9 @@ def write_result(
     conn.execute(
         "UPDATE solve_job SET status = 'succeeded', finished_at = now(), lease_until = NULL "
         "WHERE id = %s",
+        (job["id"],),
+    )
+    conn.execute(
+        "DELETE FROM solve_period_lock WHERE owner_kind = 'single' AND owner_job_id = %s",
         (job["id"],),
     )

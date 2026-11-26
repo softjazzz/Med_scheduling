@@ -42,8 +42,8 @@ ALLOWED_SCOPE_LEVELS_BY_SLOT: dict[str, frozenset[str]] = {
 
 VERSION_COLUMNS = (
     "id, period_id, version, source, parent_version, cells, cell_sources, locks, input_id, "
-    "job_id, rule_set_version, config_version, requests_version, hard_violations, publishable, "
-    "note, created_at, change_authorization, assignments, has_multi_assignments"
+    "job_id, joint_job_id, rule_set_version, config_version, requests_version, hard_violations, "
+    "publishable, note, created_at, change_authorization, assignments, has_multi_assignments"
 )
 
 
@@ -95,10 +95,11 @@ def project_primary_cells(
 ) -> Cells:
     """Project primary-slot assignments onto the legacy ``{staff: [code per day]}`` grid."""
     date_index = {d.isoformat(): i for i, d in enumerate(dates)}
-    all_staff = sorted(set(staff_codes) | {str(a["staff"]) for a in assignments})
+    local_staff = {str(a["staff"]) for a in assignments if not a.get("is_external_support")}
+    all_staff = sorted(set(staff_codes) | local_staff)
     cells: Cells = {s: [""] * len(dates) for s in all_staff}
     for item in assignments:
-        if item.get("slot") != "primary":
+        if item.get("slot") != "primary" or item.get("is_external_support"):
             continue
         idx = date_index.get(str(item["date"]))
         if idx is not None:
@@ -241,6 +242,32 @@ def resolve_assignments(
     allowed_dates = {d.isoformat() for d in dates}
     ward_scope = {"level": "ward", "id": str(ward_id)}
     reused = _parent_index(parent_assignments)
+    trusted_float_out: set[tuple[str, str, str, str, str, str]] = set()
+    trusted_ext_support: set[tuple[str, str, str, str, str]] = set()
+    for pitem in parent_assignments or ():
+        if pitem.get("source") != "joint_solve":
+            continue
+        p_staff = str(pitem["staff"])
+        p_date = str(pitem["date"])
+        p_slot = str(pitem["slot"])
+        p_code = str(pitem["shift_code"])
+        if pitem.get("is_external_support"):
+            trusted_ext_support.add(
+                (p_staff, p_date, p_slot, p_code, str(pitem.get("home_ward_id") or ""))
+            )
+        else:
+            p_scope = pitem.get("service_scope")
+            if isinstance(p_scope, Mapping):
+                trusted_float_out.add(
+                    (
+                        p_staff,
+                        p_date,
+                        p_slot,
+                        p_code,
+                        str(p_scope.get("level") or ""),
+                        str(p_scope.get("id") or ""),
+                    )
+                )
     seen_primary: set[tuple[str, str]] = set()
     seen_slot_code: set[tuple[str, str, str, str]] = set()
     errors: list[dict[str, str]] = []
@@ -252,6 +279,20 @@ def resolve_assignments(
         day_raw = raw["date"]
         day_iso = day_raw.isoformat() if isinstance(day_raw, date) else str(day_raw)
         code = str(raw["shift_code"])
+        is_ext = bool(raw.get("is_external_support"))
+        home_ward_id_raw = raw.get("home_ward_id")
+        matched_joint_parent = False
+
+        if is_ext:
+            ext_key = (staff, day_iso, slot, code, str(home_ward_id_raw or ""))
+            if ext_key not in trusted_ext_support:
+                raise ApiError(
+                    403,
+                    "FORBIDDEN_EXTERNAL_SUPPORT",
+                    "不允许手工伪造跨区支援记录",
+                    "跨区支援记录仅可由大科联合排班生成并在原版本基础上沿用",
+                )
+            matched_joint_parent = True
 
         scope_in = raw.get("service_scope")
         if scope_in is None:
@@ -263,6 +304,16 @@ def resolve_assignments(
                     "当前账号没有该病区的排班写权",
                 )
             scope_out = dict(ward_scope)
+        elif (
+            not is_ext
+            and str(scope_in.get("level") or "") == "ward"
+            and str(scope_in.get("id") or "") != str(ward_id)
+            and (staff, day_iso, slot, code, "ward", str(scope_in.get("id") or ""))
+            in trusted_float_out
+        ):
+            # Trusted joint-solve float-out record carried forward verbatim from parent version.
+            scope_out = {"level": "ward", "id": str(scope_in.get("id"))}
+            matched_joint_parent = True
         else:
             level = str(scope_in.get("level") or "")
             raw_scope_id = str(scope_in.get("id") or "")
@@ -331,7 +382,7 @@ def resolve_assignments(
         if slot not in VALID_SLOTS:
             errors.append({"path": f"assignments[{idx}].slot", "message": f"未知岗位 {slot}"})
             continue
-        if staff not in staff_codes:
+        if not is_ext and staff not in staff_codes:
             errors.append(
                 {"path": f"assignments[{idx}].staff", "message": f"人员不在病区中 {staff}"}
             )
@@ -368,20 +419,23 @@ def resolve_assignments(
         seen_slot_code.add(dup_key)
 
         aid = raw.get("assignment_id") or reused.get(dup_key) or str(uuid7())
-        resolved.append(
-            {
-                "assignment_id": str(aid),
-                "staff": staff,
-                "date": day_iso,
-                "slot": slot,
-                "shift_code": code,
-                "shift_version": shift.get("version"),
-                "service_scope": scope_out,
-                "segments": _normalize_segments(effective_shift_segments(shift, effective_date)),
-                "paid_minutes": int(shift.get("paid_minutes", 0)),
-                "source": source,
-            }
-        )
+        entry_out: Assignment = {
+            "assignment_id": str(aid),
+            "staff": staff,
+            "date": day_iso,
+            "slot": slot,
+            "shift_code": code,
+            "shift_version": shift.get("version"),
+            "service_scope": scope_out,
+            "segments": _normalize_segments(effective_shift_segments(shift, effective_date)),
+            "paid_minutes": int(shift.get("paid_minutes", 0)),
+            "source": "joint_solve" if matched_joint_parent else source,
+        }
+        if is_ext:
+            entry_out["is_external_support"] = True
+            if home_ward_id_raw is not None:
+                entry_out["home_ward_id"] = str(home_ward_id_raw)
+        resolved.append(entry_out)
 
     if errors:
         raise ApiError(
@@ -500,6 +554,7 @@ def insert_version(
     input_row: Mapping[str, Any],
     hard_violations: int,
     job_id: uuid.UUID | None = None,
+    joint_job_id: uuid.UUID | None = None,
     parent_version: int | None = None,
     cell_sources: Mapping[str, Any] | None = None,
     locks: list[Any] | None = None,
@@ -520,10 +575,10 @@ def insert_version(
         """
         INSERT INTO roster_version
             (id, tenant_id, ward_id, period_id, version, source, parent_version, cells,
-             cell_sources, locks, input_id, job_id, rule_set_version, config_version,
+             cell_sources, locks, input_id, job_id, joint_job_id, rule_set_version, config_version,
              requests_version, hard_violations, publishable, note, created_by,
              change_authorization, assignments, has_multi_assignments)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
@@ -539,6 +594,7 @@ def insert_version(
             Jsonb(list(locks or [])),
             input_row["id"],
             job_id,
+            joint_job_id,
             input_row["rule_set_version"],
             input_row["config_version"],
             input_row["requests_version"],

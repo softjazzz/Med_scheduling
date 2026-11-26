@@ -74,6 +74,7 @@ _TYPES = [
             DATES,
             MIN_COUNT,
             MAX_COUNT,
+            Field("ward_id", "text", "指定病区", help="多病区联合排班时指定目标病区，单病区不填"),
         ),
         {"shifts": {"codes": []}, "min": 1},
     ),

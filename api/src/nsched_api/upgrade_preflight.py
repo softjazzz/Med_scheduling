@@ -26,9 +26,21 @@ from nsched_api.privacy_maintenance import (
 from nsched_api.settings import parse_privacy_keys
 
 SCHEMA = "nsched-upgrade-preflight/v1"
-HEAD_REVISION = "0016"
+HEAD_REVISION = "0017"
 REVISIONS = frozenset(
-    {"0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", HEAD_REVISION}
+    {
+        "0007",
+        "0008",
+        "0009",
+        "0010",
+        "0011",
+        "0012",
+        "0013",
+        "0014",
+        "0015",
+        "0016",
+        HEAD_REVISION,
+    }
 )
 
 
@@ -115,6 +127,15 @@ def main(argv: list[str] | None = None) -> int:
             active_jobs = _count(
                 conn, "SELECT count(*) AS n FROM solve_job WHERE status IN ('queued', 'running')"
             )
+            has_joint_table = conn.execute(
+                "SELECT to_regclass('public.joint_solve_job') IS NOT NULL AS present"
+            ).fetchone()
+            if has_joint_table and has_joint_table["present"]:
+                active_jobs += _count(
+                    conn,
+                    "SELECT count(*) AS n FROM joint_solve_job "
+                    "WHERE status IN ('queued', 'running')",
+                )
             if active_jobs:
                 blockers.append("PREFLIGHT_JOBS_ACTIVE")
             privacy_checked = False
