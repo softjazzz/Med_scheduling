@@ -1,0 +1,100 @@
+// S34 T5 / AC-02: Printable monthly roster (#/print-monthly/<wardId>/<month>).
+
+import { Button, Result, Spin } from "antd";
+import { useEffect } from "react";
+
+import { api } from "../api/client";
+import type { MonthlyRosterResponse, ShiftType } from "../api/types";
+import { useSession } from "../context";
+import { dayLabel } from "../labels";
+import { useLoad } from "../useLoad";
+
+export function PrintMonthlyView({ wardId, month }: { wardId: string; month: string }) {
+  const session = useSession();
+  const isNurse = session.me.role === "nurse";
+  const ward = session.me.wards.find((w) => w.id === wardId);
+  const get = <T,>(path: string) => (ward ? api.get<T>(`/wards/${ward.id}${path}`) : new Promise<T>(() => undefined));
+  const monthlyQ = useLoad(
+    () => get<MonthlyRosterResponse>(`/rosters/monthly?month=${encodeURIComponent(month)}`),
+    [ward?.id, month],
+  );
+  const shiftsQ = useLoad(() => get<ShiftType[]>("/shift-types"), [ward?.id]);
+
+  const ready = Boolean(ward && monthlyQ.data && shiftsQ.data);
+  const data = monthlyQ.data;
+  const hasViolations = !isNurse && Boolean(data?.periods.some((p) => (p.hard_violations ?? 0) > 0));
+  const draft = !isNurse && Boolean(data?.has_draft_weeks || hasViolations);
+
+  useEffect(() => {
+    if (ready && ward) {
+      document.title = `${ward.name} ${month} 月度排班表（${draft ? "草案" : "已发布"}）`;
+    }
+  }, [ready, ward, month, draft]);
+
+  if (!ward) return <Result status="403" title="没有这个科室的访问权限" />;
+  if (!ready || !data) return <Spin fullscreen />;
+
+  const names = new Map(data.staff.map((s) => [s.code, s.name]));
+  const colors = new Map((shiftsQ.data ?? []).map((s) => [s.code, s.color]));
+  const holidays = new Set(data.holidays);
+
+  return (
+    <div className="print-view" data-testid="print-monthly-view">
+      {draft && (
+        <div className="watermark" aria-hidden>
+          草案
+        </div>
+      )}
+      <div className="print-actions">
+        <Button type="primary" onClick={() => window.print()}>
+          打印
+        </Button>
+      </div>
+      <h2>
+        {data.ward_name} {data.month} 月度排班表
+        <span className="draft-note">{draft ? "（草案：含未发布周或违规）" : "（已发布）"}</span>
+      </h2>
+      <table className="print-table">
+        <thead>
+          <tr>
+            <th>姓名</th>
+            {data.dates.map((d) => {
+              const l = dayLabel(d);
+              return (
+                <th key={d} className={l.weekend || holidays.has(d) ? "weekend" : ""}>
+                  {Number(d.slice(-2))}
+                  <br />
+                  {holidays.has(d) ? "节" : l.weekday}
+                </th>
+              );
+            })}
+            <th>上班</th>
+            <th>夜班</th>
+            <th>工时(h)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.keys(data.cells)
+            .sort()
+            .map((code) => {
+              const sum = data.staff_summary[code];
+              const mins = isNurse ? (sum?.scheduled_minutes ?? 0) : (sum?.paid_minutes ?? 0);
+              return (
+                <tr key={code}>
+                  <td className="print-name">{names.get(code) ?? code}</td>
+                  {(data.cells[code] ?? []).map((v, i) => (
+                    <td key={i} style={{ background: colors.get(v) }}>
+                      {v}
+                    </td>
+                  ))}
+                  <td>{sum?.work_days ?? 0}</td>
+                  <td>{sum?.nights ?? 0}</td>
+                  <td>{(mins / 60).toFixed(1)}</td>
+                </tr>
+              );
+            })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

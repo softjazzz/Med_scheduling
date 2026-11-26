@@ -7,11 +7,13 @@ import type {
   AssignmentInputPayload,
   AssignmentSlot,
   Cells,
+  ConflictStrategy,
   Lock,
   OncallEntry,
   OncallSlot,
   RosterVersion,
   ServiceScope,
+  ShiftType,
 } from "../api/types";
 
 interface Snapshot {
@@ -163,6 +165,85 @@ export function setCell(d: Draft, staff: string, index: number, value: string): 
   next[index] = value;
   const snap: Snapshot = { cells: { ...d.cells, [staff]: next }, oncall: d.oncall, locks: d.lockKeys };
   return make(d.saved, snap, d.dates, [...d.past, current(d)], []);
+}
+
+export interface BatchApplyOutcome {
+  draft: Draft;
+  applied: number;
+  skippedLocked: number;
+  skippedFilled: number;
+}
+
+/**
+ * S34 T4: single-step undoable batch primary-slot edit with 3 orthogonal conflict strategies.
+ * Matches server-side `domain/batch_ops.py::_can_apply_primary` semantics and preserves non-primary oncall.
+ */
+export function applyBatchCells(
+  d: Draft,
+  targets: readonly { staff: string; index: number }[],
+  action: "fill" | "clear",
+  shiftCode: string,
+  strategy: ConflictStrategy,
+  shifts: ReadonlyMap<string, ShiftType>,
+): BatchApplyOutcome {
+  const desired = action === "fill" ? shiftCode : "";
+  const seen = new Set<string>();
+  const nextCells: Cells = { ...d.cells };
+  const clonedRows = new Set<string>();
+  let applied = 0;
+  let skippedLocked = 0;
+  let skippedFilled = 0;
+
+  for (const t of targets) {
+    const row = nextCells[t.staff];
+    const date = d.dates[t.index];
+    if (!row || date === undefined) continue;
+    const cellKey = key(t.staff, date);
+    if (seen.has(cellKey)) continue;
+    seen.add(cellKey);
+
+    if (d.lockKeys.has(cellKey)) {
+      skippedLocked += 1;
+      continue;
+    }
+
+    const cur = row[t.index] ?? "";
+    const hasNonPrimary = (d.oncall[cellKey]?.length ?? 0) > 0;
+    let canApply = true;
+    if (strategy === "skip_filled") {
+      if (hasNonPrimary || (cur !== "" && shifts.get(cur)?.state === "work")) {
+        canApply = false;
+      }
+    } else if (strategy === "empty_only") {
+      if (action === "clear" || cur !== "" || hasNonPrimary) {
+        canApply = false;
+      }
+    }
+
+    if (!canApply) {
+      skippedFilled += 1;
+      continue;
+    }
+    if (cur === desired) continue;
+
+    if (!clonedRows.has(t.staff)) {
+      nextCells[t.staff] = [...row];
+      clonedRows.add(t.staff);
+    }
+    nextCells[t.staff]![t.index] = desired;
+    applied += 1;
+  }
+
+  if (applied === 0) {
+    return { draft: d, applied: 0, skippedLocked, skippedFilled };
+  }
+  const snap: Snapshot = { cells: nextCells, oncall: d.oncall, locks: d.lockKeys };
+  return {
+    draft: make(d.saved, snap, d.dates, [...d.past, current(d)], []),
+    applied,
+    skippedLocked,
+    skippedFilled,
+  };
 }
 
 export function setCellOncall(

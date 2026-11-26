@@ -1232,3 +1232,159 @@ body {
     font-size: 12px;
   }
 }
+
+
+/* -- S34 (4A): Batch edit, swimlane, appearance, monthly & department dashboard -- */
+
+.workbench-view-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.batch-action-bar {
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px solid #91caff;
+  background: #f0f7ff;
+}
+
+.grid-cell.batch-selected {
+  outline: 2px solid #2f6bff;
+  outline-offset: -2px;
+  background: #e6f0ff !important;
+  z-index: 1;
+}
+
+.grid-cell[data-group-sync="same"] {
+  box-shadow: inset 0 -3px 0 #52c41a;
+}
+
+.grid-cell[data-group-sync="stagger"] {
+  box-shadow: inset 0 -3px 0 #faad14;
+}
+
+.grid-compact .shift-pill {
+  height: 22px;
+}
+
+.staff-group-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: #eef4ff;
+  color: #2f6bff;
+  white-space: nowrap;
+}
+
+.swimlane-scroll,
+.monthly-grid-scroll {
+  overflow: auto;
+  max-width: 100%;
+  max-height: min(56vh, 560px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.swimlane-table,
+.monthly-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.swimlane-table th,
+.swimlane-table td,
+.monthly-table th,
+.monthly-table td {
+  border: 1px solid #f0f0f0;
+  padding: 6px;
+  text-align: center;
+  vertical-align: top;
+}
+
+.swimlane-table thead th,
+.monthly-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f7faff;
+  white-space: nowrap;
+}
+
+.swimlane-head-lane,
+.swimlane-lane-name,
+.monthly-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #f7faff;
+  text-align: left !important;
+  white-space: nowrap;
+  min-width: 110px;
+}
+
+.swimlane-table thead .swimlane-head-lane,
+.monthly-table thead .monthly-sticky-col {
+  z-index: 3;
+}
+
+.swimlane-lane-name {
+  background: #fff;
+  font-weight: 500;
+}
+
+.swimlane-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.swimlane-weekend {
+  background: var(--weekend) !important;
+}
+
+.monthly-draft-col {
+  box-shadow: inset 0 -2px 0 #faad14;
+}
+
+.swimlane-cell {
+  min-width: 88px;
+}
+
+.swimlane-cell-head {
+  margin-bottom: 4px;
+}
+
+.swimlane-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+}
+
+.swimlane-member-pill {
+  border: 1px solid rgba(14, 22, 48, 0.12);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  color: #0e1630;
+  white-space: nowrap;
+}
+
+.swimlane-member-pill:hover {
+  border-color: #2f6bff;
+}
+
+.s34-dashboard .ant-card {
+  border-radius: 16px;
+}

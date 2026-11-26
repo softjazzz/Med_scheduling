@@ -4,6 +4,7 @@ import {
   AuditOutlined,
   CheckOutlined,
   CloseOutlined,
+  CopyOutlined,
   DownloadOutlined,
   PlusOutlined,
   PrinterOutlined,
@@ -21,6 +22,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, download } from "../api/client";
 import type {
   ApprovalRecord,
+  ConflictStrategy,
+  CopyFromWeekResponse,
   Diff,
   Explanation,
   Job,
@@ -36,16 +39,30 @@ import type {
   WorkflowStatus,
 } from "../api/types";
 import { AbsenceWorkbench } from "../components/AbsenceWorkbench";
+import {
+  type CardAppearance,
+  computeGroupSyncMap,
+  extractNursingGroup,
+  loadAppearance,
+  saveAppearance,
+  sortRowsByGroup,
+} from "../components/appearance";
 import { ApprovalPanel } from "../components/ApprovalPanel";
+import { BatchActionBar } from "../components/BatchActionBar";
+import { CardAppearancePopover } from "../components/CardAppearancePopover";
 import { CellPopover } from "../components/CellPopover";
+import { CrossWeekCopyModal } from "../components/CrossWeekCopyModal";
 import { InsightTabs } from "../components/InsightTabs";
+import { MonthlyRosterView } from "../components/MonthlyRosterView";
 import { type NewPeriod, PeriodModal } from "../components/PeriodModal";
 import { JobProgress, JobResult } from "../components/ResultPanel";
-import { type GridRow, RosterGrid } from "../components/RosterGrid";
+import { type BatchRange, type GridRow, RosterGrid } from "../components/RosterGrid";
 import { SmartSolveDrawer } from "../components/SmartSolveDrawer";
+import { SwimlaneGrid } from "../components/SwimlaneGrid";
 import { useSession, wardPath } from "../context";
 import { VERSION_SOURCE_TEXT, WORKFLOW_STATUS_TEXT } from "../labels";
 import {
+  applyBatchCells,
   buildRosterPayload,
   canRedo,
   canUndo,
@@ -62,6 +79,8 @@ import {
 import { errorText, useLoad } from "../useLoad";
 
 type Mode = "edit" | "lock" | "inspect";
+type ViewMode = "staff" | "swimlane" | "monthly";
+type SortMode = "code" | "group";
 const VALIDATE_DELAY_MS = 150;
 const POLL_MS = 1000;
 
@@ -127,7 +146,35 @@ export function Workbench() {
   const [saving, setSaving] = useState(false);
   const [absenceDirty, setAbsenceDirty] = useState(false);
 
+  // S34 T4/T5 states: batch selection, cross-week copy, view/sort mode, card appearance
+  const [batchRange, setBatchRange] = useState<BatchRange | null>(null);
+  const [batchShiftCode, setBatchShiftCode] = useState<string>("");
+  const [batchStrategy, setBatchStrategy] = useState<ConflictStrategy>("override");
+  const [lastBatchSkippedLocked, setLastBatchSkippedLocked] = useState(0);
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [lastCopyUndo, setLastCopyUndo] = useState<{
+    periodId: string;
+    version: number;
+    previousVersion: number;
+    appliedCount: number;
+  } | null>(null);
+  const [undoingCopy, setUndoingCopy] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>("staff");
+  const [sortMode, setSortMode] = useState<SortMode>("code");
+  const [appearance, setAppearance] = useState<CardAppearance>(() => loadAppearance());
+
+  const updateAppearance = useCallback((next: CardAppearance) => {
+    setAppearance(next);
+    saveAppearance(next);
+  }, []);
+
   const shifts = useMemo(() => new Map((shiftsQ.data ?? []).map((s) => [s.code, s])), [shiftsQ.data]);
+  useEffect(() => {
+    if (!batchShiftCode && shiftsQ.data && shiftsQ.data.length > 0) {
+      const firstActive = shiftsQ.data.find((s) => !s.archived && s.state === "work") ?? shiftsQ.data.find((s) => !s.archived);
+      if (firstActive) setBatchShiftCode(firstActive.code);
+    }
+  }, [batchShiftCode, shiftsQ.data]);
   // Active staff missing from a version (e.g. added after it was generated) get empty rows,
   // so the server's "no shift assigned" marks are visible and can be fixed.
   const activeCodes = useMemo(
@@ -187,6 +234,8 @@ export function Workbench() {
     setDiff(null);
     setExplanation(null);
     setSelected(null);
+    setBatchRange(null);
+    setLastBatchSkippedLocked(0);
     setQuality(null);
     api
       .get<RosterVersion>(`${pbase}/rosters/${viewing}`)
@@ -627,13 +676,199 @@ export function Workbench() {
   const rows: GridRow[] = useMemo(() => {
     if (!roster) return [];
     const byCode = new Map((staffQ.data ?? []).map((s) => [s.code, s]));
-    return Object.keys(draft?.cells ?? roster.cells)
+    const baseRows: GridRow[] = Object.keys(draft?.cells ?? roster.cells)
       .sort()
       .map((code) => {
         const s = byCode.get(code);
-        return { code, name: s?.name ?? code, level: s?.labels?.find((l) => /^N\d$/.test(l)) ?? "" };
+        return {
+          code,
+          name: s?.name ?? code,
+          level: s?.labels?.find((l) => /^N\d$/.test(l)) ?? "",
+          group: extractNursingGroup(s?.labels),
+        };
       });
-  }, [roster, draft?.cells, staffQ.data]);
+    return sortMode === "group" ? sortRowsByGroup(baseRows) : baseRows;
+  }, [roster, draft?.cells, staffQ.data, sortMode]);
+
+  const groupSyncMap = useMemo(
+    () => (sortMode === "group" && roster && draft ? computeGroupSyncMap(rows, roster.dates, draft.cells) : undefined),
+    [sortMode, roster, draft, rows],
+  );
+
+  const isPublished = period?.published_version !== null && period?.published_version !== undefined;
+
+  const batchTargets = useMemo(() => {
+    if (!batchRange) return [];
+    const out: { staff: string; index: number }[] = [];
+    for (let r = batchRange.r0; r <= batchRange.r1; r += 1) {
+      const row = rows[r];
+      if (!row) continue;
+      for (let c = batchRange.c0; c <= batchRange.c1; c += 1) {
+        out.push({ staff: row.code, index: c });
+      }
+    }
+    return out;
+  }, [batchRange, rows]);
+
+  const runBatchAction = useCallback(
+    (action: "fill" | "clear") => {
+      if (!draft || !editable || isPublished || batchTargets.length === 0) return;
+      if (action === "fill" && !batchShiftCode) return;
+      const outcome = applyBatchCells(draft, batchTargets, action, batchShiftCode, batchStrategy, shifts);
+      setLastBatchSkippedLocked(outcome.skippedLocked);
+      if (outcome.applied > 0) {
+        setDraft(outcome.draft);
+        const skippedNote = outcome.skippedLocked > 0 ? `（跳过 ${outcome.skippedLocked} 个锁定格）` : "";
+        message.success(`已批量${action === "fill" ? "填班" : "清除"} ${outcome.applied} 格${skippedNote}`);
+      } else if (outcome.skippedLocked > 0) {
+        message.info(`所选格子均受锁定保护，已跳过 ${outcome.skippedLocked} 格`);
+      } else {
+        message.info("按当前策略无可变更的格子");
+      }
+    },
+    [draft, editable, isPublished, batchTargets, batchShiftCode, batchStrategy, shifts, message],
+  );
+
+  const handleShiftDragCopy = useCallback(
+    (origin: { rowIndex: number; colIndex: number }, range: BatchRange) => {
+      if (!draft || !editable) return;
+      if (isPublished) {
+        message.warning("已发布周期禁止批量快捷修改，请单击格子填写解锁理由");
+        return;
+      }
+      const originRow = rows[origin.rowIndex];
+      if (!originRow) return;
+      const srcCode = draft.cells[originRow.code]?.[origin.colIndex] ?? "";
+      const targets: { staff: string; index: number }[] = [];
+      for (let r = range.r0; r <= range.r1; r += 1) {
+        const row = rows[r];
+        if (!row) continue;
+        for (let c = range.c0; c <= range.c1; c += 1) {
+          targets.push({ staff: row.code, index: c });
+        }
+      }
+      const outcome = applyBatchCells(
+        draft,
+        targets,
+        srcCode ? "fill" : "clear",
+        srcCode,
+        "override",
+        shifts,
+      );
+      setLastBatchSkippedLocked(outcome.skippedLocked);
+      if (outcome.applied > 0) {
+        setDraft(outcome.draft);
+        message.success(`已快捷复制 ${outcome.applied} 格${outcome.skippedLocked ? `（跳过 ${outcome.skippedLocked} 个锁定格）` : ""}`);
+      }
+    },
+    [draft, editable, isPublished, rows, shifts, message],
+  );
+
+  const handleAltClearCell = useCallback(
+    (code: string, index: number) => {
+      if (!draft || !editable) return;
+      if (isPublished) {
+        message.warning("已发布周期禁止批量快捷修改，请单击格子填写解锁理由");
+        return;
+      }
+      if (isLocked(draft, code, index)) {
+        message.info("这个格子已锁定，先解除锁定才能修改");
+        return;
+      }
+      setDraft((d) => (d ? setCell(d, code, index, "") : d));
+    },
+    [draft, editable, isPublished, message],
+  );
+
+  const undoLastCrossWeekCopy = useCallback(async () => {
+    if (!lastCopyUndo || !pbase || !period || lastCopyUndo.periodId !== period.id) return;
+    setUndoingCopy(true);
+    try {
+      if (lastCopyUndo.previousVersion > 0) {
+        await api.post(`${pbase}/rosters/${lastCopyUndo.previousVersion}/adopt`, {
+          expected_version: period.roster_version,
+        });
+        message.success(`已撤销跨周复制，恢复为第 ${lastCopyUndo.previousVersion} 版`);
+        await periodsQ.reload();
+        await loadVersions();
+        setViewing(lastCopyUndo.previousVersion);
+      } else {
+        // previous_version == 0: write a new empty version (never call adopt(0), constitution §3.3)
+        const emptyCells: Record<string, string[]> = {};
+        const dateLen = period.days;
+        for (const code of activeCodes) {
+          emptyCells[code] = Array.from({ length: dateLen }, () => "");
+        }
+        const cleared = await api.post<{ version: number }>(`${pbase}/rosters`, {
+          expected_version: period.roster_version,
+          cells: emptyCells,
+          assignments: [],
+          locks: [],
+          note: "撤销首次跨周复制",
+        });
+        message.success(`已撤销跨周复制并清空为第 ${cleared.version} 版`);
+        await periodsQ.reload();
+        await loadVersions();
+        setViewing(cleared.version);
+      }
+      setLastCopyUndo(null);
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setUndoingCopy(false);
+    }
+  }, [lastCopyUndo, pbase, period, activeCodes, periodsQ, loadVersions, setViewing, message]);
+
+  // S34 T4 keyboard shortcuts: Escape clears selection, L toggles lock, Ctrl/Cmd+Z/Y undo/redo
+  useEffect(() => {
+    if (!rosterReady || viewMode !== "staff") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "Escape") {
+        setBatchRange(null);
+        setEditor(null);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey && editable) {
+          e.preventDefault();
+          setDraft((d) => (d && canUndo(d) ? undo(d) : d));
+          return;
+        }
+        if ((k === "y" || (k === "z" && e.shiftKey)) && editable) {
+          e.preventDefault();
+          setDraft((d) => (d && canRedo(d) ? redo(d) : d));
+          return;
+        }
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "l" && editable) {
+        if (batchTargets.length > 0) {
+          e.preventDefault();
+          setDraft((d) => {
+            if (!d) return d;
+            let next = d;
+            for (const t of batchTargets) next = toggleLock(next, t.staff, t.index);
+            return next;
+          });
+        } else if (selected) {
+          e.preventDefault();
+          setDraft((d) => (d ? toggleLock(d, selected.code, selected.index) : d));
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [rosterReady, viewMode, editable, batchTargets, selected]);
   const changed = useMemo(
     () => new Set(draft ? changedCells(draft).map((c) => `${c.staff}|${c.index}`) : []),
     [draft],
@@ -795,6 +1030,18 @@ export function Workbench() {
               </Button>
             </Tooltip>
           )}
+          {canWrite && !isNurse && period && (
+            <Tooltip title={period.published_version ? "已发布的周期不能跨周复制；请使用缺岗修复、换班或单格解锁" : undefined}>
+              <Button
+                icon={<CopyOutlined />}
+                data-testid="cross-week-copy-trigger"
+                onClick={() => setCopyModalOpen(true)}
+                disabled={!!active || period.published_version !== null}
+              >
+                跨周复制
+              </Button>
+            </Tooltip>
+          )}
           {canWrite && period && period.published_version !== null && rosterReady && (
             <AbsenceWorkbench
               key={period.id}
@@ -896,16 +1143,87 @@ export function Workbench() {
 
         <PeriodModal open={periodModal} onCancel={() => setPeriodModal(false)} onCreate={createPeriod} />
 
-        {!period && (
+        {period && (
+          <div className="workbench-view-bar" data-testid="workbench-view-bar">
+            <Space wrap size="small" align="center">
+              <Segmented
+                size="small"
+                aria-label="班表视图"
+                data-testid="view-mode-switch"
+                value={viewMode}
+                onChange={(v) => {
+                  setViewMode(v as ViewMode);
+                  setBatchRange(null);
+                  setEditor(null);
+                }}
+                options={[
+                  { value: "staff", label: "按人员" },
+                  { value: "swimlane", label: "按岗位泳道" },
+                  { value: "monthly", label: "月汇总" },
+                ]}
+              />
+              {viewMode === "staff" && (
+                <>
+                  <Segmented
+                    size="small"
+                    aria-label="人员排序"
+                    data-testid="sort-mode-switch"
+                    value={sortMode}
+                    onChange={(v) => setSortMode(v as SortMode)}
+                    options={[
+                      { value: "code", label: "按代号" },
+                      { value: "group", label: "按护理分组" },
+                    ]}
+                  />
+                  <CardAppearancePopover value={appearance} onChange={updateAppearance} />
+                </>
+              )}
+            </Space>
+          </div>
+        )}
+
+        {lastCopyUndo && period && lastCopyUndo.periodId === period.id && (
+          <Alert
+            type="success"
+            showIcon
+            closable
+            onClose={() => setLastCopyUndo(null)}
+            className="mb"
+            data-testid="cross-week-copy-undo-banner"
+            title={`跨周复制已完成：写入 ${lastCopyUndo.appliedCount} 格，生成第 ${lastCopyUndo.version} 版`}
+            action={
+              <Button
+                size="small"
+                loading={undoingCopy}
+                data-testid="undo-cross-week-copy"
+                onClick={() => void undoLastCrossWeekCopy()}
+              >
+                撤销本次复制
+              </Button>
+            }
+          />
+        )}
+
+        {viewMode === "monthly" && period && (
+          <MonthlyRosterView
+            wardId={session.ward.id}
+            initialMonth={period.start_date.slice(0, 7)}
+            isNurse={isNurse}
+            shifts={shifts}
+            onError={(text) => message.error(text)}
+          />
+        )}
+
+        {viewMode !== "monthly" && !period && (
           <Empty description={canWrite ? "还没有排班周期，请先新建周期" : "还没有排班周期"} />
         )}
-        {job && active && (
+        {viewMode !== "monthly" && job && active && (
           <JobProgress
             job={job}
             onCancel={canWrite ? () => void api.post<Job>(`${base}/solve-jobs/${job.id}/cancel`, {}).then(setJob) : undefined}
           />
         )}
-        {job && !active && (
+        {viewMode !== "monthly" && job && !active && (
           <JobResult
             job={job}
             names={names}
@@ -917,14 +1235,14 @@ export function Workbench() {
             }
           />
         )}
-        {period && viewing === null && !active && (
+        {viewMode !== "monthly" && period && viewing === null && !active && (
           <Empty description={canWrite ? "这个周期还没有班表，点击“生成班表”" : "这个周期还没有班表"} />
         )}
 
-        {period && viewing !== null && !rosterReady && (
+        {viewMode !== "monthly" && period && viewing !== null && !rosterReady && (
           <div role="status" className="mb"><Spin size="small" /> 正在加载第 {viewing} 版班表…</div>
         )}
-        {rosterReady && roster && draft && viewed && (
+        {viewMode !== "monthly" && rosterReady && roster && draft && viewed && (
           <>
             {viewed.stale && (
               <Alert
@@ -946,24 +1264,68 @@ export function Workbench() {
               <span className="legend-item"><i className="legend-changed" />未保存</span>
               <span className="legend-item"><i className="legend-manual" />手工修改</span>
             </div>
-            <RosterGrid
-              rows={rows}
-              dates={roster.dates}
-              holidays={holidays}
-              cells={draft.cells}
-              oncallByCell={draft.oncall}
-              shifts={shifts}
-              cellMarks={validation?.cell_marks ?? {}}
-              dayMarks={validation?.day_marks ?? {}}
-              isLocked={lockedFn}
-              changed={changed}
-              diff={diffKeys}
-              manual={manual}
-              selected={selected}
-              validation={validation}
-              pending={validating}
-              onCellClick={onCellClick}
-            />
+            {viewMode === "staff" && (
+              <>
+                <BatchActionBar
+                  selectedCount={batchTargets.length}
+                  shifts={shiftsQ.data ?? []}
+                  shiftCode={batchShiftCode}
+                  onShiftCodeChange={setBatchShiftCode}
+                  strategy={batchStrategy}
+                  onStrategyChange={setBatchStrategy}
+                  published={isPublished}
+                  editable={editable}
+                  canUndo={canUndo(draft)}
+                  canRedo={canRedo(draft)}
+                  lastSkippedLocked={lastBatchSkippedLocked}
+                  onFill={() => runBatchAction("fill")}
+                  onClear={() => runBatchAction("clear")}
+                  onUndo={() => setDraft((d) => (d ? undo(d) : d))}
+                  onRedo={() => setDraft((d) => (d ? redo(d) : d))}
+                  onCancelSelection={() => {
+                    setBatchRange(null);
+                    setLastBatchSkippedLocked(0);
+                  }}
+                />
+                <RosterGrid
+                  rows={rows}
+                  dates={roster.dates}
+                  holidays={holidays}
+                  cells={draft.cells}
+                  oncallByCell={draft.oncall}
+                  shifts={shifts}
+                  cellMarks={validation?.cell_marks ?? {}}
+                  dayMarks={validation?.day_marks ?? {}}
+                  isLocked={lockedFn}
+                  changed={changed}
+                  diff={diffKeys}
+                  manual={manual}
+                  selected={selected}
+                  validation={validation}
+                  pending={validating}
+                  onCellClick={onCellClick}
+                  batchRange={batchRange}
+                  onBatchRangeChange={setBatchRange}
+                  onShiftDragCopy={handleShiftDragCopy}
+                  onAltClearCell={handleAltClearCell}
+                  density={appearance.density}
+                  showHours={appearance.showHours}
+                  showGroupBadge={appearance.showGroupBadge}
+                  groupSyncMap={groupSyncMap}
+                />
+              </>
+            )}
+            {viewMode === "swimlane" && (
+              <SwimlaneGrid
+                rows={rows}
+                dates={roster.dates}
+                holidays={holidays}
+                cells={draft.cells}
+                oncallByCell={draft.oncall}
+                shifts={shifts}
+                onMemberClick={onCellClick}
+              />
+            )}
             <div className="toolbar grid-tools">
               <span className="roster-count">{rows.length} 名护士</span>
               <Segmented
@@ -1068,6 +1430,43 @@ export function Workbench() {
                 if (leave) session.selectWard(targetWardId, targetPeriodId);
               });
             }
+          }}
+        />
+      )}
+
+      {canWrite && !isNurse && (
+        <CrossWeekCopyModal
+          open={copyModalOpen}
+          onClose={() => setCopyModalOpen(false)}
+          wardId={session.ward.id}
+          wards={session.me.wards}
+          role={role}
+          crossWardCopyIds={session.me.scopes?.cross_ward_copy_ward_ids ?? []}
+          targetPeriod={period}
+          currentWardPeriods={periods}
+          onCopied={(res: CopyFromWeekResponse) => {
+            if (res.no_op || res.version === null) {
+              message.info("按当前策略无可复制的变更格");
+              return;
+            }
+            if (res.hard_violations && res.hard_violations > 0) {
+              message.warning(`已跨周复制 ${res.applied_count} 格（第 ${res.version} 版），存在 ${res.hard_violations} 处硬违规`);
+            } else {
+              message.success(`已跨周复制 ${res.applied_count} 格，生成第 ${res.version} 版`);
+            }
+            if (period) {
+              setLastCopyUndo({
+                periodId: period.id,
+                version: res.version,
+                previousVersion: res.previous_version,
+                appliedCount: res.applied_count,
+              });
+            }
+            void (async () => {
+              await reloadPeriods();
+              await loadVersions();
+              if (res.version !== null) setViewing(res.version);
+            })();
           }}
         />
       )}

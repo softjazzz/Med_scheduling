@@ -749,3 +749,199 @@ export interface SupportWardGrant {
   created_at: string;
   revoked_at: string | null;
 }
+
+// -- S34 (4A): Batch edit, cross-week copy, monthly view & department dashboard --
+
+export type ConflictStrategy = "override" | "skip_filled" | "empty_only";
+
+export interface BatchEditResponse {
+  dry_run: boolean;
+  no_op: boolean;
+  version: number | null;
+  applied_count: number;
+  skipped_locked_count: number;
+  skipped_filled_count: number;
+  unchanged_count: number;
+  skipped_locked: { staff: string; date: string }[];
+  hard_violations?: number;
+  publishable?: boolean;
+}
+
+export interface CopyFromWeekResponse {
+  dry_run: boolean;
+  no_op: boolean;
+  version: number | null;
+  previous_version: number;
+  source_period_id: string;
+  source_ward_id: string;
+  source_version: number;
+  cross_month: boolean;
+  source_months: string[];
+  target_months: string[];
+  affected_count: number;
+  applied_count: number;
+  skipped_locked_count: number;
+  skipped_filled_count: number;
+  skipped_unmatched_staff_count: number;
+  skipped_unknown_shift_count: number;
+  skipped_forbidden_scope_count: number;
+  unchanged_count: number;
+  skipped_locked: { staff: string; date: string }[];
+  hard_violations?: number;
+  publishable?: boolean;
+}
+
+export interface MonthlyPeriodSummary {
+  id: string;
+  start_date: string;
+  end_date: string;
+  origin?: string;
+  version: number;
+  published_version?: number | null;
+  published: boolean;
+  is_draft?: boolean;
+  hard_violations?: number;
+  note?: string | null;
+  workflow_status?: WorkflowStatus;
+  active_approval?: { id: string; status: string; roster_version: number } | null;
+  week1_dependency_stale?: boolean;
+}
+
+export interface MonthlyStaffSummaryEntry {
+  work_days: number;
+  rest_days: number;
+  nights: number;
+  weekends: number;
+  holidays: number;
+  paid_minutes?: number;
+  scheduled_minutes?: number;
+  shift_counts: Record<string, number>;
+}
+
+export interface MonthlyRosterResponse {
+  ward_id: string;
+  ward_name: string;
+  month: string;
+  dates: string[];
+  holidays: string[];
+  has_draft_weeks: boolean;
+  periods: MonthlyPeriodSummary[];
+  day_sources: Record<string, { period_id: string; version: number; published: boolean; is_draft: boolean }>;
+  staff: { code: string; name: string; labels: string[]; pools: string[] }[];
+  cells: Cells;
+  assignments: Assignment[];
+  staff_summary: Record<string, MonthlyStaffSummaryEntry>;
+  day_counts: Record<string, Record<string, number>>;
+}
+
+export type ProgressStatus = "draft" | "pending_approval" | "published";
+export type CompletionRule = "published_only" | "approved_or_published";
+
+export interface ProgressSummary {
+  total_wards: number;
+  draft_count: number;
+  pending_approval_count: number;
+  published_count: number;
+  approved_pending_publish_count: number;
+  completed_count: number;
+  completion_rate: number;
+}
+
+export interface DepartmentProgressPeriod {
+  id: string;
+  start_date: string;
+  end_date: string;
+  roster_version: number;
+  published_version: number | null;
+  workflow_status: WorkflowStatus;
+  status: ProgressStatus;
+  hard_violations: number;
+  week1_dependency_stale: boolean;
+}
+
+export interface DepartmentProgressWard {
+  ward_id: string;
+  ward_code: string;
+  ward_name: string;
+  department_id: string | null;
+  department_name: string | null;
+  campus_id: string | null;
+  campus_name: string | null;
+  status: ProgressStatus;
+  workflow_status: WorkflowStatus;
+  approved_pending_publish: boolean;
+  period_id: string | null;
+  roster_version: number;
+  published_version: number | null;
+  hard_violations: number;
+  week1_dependency_stale: boolean;
+  periods: DepartmentProgressPeriod[];
+}
+
+export interface DepartmentProgressDept {
+  department_id: string;
+  department_code: string;
+  department_name: string;
+  campus_id: string | null;
+  summary: ProgressSummary;
+  wards: DepartmentProgressWard[];
+}
+
+export interface DepartmentProgressCampus {
+  campus_id: string;
+  campus_code: string;
+  campus_name: string;
+  summary: ProgressSummary;
+  departments: DepartmentProgressDept[];
+}
+
+export interface DepartmentProgressResponse {
+  granularity: "week" | "month";
+  range_start: string;
+  range_end: string;
+  month: string | null;
+  completion_rule: CompletionRule;
+  summary: ProgressSummary;
+  campuses: DepartmentProgressCampus[];
+  departments: DepartmentProgressDept[];
+  unassigned_wards: DepartmentProgressWard[];
+}
+
+export interface TodayOverviewWard {
+  ward_id: string;
+  ward_code: string;
+  ward_name: string;
+  department_id: string | null;
+  department_name: string | null;
+  campus_id: string | null;
+  campus_name: string | null;
+  period_id: string | null;
+  has_roster: boolean;
+  published: boolean;
+  is_draft: boolean;
+  workflow_status: WorkflowStatus;
+  on_duty_count: number;
+  night_count: number;
+  oncall_count: number;
+  rest_count: number;
+  leave_count: number;
+  shortage_count: number;
+  pending_approvals_count: number;
+  action_needed_count: number;
+}
+
+export interface TodayOverviewResponse {
+  date: string;
+  summary: {
+    total_wards: number;
+    on_duty_count: number;
+    night_count: number;
+    oncall_count: number;
+    rest_count: number;
+    leave_count: number;
+    shortage_count: number;
+    pending_approvals_count: number;
+    action_needed_count: number;
+  };
+  wards: TodayOverviewWard[];
+}

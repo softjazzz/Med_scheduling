@@ -1,6 +1,8 @@
 import {
+  ApartmentOutlined,
   BarChartOutlined,
   CalendarOutlined,
+  DashboardOutlined,
   FileTextOutlined,
   HistoryOutlined,
   LogoutOutlined,
@@ -18,14 +20,17 @@ import type { Me, Proposal } from "./api/types";
 import { type Session, SessionContext } from "./context";
 import { ROLE_TEXT } from "./labels";
 import { Assistant } from "./pages/Assistant";
+import { DeptDashboard } from "./pages/DeptDashboard";
 import { History } from "./pages/History";
 import { Login } from "./pages/Login";
+import { PrintMonthlyView } from "./pages/PrintMonthlyView";
 import { PrintView } from "./pages/PrintView";
 import { Requests } from "./pages/Requests";
 import { Rules } from "./pages/Rules";
 import { ShiftTypes } from "./pages/ShiftTypes";
 import { StaffPage } from "./pages/StaffPage";
 import { Statistics } from "./pages/Statistics";
+import { TodayOverview } from "./pages/TodayOverview";
 import { Workbench } from "./pages/Workbench";
 
 const PAGES = [
@@ -39,7 +44,14 @@ const PAGES = [
   { key: "assistant", label: "AI 助手", icon: <RobotOutlined /> },
 ] as const;
 
-type PageKey = (typeof PAGES)[number]["key"];
+const EXTRA_PAGES = [
+  { key: "today", label: "今日概览", icon: <DashboardOutlined /> },
+  { key: "dept-dashboard", label: "护理部看板", icon: <ApartmentOutlined /> },
+] as const;
+
+const ALL_PAGES = [...PAGES, ...EXTRA_PAGES] as const;
+
+type PageKey = (typeof ALL_PAGES)[number]["key"];
 
 const currentHash = () => window.location.hash.replace(/^#\/?/, "");
 const historyIndex = (): number | undefined => {
@@ -236,12 +248,24 @@ export function App() {
       </SessionContext.Provider>
     );
   }
-  const page: PageKey = PAGES.some((p) => p.key === route) ? (route as PageKey) : "workbench";
+  // #/print-monthly/<ward>/<month> (S34 T5 / AC-02)
+  if (route === "print-monthly" && params.length === 2) {
+    const [printWard, printMonth] = params;
+    return (
+      <SessionContext.Provider value={session}>
+        <PrintMonthlyView wardId={printWard ?? ""} month={printMonth ?? ""} />
+      </SessionContext.Provider>
+    );
+  }
+  const page: PageKey = ALL_PAGES.some((p) => p.key === route) ? (route as PageKey) : "workbench";
+  const showSiderDashboards = me.role === "nursing_dept" || me.role === "dept_head_nurse";
+  const showHeaderTodayLink = me.role === "head_nurse" || me.role === "scheduler_specialist";
+  const visibleMenuPages = showSiderDashboards ? ALL_PAGES : PAGES;
   const menu = (
     <Menu
       mode="inline"
       selectedKeys={[page]}
-      items={PAGES.map((p) => ({
+      items={visibleMenuPages.map((p) => ({
         key: p.key,
         icon: p.icon,
         label:
@@ -278,7 +302,7 @@ export function App() {
             />
           )}
           <div className="app-heading">
-            <h1 className="app-title">{PAGES.find((p) => p.key === page)?.label}</h1>
+            <h1 className="app-title">{ALL_PAGES.find((p) => p.key === page)?.label}</h1>
             <span className="app-subtitle">{session.ward.name} · {session.canWrite ? "护士长工作台" : "只读查班"}</span>
           </div>
           <Select
@@ -294,6 +318,18 @@ export function App() {
             }}
             aria-label="科室"
           />
+          {showHeaderTodayLink && (
+            <Button
+              size="small"
+              icon={<DashboardOutlined />}
+              data-testid="header-today-link"
+              onClick={() => {
+                window.location.hash = "#/today";
+              }}
+            >
+              {narrow ? "今日" : "今日概览"}
+            </Button>
+          )}
           <span className="header-spacer" />
           {!narrow && (
             <span className="header-user">
@@ -343,6 +379,8 @@ export function App() {
             {page === "statistics" && <Statistics key={session.ward.id} />}
             {page === "history" && <History key={session.ward.id} />}
             {page === "assistant" && <Assistant key={session.ward.id} />}
+            {page === "today" && <TodayOverview />}
+            {page === "dept-dashboard" && <DeptDashboard />}
           </Layout.Content>
         </Layout>
       </Layout>
