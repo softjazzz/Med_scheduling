@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 FieldKind = Literal[
-    "staff", "shifts", "dates", "int", "hours", "enum", "shift_steps", "date_ranges", "text"
+    "staff", "shifts", "dates", "int", "hours", "enum", "shift_steps", "date_ranges", "text", "bool"
 ]
 Group = Literal["安全覆盖", "休息与工时", "公平与意愿", "变更稳定"]
 
@@ -87,6 +87,12 @@ _TYPES = [
             Field("staff", "staff", "哪些人", required=True),
             Field("shifts", "shifts", "哪些班次", required=True),
             Field("mode", "enum", "要求", options=(("deny", "不能上"), ("only", "只能上"))),
+            Field(
+                "ranges",
+                "date_ranges",
+                "生效日期区间",
+                help="不填表示长期生效；填写后仅在指定日期区间内生效",
+            ),
         ),
         {"staff": {"ids": []}, "shifts": {"codes": []}, "mode": "deny"},
     ),
@@ -181,6 +187,12 @@ _TYPES = [
             ),
             Field("min", "int", "至少", min=0, max=62, help="统计工时时按小时填写"),
             Field("max", "int", "最多", min=0, max=62, help="统计工时时按小时填写"),
+            Field(
+                "include_external_published_nights",
+                "bool",
+                "合并跨病区已发布夜班",
+                help="按自然月统计夜班上限时，合并本周期外的同人已发布夜班",
+            ),
         ),
         {"basis": "work_days", "window": "rolling", "window_days": 6, "max": 5},
     ),
@@ -218,6 +230,14 @@ _TYPES = [
                     ("together", "同班"),
                     ("mentor", "第一组上班时，同班须有第二组的人带教"),
                 ),
+            ),
+            Field(
+                "max_mentees_per_mentor",
+                "int",
+                "每人最多带教人数",
+                min=1,
+                max=20,
+                help="带教模式下填写，如 2 表示 1 名带教最多带 2 名新人",
             ),
         ),
         {

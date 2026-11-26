@@ -1,6 +1,37 @@
 // Nursing-language labels for server values (PRD section 9: no mathematical terms).
 
-import type { GovernanceSourceLevel, Job, RuleEntry, SolveResult, Stage, UserRole } from "./api/types";
+import type {
+  ApprovalStatus,
+  GovernanceSourceLevel,
+  Job,
+  OncallSlot,
+  RuleEntry,
+  SolveResult,
+  Stage,
+  UserRole,
+  WorkflowStatus,
+} from "./api/types";
+
+export const WORKFLOW_STATUS_TEXT: Record<WorkflowStatus, string> = {
+  draft: "草稿",
+  pending_approval: "待审批",
+  approved: "已审批",
+  published: "已发布",
+};
+
+export const APPROVAL_STATUS_TEXT: Record<ApprovalStatus, string> = {
+  pending_approval: "待审批",
+  approved: "已审批",
+  rejected: "已驳回",
+  withdrawn: "已撤回",
+  invalidated: "已失效",
+};
+
+export const ONCALL_SLOT_TEXT: Record<OncallSlot, string> = {
+  standby: "备班",
+  oncall_tier2: "二值",
+  oncall_tier3: "三值",
+};
 
 export const ROLE_TEXT: Record<UserRole, string> = {
   nursing_dept: "护理部",

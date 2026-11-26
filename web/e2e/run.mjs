@@ -24,6 +24,7 @@ import { verifyPrintExport } from "./print-export.mjs";
 import { runAbsenceSuite } from "./absence-workbench.mjs";
 import { verifyS24Usability } from "./s24-usability.mjs";
 import { verifyAuroraWorkbench } from "./aurora-workbench.mjs";
+import { verifyS31WeeklyApproval } from "./s31-weekly-approval.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1042,6 +1043,18 @@ async function main() {
 
     step = "s25-aurora-workbench";
     for (const description of await verifyAuroraWorkbench({ page, baseUrl, wardId: info.ward, token: info.head_nurse_token })) {
+      check(true, description);
+    }
+
+    step = "s31-weekly-approval";
+    for (const description of await verifyS31WeeklyApproval({
+      page,
+      baseUrl,
+      wardId: info.ward,
+      token: info.head_nurse_token,
+      deptHeadNurseToken: info.dept_head_nurse_token,
+      specialistToken: info.specialist_token,
+    })) {
       check(true, description);
     }
 

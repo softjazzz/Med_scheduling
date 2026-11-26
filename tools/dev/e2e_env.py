@@ -169,6 +169,24 @@ def main() -> None:
                 "token": admin.issue_token(conn, multiward_head),
                 "wards": [seeded["ward"], str(grid_ward)],
             }
+            demo_ward = UUID(seeded["ward"])
+            ward_row = conn.execute(
+                "SELECT department_id FROM ward WHERE id = %s", (demo_ward,)
+            ).fetchone()
+            dept_id: UUID | None = ward_row["department_id"] if ward_row else None
+            if dept_id is None:
+                dept_id = admin.create_department(conn, tenant, "DEMO_DEPT", "演示大科")
+                conn.execute(
+                    "UPDATE ward SET department_id = %s WHERE id = %s",
+                    (dept_id, demo_ward),
+                )
+            dept_head_user = admin.create_user(conn, tenant, "演示科护士长", "dept_head_nurse")
+            admin.grant_org_scope(conn, tenant, dept_head_user, "department", dept_id, "write")
+            dept_head_nurse_token = admin.issue_token(conn, dept_head_user)
+            specialist_user = admin.create_user(
+                conn, tenant, "演示排班专员", "scheduler_specialist", [demo_ward]
+            )
+            specialist_token = admin.issue_token(conn, specialist_user)
             nursing_dept_user = admin.create_user(conn, tenant, "演示护理部", "nursing_dept")
             nursing_dept_token = admin.issue_token(conn, nursing_dept_user)
         info = seeded | {
@@ -177,6 +195,8 @@ def main() -> None:
             "grid": grid,
             "multiward": multiward,
             "nursing_dept_token": nursing_dept_token,
+            "dept_head_nurse_token": dept_head_nurse_token,
+            "specialist_token": specialist_token,
         }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin

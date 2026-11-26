@@ -1,10 +1,14 @@
 // Head nurse workbench (S08 AC-08 .. AC-16, AC-19).
 
 import {
+  AuditOutlined,
+  CheckOutlined,
+  CloseOutlined,
   DownloadOutlined,
   PlusOutlined,
   PrinterOutlined,
   RedoOutlined,
+  RollbackOutlined,
   SaveOutlined,
   SendOutlined,
   ThunderboltOutlined,
@@ -15,9 +19,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError, download } from "../api/client";
 import type {
+  ApprovalRecord,
   Diff,
   Explanation,
   Job,
+  OncallSlot,
   Period,
   Quality,
   RosterVersion,
@@ -25,16 +31,19 @@ import type {
   Staff,
   Validation,
   VersionSummary,
+  WorkflowStatus,
 } from "../api/types";
-import { InsightTabs } from "../components/InsightTabs";
 import { AbsenceWorkbench } from "../components/AbsenceWorkbench";
-import { PeriodModal } from "../components/PeriodModal";
+import { ApprovalPanel } from "../components/ApprovalPanel";
+import { CellPopover } from "../components/CellPopover";
+import { InsightTabs } from "../components/InsightTabs";
+import { type NewPeriod, PeriodModal } from "../components/PeriodModal";
 import { JobProgress, JobResult } from "../components/ResultPanel";
 import { type GridRow, RosterGrid } from "../components/RosterGrid";
-import { VERSION_SOURCE_TEXT } from "../labels";
 import { useSession, wardPath } from "../context";
+import { VERSION_SOURCE_TEXT, WORKFLOW_STATUS_TEXT } from "../labels";
 import {
-  canLegacySave,
+  buildRosterPayload,
   canRedo,
   canUndo,
   changedCells,
@@ -43,6 +52,7 @@ import {
   load,
   redo,
   setCell,
+  setCellOncall,
   toggleLock,
   undo,
 } from "../state/draft";
@@ -107,6 +117,8 @@ export function Workbench() {
   const [diff, setDiff] = useState<Diff | null>(null);
   const [tab, setTab] = useState("violations");
   const [periodModal, setPeriodModal] = useState(false);
+  const [approvalPanelOpen, setApprovalPanelOpen] = useState(false);
+  const [approvalBusy, setApprovalBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [absenceDirty, setAbsenceDirty] = useState(false);
 
@@ -118,10 +130,13 @@ export function Workbench() {
     [staffQ.data],
   );
   const names = useMemo(() => new Map((staffQ.data ?? []).map((s) => [s.code, s.name])), [staffQ.data]);
+  const role = session.me.role;
+  const canSubmitApproval = canWrite && ["head_nurse", "scheduler_specialist", "dept_head_nurse", "nursing_dept"].includes(role);
+  const canDecideApproval = canWrite && ["dept_head_nurse", "nursing_dept"].includes(role);
+  const canPublishWard = canWrite && ["head_nurse", "dept_head_nurse", "nursing_dept"].includes(role);
   const isHead = !!period && viewing !== null && viewing === period.roster_version;
   const rosterReady = !!roster && !!draft && rosterSource === pbase && roster.version === viewing;
-  const multiReadOnly = !!roster?.has_multi_assignments;
-  const editable = canWrite && isHead && rosterReady && !multiReadOnly;
+  const editable = canWrite && isHead && rosterReady;
 
   // -- loading ----------------------------------------------------------------------------
 
@@ -193,26 +208,32 @@ export function Workbench() {
     for (const code of activeCodes) {
       if (!cells[code]) cells[code] = roster.dates.map(() => "");
     }
-    setDraft(load(cells, roster.locks ?? [], roster.dates));
+    setDraft(load(cells, roster.locks ?? [], roster.dates, roster.assignments));
   }, [roster, activeCodes]);
 
   // -- instant validation (server side, latest request wins) ------------------------------
 
   const seq = useRef(0);
+  const draftRef = useRef<Draft | null>(null);
+  draftRef.current = draft;
   const draftCells = draft?.cells;
+  const draftOncall = draft?.oncall;
   useEffect(() => {
     if (!pbase || !draftCells || !roster || isNurse) return;
     const id = ++seq.current;
     setValidating(true);
     const timer = setTimeout(() => {
+      const currentDraft = draftRef.current;
+      if (!currentDraft) return;
+      const payload = buildRosterPayload(currentDraft, roster, session.ward.id);
       api
-        .query<Validation>(`${pbase}/rosters/validate`, { base_version: roster.version, cells: draftCells })
+        .query<Validation>(`${pbase}/rosters/validate`, { base_version: roster.version, ...payload })
         .then((v) => id === seq.current && setValidation(v))
         .catch((err: unknown) => id === seq.current && message.error(errorText(err)))
         .finally(() => id === seq.current && setValidating(false));
     }, VALIDATE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [pbase, draftCells, roster, isNurse, message]);
+  }, [pbase, draftCells, draftOncall, roster, isNurse, session.ward.id, message]);
 
   // -- job polling -------------------------------------------------------------------------
 
@@ -254,7 +275,7 @@ export function Workbench() {
 
   // -- actions -----------------------------------------------------------------------------
 
-  const createPeriod = async (body: { start_date: string; end_date: string; holidays: string[] }) => {
+  const createPeriod = async (body: NewPeriod) => {
     try {
       const created = await api.post<Period>(`${base}/periods`, body);
       await periodsQ.reload();
@@ -281,12 +302,13 @@ export function Workbench() {
   };
 
   const save = async (unlockReason?: string) => {
-    if (!pbase || !draft || !period || !canLegacySave(roster)) return;
+    if (!pbase || !draft || !period || !roster) return;
     setSaving(true);
     try {
+      const payload = buildRosterPayload(draft, roster, session.ward.id);
       const saved = await api.post<{ version: number; hard_violations: number }>(`${pbase}/rosters`, {
         expected_version: period.roster_version,
-        cells: draft.cells,
+        ...payload,
         locks: draft.locks,
         ...(unlockReason ? { unlock_reason: unlockReason } : {}),
       });
@@ -304,6 +326,103 @@ export function Workbench() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const submitApproval = async () => {
+    if (!pbase || !period) return;
+    setApprovalBusy(true);
+    try {
+      await api.post<ApprovalRecord>(`${pbase}/approvals/submit`, {
+        expected_version: period.roster_version,
+      });
+      message.success("已送审，等待审批");
+      await periodsQ.reload();
+      await loadVersions();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
+  const withdrawApproval = async (approvalId: string) => {
+    if (!pbase || !period) return;
+    setApprovalBusy(true);
+    try {
+      await api.post<ApprovalRecord>(`${pbase}/approvals/${approvalId}/withdraw`, {
+        expected_version: period.roster_version,
+      });
+      message.success("已撤回送审");
+      await periodsQ.reload();
+      await loadVersions();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
+  const approveApproval = async (approvalId: string) => {
+    if (!pbase || !period) return;
+    setApprovalBusy(true);
+    try {
+      await api.post<ApprovalRecord>(`${pbase}/approvals/${approvalId}/approve`, {
+        expected_version: period.roster_version,
+      });
+      message.success("审批已通过");
+      await periodsQ.reload();
+      await loadVersions();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
+  const rejectApproval = (approvalId: string) => {
+    if (!pbase || !period) return;
+    let note = "";
+    modal.confirm({
+      title: "驳回排班审批",
+      content: (
+        <div>
+          <p>请填写驳回原因，驳回后班表将退回草稿状态。</p>
+          <Input.TextArea
+            autoFocus
+            maxLength={200}
+            aria-label="驳回原因"
+            placeholder="请输入驳回原因"
+            onChange={(e) => {
+              note = e.target.value;
+            }}
+          />
+        </div>
+      ),
+      okText: "确认驳回",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: async () => {
+        if (!note.trim()) {
+          message.warning("请填写驳回原因");
+          return Promise.reject(new Error("reject note required"));
+        }
+        setApprovalBusy(true);
+        try {
+          await api.post<ApprovalRecord>(`${pbase}/approvals/${approvalId}/reject`, {
+            expected_version: period.roster_version,
+            note: note.trim(),
+          });
+          message.success("已驳回送审");
+          await periodsQ.reload();
+          await loadVersions();
+        } catch (err) {
+          message.error(errorText(err));
+          throw err;
+        } finally {
+          setApprovalBusy(false);
+        }
+      },
+    });
   };
 
   // S10 AC-04: changing published shifts needs an explicit, audited reason
@@ -494,6 +613,15 @@ export function Workbench() {
   if (periodsQ.loading && !periodsQ.data) return <Spin />;
   const head = versions.find((v) => v.is_head);
   const viewed = versions.find((v) => v.version === viewing);
+  const workflowStatus: WorkflowStatus = period?.workflow_status ?? (viewed?.published ? "published" : "draft");
+  const activeApproval = isNurse ? null : (period?.active_approval ?? null);
+  const needsApprovalToPublish = Boolean(
+    period?.approval_required ||
+      draft?.hasMultiAssignments ||
+      roster?.has_multi_assignments ||
+      workflowStatus === "pending_approval",
+  );
+  const publishBlockedByApproval = needsApprovalToPublish && workflowStatus !== "approved";
 
   return (
     <div className="workbench">
@@ -504,8 +632,18 @@ export function Workbench() {
             {VERSION_SOURCE_TEXT[viewed.source] ?? viewed.source}
           </Tag>
           {viewed.publishable ? <Tag color="green">已保存版本无违规</Tag> : <Tag color="red">有违规，不可发布</Tag>}
-          {viewed.published ? <Tag color="blue">已发布</Tag> : <Tag>草案（未发布）</Tag>}
-          {multiReadOnly && <Tag color="purple">含多班/听班安排（暂为只读）</Tag>}
+          {workflowStatus === "published" ? (
+            <Tag color="blue" data-workflow-badge="published">{WORKFLOW_STATUS_TEXT.published}</Tag>
+          ) : workflowStatus === "approved" ? (
+            <Tag color="cyan" data-workflow-badge="approved">{WORKFLOW_STATUS_TEXT.approved}</Tag>
+          ) : workflowStatus === "pending_approval" ? (
+            <Tag color="processing" data-workflow-badge="pending_approval">{WORKFLOW_STATUS_TEXT.pending_approval}</Tag>
+          ) : (
+            <Tag data-workflow-badge="draft">草案（未发布）</Tag>
+          )}
+          {workflowStatus === "pending_approval" && editable && (
+            <Tag color="warning">编辑保存将使当前审批失效</Tag>
+          )}
           {period && period.published_version !== null && !viewed.published && (
             <Tag color="orange">已发布的是第 {period.published_version} 版</Tag>
           )}
@@ -534,7 +672,7 @@ export function Workbench() {
           )}
         </div>
       )}
-      <section className="roster-surface" aria-label="班表编辑区">
+      <section className="roster-surface" data-workflow-status={workflowStatus} aria-label="班表编辑区">
         <div className="toolbar period-toolbar">
           <Select
             className="period-select"
@@ -590,22 +728,67 @@ export function Workbench() {
               onPublished={finishRepairPublication}
             />
           )}
-          {editable && draft && roster && viewed && (
-            <Button
-              icon={<SendOutlined />}
-              disabled={draft.dirty || viewed.published || !viewed.publishable}
-              onClick={() =>
-                modal.confirm({
-                  title: `发布第 ${roster.version} 版？`,
-                  content: "发布后班次视为确定；之后的改动需要通过缺岗修复、换班或解锁，并重新发布。",
-                  okText: "发布",
-                  cancelText: "取消",
-                  onOk: publish,
-                })
-              }
-            >
-              发布
+          {!isNurse && (
+            <Button icon={<AuditOutlined />} onClick={() => setApprovalPanelOpen(true)}>
+              审批记录
             </Button>
+          )}
+          {editable && canSubmitApproval && draft && roster && viewed && workflowStatus === "draft" && (
+            <Button
+              loading={approvalBusy}
+              disabled={draft.dirty || viewed.published || !viewed.publishable}
+              onClick={() => void submitApproval()}
+            >
+              送审
+            </Button>
+          )}
+          {editable && canSubmitApproval && workflowStatus === "pending_approval" && activeApproval && (
+            <Button
+              icon={<RollbackOutlined />}
+              loading={approvalBusy}
+              onClick={() => void withdrawApproval(activeApproval.id)}
+            >
+              撤回送审
+            </Button>
+          )}
+          {editable && canDecideApproval && workflowStatus === "pending_approval" && activeApproval && (
+            <Space wrap>
+              <Button
+                type="primary"
+                icon={<CheckOutlined />}
+                loading={approvalBusy}
+                onClick={() => void approveApproval(activeApproval.id)}
+              >
+                审批通过
+              </Button>
+              <Button
+                danger
+                icon={<CloseOutlined />}
+                loading={approvalBusy}
+                onClick={() => rejectApproval(activeApproval.id)}
+              >
+                驳回
+              </Button>
+            </Space>
+          )}
+          {editable && canPublishWard && draft && roster && viewed && (
+            <Tooltip title={publishBlockedByApproval ? "需审批通过后方可发布" : undefined}>
+              <Button
+                icon={<SendOutlined />}
+                disabled={draft.dirty || viewed.published || !viewed.publishable || publishBlockedByApproval}
+                onClick={() =>
+                  modal.confirm({
+                    title: `发布第 ${roster.version} 版？`,
+                    content: "发布后班次视为确定；之后的改动需要通过缺岗修复、换班或解锁，并重新发布。",
+                    okText: "发布",
+                    cancelText: "取消",
+                    onOk: publish,
+                  })
+                }
+              >
+                发布
+              </Button>
+            </Tooltip>
           )}
           {rosterReady && roster && viewed && (
             <Space wrap>
@@ -688,6 +871,7 @@ export function Workbench() {
               dates={roster.dates}
               holidays={holidays}
               cells={draft.cells}
+              oncallByCell={draft.oncall}
               shifts={shifts}
               cellMarks={validation?.cell_marks ?? {}}
               dayMarks={validation?.day_marks ?? {}}
@@ -726,7 +910,10 @@ export function Workbench() {
                   <Button type="primary" icon={<SaveOutlined />} disabled={!draft.dirty} loading={saving} onClick={() => void save()}>
                     保存
                   </Button>
-                  <Button disabled={!draft.dirty} onClick={() => setDraft(load(draft.saved.cells, roster.locks ?? [], roster.dates))}>
+                  <Button
+                    disabled={!draft.dirty}
+                    onClick={() => setDraft(load(draft.saved.cells, roster.locks ?? [], roster.dates, roster.assignments))}
+                  >
                     放弃修改
                   </Button>
                 </Space>
@@ -756,32 +943,51 @@ export function Workbench() {
         </>
       )}
 
-      {rosterReady && editor && draft && (
-        <>
-          <div className="editor-mask" onClick={() => setEditor(null)} />
-          <div className="cell-editor" style={{ top: editor.top, left: editor.left }} role="dialog" aria-label="选择班次">
-            <div className="cell-editor-title">
-              {names.get(editor.code) ?? editor.code} · {roster?.dates[editor.index]}
-            </div>
-            <div className="cell-editor-options">
-              {[...shifts.values()].map((s) => (
-                <button
-                  key={s.code}
-                  type="button"
-                  className="shift-option"
-                  style={{ borderColor: s.color }}
-                  onClick={() => {
-                    setDraft(setCell(draft, editor.code, editor.index, s.code));
-                    setEditor(null);
-                  }}
-                >
-                  <i style={{ background: s.color }} />
-                  {s.code} {s.display_name}
-                </button>
-              ))}
-            </div>
-          </div>
-        </>
+      {!isNurse && (
+        <ApprovalPanel
+          open={approvalPanelOpen}
+          onClose={() => setApprovalPanelOpen(false)}
+          wards={session.me.wards}
+          currentWardId={session.ward.id}
+          periods={periods}
+          currentPeriodId={period?.id ?? null}
+        />
+      )}
+
+      {rosterReady && editor && draft && roster && pbase && (
+        <CellPopover
+          pbase={pbase}
+          wardId={session.ward.id}
+          roster={roster}
+          draft={draft}
+          staffCode={editor.code}
+          staffName={names.get(editor.code) ?? editor.code}
+          dateIndex={editor.index}
+          top={editor.top}
+          left={editor.left}
+          shifts={shifts}
+          onSelectPrimary={(code) => setDraft((d) => (d ? setCell(d, editor.code, editor.index, code) : d))}
+          onSelectOncall={(slot: OncallSlot, shiftCode: string | null) => {
+            const iso = roster.dates[editor.index];
+            if (!iso) return;
+            setDraft((d) =>
+              d ? setCellOncall(d, editor.code, iso, slot, shiftCode, { level: "ward", id: session.ward.id }) : d,
+            );
+          }}
+          onClearAllOncall={() => {
+            const iso = roster.dates[editor.index];
+            if (!iso) return;
+            setDraft((d) => {
+              if (!d) return d;
+              let next = d;
+              for (const oc of d.oncall[`${editor.code}|${iso}`] ?? []) {
+                next = setCellOncall(next, editor.code, iso, oc.slot, null);
+              }
+              return next;
+            });
+          }}
+          onClose={() => setEditor(null)}
+        />
       )}
     </div>
   );

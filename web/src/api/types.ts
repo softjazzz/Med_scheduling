@@ -198,7 +198,7 @@ export interface RuleAttention {
 
 export interface FieldDef {
   name: string;
-  kind: "staff" | "shifts" | "dates" | "int" | "hours" | "enum" | "shift_steps" | "date_ranges" | "text";
+  kind: "staff" | "shifts" | "dates" | "int" | "hours" | "enum" | "shift_steps" | "date_ranges" | "text" | "bool";
   label: string;
   required: boolean;
   help: string | null;
@@ -255,6 +255,40 @@ export interface WardTemplate {
   description: string;
 }
 
+export type WorkflowStatus = "draft" | "pending_approval" | "approved" | "published";
+
+export type ApprovalStatus =
+  | "pending_approval"
+  | "approved"
+  | "rejected"
+  | "withdrawn"
+  | "invalidated";
+
+export interface ApprovalRecord {
+  id: string;
+  ward_id: string;
+  ward_name: string | null;
+  period_id: string;
+  period_start_date: string | null;
+  period_end_date: string | null;
+  roster_version: number;
+  rule_set_version: number;
+  config_version: number;
+  requests_version: number;
+  status: ApprovalStatus;
+  submitted_by: string;
+  submitted_by_name: string | null;
+  submitted_at: string;
+  submit_note: string | null;
+  decided_by: string | null;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  invalidated_reason: string | null;
+  invalidated_at: string | null;
+  version: number;
+}
+
 export interface Period {
   id: string;
   start_date: string;
@@ -265,6 +299,10 @@ export interface Period {
   requests_version: number;
   version: number;
   published_version: number | null;
+  origin?: string;
+  approval_required?: boolean;
+  workflow_status?: WorkflowStatus;
+  active_approval?: ApprovalRecord | null;
 }
 
 export interface PeriodRequest {
@@ -361,10 +399,43 @@ export interface VersionSummary {
 }
 
 export type AssignmentSlot = "primary" | "standby" | "oncall_tier2" | "oncall_tier3";
+export type OncallSlot = "standby" | "oncall_tier2" | "oncall_tier3";
 
 export interface ServiceScope {
   level: "ward" | "department" | "campus";
   id: string;
+}
+
+export interface OncallEntry {
+  slot: OncallSlot;
+  shift_code: string;
+  assignment_id?: string;
+  service_scope?: ServiceScope;
+}
+
+export interface AssignmentInputPayload {
+  assignment_id?: string;
+  staff: string;
+  date: string;
+  slot: AssignmentSlot;
+  shift_code: string;
+  service_scope?: ServiceScope;
+}
+
+export interface CellCandidateOption {
+  shift_code: string;
+  display_name: string;
+  slot: AssignmentSlot;
+  compliant: boolean;
+  hard_violations: number;
+  reasons: string[];
+}
+
+export interface CellCandidatesResponse {
+  staff: string;
+  date: string;
+  elapsed_ms: number;
+  options: CellCandidateOption[];
 }
 
 export interface Assignment {

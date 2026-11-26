@@ -5,7 +5,7 @@ import { LockFilled } from "@ant-design/icons";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useRef } from "react";
 
-import type { Cells, ShiftType, Validation } from "../api/types";
+import type { Cells, OncallEntry, ShiftType, Validation } from "../api/types";
 import { dayLabel } from "../labels";
 import { dayCountRows, staffTotalText } from "./gridTotals";
 
@@ -20,6 +20,7 @@ export interface GridProps {
   dates: string[];
   holidays: ReadonlySet<string>;
   cells: Cells;
+  oncallByCell?: Record<string, OncallEntry[]>;
   shifts: ReadonlyMap<string, ShiftType>;
   cellMarks: Record<string, Record<string, string[]>>;
   dayMarks: Record<string, string[]>;
@@ -65,6 +66,8 @@ const VirtualRow = memo(function VirtualRow({ row, start, template, width, grid:
       {dates.map((iso, index) => {
         const value = codes[index] ?? "";
         const shift = shifts.get(value);
+        const oncallList = props.oncallByCell?.[`${row.code}|${iso}`];
+        const hasOncall = !!oncallList && oncallList.length > 0;
         const marks = cellMarks[row.code]?.[iso];
         const locked = props.isLocked(row.code, index);
         const isSelected = props.selected?.code === row.code && props.selected.index === index;
@@ -75,7 +78,9 @@ const VirtualRow = memo(function VirtualRow({ row, start, template, width, grid:
           props.manual.has(`${row.code}|${iso}`) ? "manual" : "",
           isSelected ? "selected" : "",
         ].join(" ");
-        const label = `${row.name} ${dayLabel(iso).day} ${shift?.display_name ?? (value || "未排")}`;
+        const ocText = hasOncall ? oncallList.map((o) => o.shift_code).join("+") : "";
+        const baseName = shift?.display_name ?? (value || "未排");
+        const label = `${row.name} ${dayLabel(iso).day} ${hasOncall ? `${baseName} + ${ocText}` : baseName}`;
         return (
           <button
             key={iso}
@@ -87,13 +92,36 @@ const VirtualRow = memo(function VirtualRow({ row, start, template, width, grid:
             title={marks?.length ? `违反：${marks.join("；")}` : label}
             onClick={(e) => props.onCellClick(row.code, index, e.currentTarget)}
           >
-            <span
-              className="shift-pill"
-              data-caption={dates.length <= 7 && shift?.state === "work" ? shift.display_name.replace(/班$/, "") : undefined}
-              style={{ background: `color-mix(in srgb, ${shift?.color ?? "#e4ebfb"} 18%, white)` }}
-            >
-              {value || "·"}
-            </span>
+            {!hasOncall ? (
+              <span
+                className="shift-pill"
+                data-caption={dates.length <= 7 && shift?.state === "work" ? shift.display_name.replace(/班$/, "") : undefined}
+                style={{ background: `color-mix(in srgb, ${shift?.color ?? "#e4ebfb"} 18%, white)` }}
+              >
+                {value || "·"}
+              </span>
+            ) : value ? (
+              <span
+                className="shift-pill dual-pill"
+                data-primary-code={value}
+                data-oncall-code={ocText}
+                data-oncall-slot={oncallList[0]!.slot}
+                style={{ background: `color-mix(in srgb, ${shift?.color ?? "#e4ebfb"} 18%, white)` }}
+              >
+                <span className="pill-primary">{value}</span>
+                <span className="pill-divider">|</span>
+                <span className="pill-oncall">{ocText}</span>
+              </span>
+            ) : (
+              <span
+                className="shift-pill oncall-only-pill"
+                data-oncall-code={ocText}
+                data-oncall-slot={oncallList[0]!.slot}
+                style={{ background: `color-mix(in srgb, ${shifts.get(oncallList[0]!.shift_code)?.color ?? "#e4ebfb"} 22%, white)` }}
+              >
+                {ocText}
+              </span>
+            )}
             {locked && <LockFilled className="lock-icon" aria-label="已锁定" />}
           </button>
         );

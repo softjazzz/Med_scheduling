@@ -382,6 +382,16 @@ export function RuleEditor(props: EditorProps) {
             aria-label={f.label}
           />
         );
+      case "bool":
+        return (
+          <Checkbox
+            checked={Boolean(value)}
+            onChange={(e) => setParam(f.name, e.target.checked ? true : undefined)}
+            aria-label={f.label}
+          >
+            {f.label}
+          </Checkbox>
+        );
     }
   };
 

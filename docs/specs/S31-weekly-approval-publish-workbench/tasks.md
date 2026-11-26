@@ -4,7 +4,7 @@
 
 ---
 
-## T1：数据库迁移 `0016`、双层 RLS 与 S23 升级/降级演练同步
+## T1：数据库迁移 `0016`、双层 RLS 与 S23 升级/降级演练同步（已完成）
 
 - **绑定验收标准**：AC-01、AC-04、AC-08
 - **交付内容**：
@@ -15,7 +15,7 @@
   - `api/tests/test_s31_approval_rls_migration.py`（新建）：验证 `0016` 升级、跨租户/跨病区 FK 拒绝、`nsched_app` 直连 RLS（`nurse` 不可读、跨大科不可读写、同租户隔离）、`0016 -> 0015` 有数据时降级拒绝与无数据时无损降级；
   - 运行 `tools/dev/upgrade_rehearsal.py` 验证全链升级/恢复/降级通过。
 
-## T2：按周审批状态机、版本并发防覆盖与发布幂等（后端核心）
+## T2：按周审批状态机、版本并发防覆盖与发布幂等（后端核心，已完成）
 
 - **绑定验收标准**：AC-01、AC-02、AC-03
 - **交付内容**：
@@ -27,7 +27,7 @@
   - `api/tests/test_s31_weekly_approval_publish.py`（新建）：覆盖 `draft -> pending_approval -> withdrawn -> draft -> pending_approval -> rejected -> draft -> pending_approval -> approved -> published` 全流转、违规阻断送审、审批期间编辑自动失效与旧版本拒绝覆盖、规则/请假漂移重校验、多班版本审批后成功发布、同键幂等重放（`Idempotent-Replayed: true`）、同键异体 `422`、异键重复发布 `409 ALREADY_PUBLISHED` 及多线程并发发布串行化仅 1 条 `roster_publication`；
   - 回归运行 `api/tests/test_publishing.py` 与 `api/tests/test_multi_assignment_publishing_guard.py` 确认 100% 零破坏。
 
-## T3：五角色授权矩阵、PC 发布守卫、审批记录筛选与审计留痕
+## T3：五角色授权矩阵、PC 发布守卫、审批记录筛选与审计留痕（已完成）
 
 - **绑定验收标准**：AC-04
 - **交付内容**：
@@ -41,7 +41,7 @@
 - **对应测试**：
   - `api/tests/test_s31_approval_auth_filter.py`（新建）：五角色（`nurse`/`scheduler_specialist`/`head_nurse`/`dept_head_nurse`/`nursing_dept`）全矩阵权限与跨大科/跨租户隔离测试、移动端请求头发布拦截、`GET /approvals` 多维筛选与 `audit_event` 全量留痕断言。
 
-## T4：单格候选班次 150ms 服务端合规评估接口
+## T4：单格候选班次 150ms 服务端合规评估接口（已完成）
 
 - **绑定验收标准**：AC-06
 - **交付内容**：
@@ -50,7 +50,7 @@
 - **对应测试**：
   - `api/tests/test_s31_cell_candidates.py`（新建）：验证 30 人 × 7 天单格评估返回准确 🟢/🔴 状态（含 48h 夜班间隔、月夜班上限、孕哺受限区间脱敏、同日听班白名单与跨午夜重叠），断言单次服务端耗时 `<= 150ms`、只读零误写。
 
-## T5：前端工作台双胶囊、内联 Popover 合规绿点、草稿虚线框与审批面板
+## T5：前端工作台双胶囊、内联 Popover 合规绿点、草稿虚线框与审批面板（已完成）
 
 - **绑定验收标准**：AC-05、AC-06、AC-08
 - **交付内容**：
@@ -63,7 +63,7 @@
   - `web/src/state/draft.test.ts`（扩展/新建 Vitest 单测）：验证主班 + 听班状态切换、Undo/Redo、多班载荷构建与 `canLegacySave` 兼容；
   - `web/src/components/RosterGrid.test.tsx` / `npm run build` / `npm test`：验证类型检查、双胶囊渲染与单班零回归。
 
-## T6：30 人 × 7 天真实 Chrome 全流程验收与阶段二全量回归门禁
+## T6：30 人 × 7 天真实 Chrome 全流程验收与阶段二全量回归门禁（已完成）
 
 - **绑定验收标准**：AC-07、AC-08
 - **交付内容**：

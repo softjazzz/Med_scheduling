@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildRosterPayload,
   canLegacySave,
   canRedo,
   canUndo,
@@ -9,6 +10,8 @@ import {
   load,
   redo,
   setCell,
+  setCellOncall,
+  shiftSlotFromTags,
   toggleLock,
   undo,
 } from "./draft";
@@ -78,5 +81,88 @@ describe("draft", () => {
     expect(canLegacySave({ has_multi_assignments: true })).toBe(false);
     expect(canLegacySave({ has_multi_assignments: false })).toBe(true);
     expect(canLegacySave({})).toBe(true);
+  });
+
+  it("adds, updates, clears, and undoes/redoes same-day oncall assignments (S31 AC-05)", () => {
+    let d = load(base, [], dates);
+    expect(d.hasMultiAssignments).toBe(false);
+    d = setCellOncall(d, "S001", "2026-12-07", "standby", "SB");
+    expect(d.dirty).toBe(true);
+    expect(d.hasMultiAssignments).toBe(true);
+    expect(d.oncall["S001|2026-12-07"]).toEqual([{ slot: "standby", shift_code: "SB" }]);
+    expect(changedCells(d)).toEqual([{ staff: "S001", index: 0, before: "A", after: "A" }]);
+
+    // No-op when setting same value
+    expect(setCellOncall(d, "S001", "2026-12-07", "standby", "SB")).toBe(d);
+
+    // Clear standby
+    d = setCellOncall(d, "S001", "2026-12-07", "standby", null);
+    expect(d.dirty).toBe(false);
+    expect(d.hasMultiAssignments).toBe(false);
+    expect(d.oncall["S001|2026-12-07"]).toBeUndefined();
+
+    // Undo restores standby, undo again restores clean
+    d = undo(d);
+    expect(d.oncall["S001|2026-12-07"]).toEqual([{ slot: "standby", shift_code: "SB" }]);
+    d = undo(d);
+    expect(d.dirty).toBe(false);
+    d = redo(d);
+    expect(d.oncall["S001|2026-12-07"]).toEqual([{ slot: "standby", shift_code: "SB" }]);
+  });
+
+  it("ignores oncall edits on locked cells", () => {
+    const d0 = load(base, [{ staff: "S001", date: "2026-12-07" }], dates);
+    expect(setCellOncall(d0, "S001", "2026-12-07", "standby", "SB")).toBe(d0);
+  });
+
+  it("loads existing non-primary assignments and builds full assignments payload when multi", () => {
+    const wardId = "ward-1";
+    const d0 = load(base, [], dates, [
+      {
+        assignment_id: "a-1",
+        staff: "S001",
+        date: "2026-12-07",
+        slot: "primary",
+        shift_code: "A",
+        shift_version: 1,
+        service_scope: { level: "ward", id: wardId },
+        segments: [],
+        paid_minutes: 480,
+        source: "manual",
+      },
+      {
+        assignment_id: "a-2",
+        staff: "S001",
+        date: "2026-12-07",
+        slot: "standby",
+        shift_code: "SB",
+        shift_version: 1,
+        service_scope: { level: "ward", id: wardId },
+        segments: [],
+        paid_minutes: 120,
+        source: "manual",
+      },
+    ]);
+    expect(d0.dirty).toBe(false);
+    expect(d0.hasMultiAssignments).toBe(true);
+    expect(d0.oncall["S001|2026-12-07"]?.[0]?.shift_code).toBe("SB");
+
+    const payload = buildRosterPayload(d0, { has_multi_assignments: true }, wardId);
+    expect(payload.cells).toEqual(base);
+    expect(payload.assignments).toBeDefined();
+    expect(payload.assignments?.some((a) => a.staff === "S001" && a.date === "2026-12-07" && a.slot === "standby" && a.shift_code === "SB")).toBe(true);
+    expect(payload.assignments?.some((a) => a.staff === "S001" && a.date === "2026-12-07" && a.slot === "primary" && a.shift_code === "A")).toBe(true);
+
+    // Pure single-shift keeps legacy cells-only payload
+    const single = load(base, [], dates);
+    const singlePayload = buildRosterPayload(single, { has_multi_assignments: false }, wardId);
+    expect(singlePayload).toEqual({ cells: base });
+  });
+
+  it("maps shift tags to engine slots", () => {
+    expect(shiftSlotFromTags(["standby"])).toBe("standby");
+    expect(shiftSlotFromTags(["tier2"])).toBe("oncall_tier2");
+    expect(shiftSlotFromTags(["oncall_tier3"])).toBe("oncall_tier3");
+    expect(shiftSlotFromTags(["night"])).toBe("primary");
   });
 });

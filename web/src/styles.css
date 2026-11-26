@@ -866,3 +866,123 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* -- S31: dual-pill, oncall-only, draft dashed frame, compliance dots & approval drawer -- */
+
+.roster-surface[data-workflow-status="draft"] .grid-scroll {
+  border: 2px dashed #69b1ff;
+}
+
+.roster-surface .shift-pill.dual-pill {
+  gap: 2px;
+  padding: 0 4px;
+  font-size: 12px;
+  width: min(86px, 94%);
+  border: 1px solid rgba(47, 107, 255, 0.35);
+}
+
+.shift-pill.dual-pill .pill-divider {
+  opacity: 0.45;
+  font-weight: 400;
+}
+
+.shift-pill.dual-pill .pill-oncall {
+  font-size: 11px;
+  font-weight: 600;
+  color: #1677ff;
+}
+
+.roster-surface .shift-pill.oncall-only-pill {
+  border: 1px dashed #1677ff;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(22, 119, 255, 0.08),
+    rgba(22, 119, 255, 0.08) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+  font-size: 12px;
+}
+
+.cell-editor-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cell-editor-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.shift-option.active,
+.oncall-option.active {
+  background: #f0f5ff;
+  box-shadow: inset 0 0 0 1px #2f6bff;
+}
+
+.compliance-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: auto;
+  flex: none;
+}
+
+.compliance-dot.ok {
+  background: #52c41a;
+}
+
+.compliance-dot.violated {
+  background: #ff4d4f;
+}
+
+.cell-editor-oncall {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.cell-editor-subtitle {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.oncall-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px dashed;
+  background: #fff;
+  border-radius: 9px;
+  min-height: 30px;
+  padding: 4px 6px;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.oncall-option i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.oncall-option.oncall-clear {
+  border-color: #d9d9d9;
+  color: var(--muted);
+  justify-content: center;
+}
+
+.print-dual {
+  white-space: nowrap;
+}
+
+.print-oncall {
+  font-size: 11px;
+  font-weight: 600;
+}

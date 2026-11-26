@@ -36,6 +36,14 @@ export function PrintView({ wardId, periodId, version }: { wardId?: string; peri
   const names = new Map(staffQ.data!.map((s) => [s.code, s.name]));
   const colors = new Map(shiftsQ.data!.map((s) => [s.code, s.color]));
   const holidays = new Set(period.holidays);
+  const oncallByCell = new Map<string, string[]>();
+  for (const item of roster.assignments ?? []) {
+    if (item.slot === "primary") continue;
+    const k = `${item.staff}|${item.date}`;
+    const list = oncallByCell.get(k) ?? [];
+    list.push(item.shift_code);
+    oncallByCell.set(k, list);
+  }
   const reasons = [
     period.published_version !== version ? "未发布" : null,
     roster.hard_violations > 0 ? `有 ${roster.hard_violations} 处违规，不可发布` : null,
@@ -78,11 +86,25 @@ export function PrintView({ wardId, periodId, version }: { wardId?: string; peri
             .map((code) => (
               <tr key={code}>
                 <td className="print-name">{names.get(code) ?? code}</td>
-                {(roster.cells[code] ?? []).map((v, i) => (
-                  <td key={i} style={{ background: colors.get(v) }}>
-                    {v}
-                  </td>
-                ))}
+                {(roster.cells[code] ?? []).map((v, i) => {
+                  const iso = roster.dates[i] ?? "";
+                  const oc = oncallByCell.get(`${code}|${iso}`) ?? [];
+                  return (
+                    <td key={i} style={{ background: colors.get(v) }}>
+                      {oc.length > 0 && v ? (
+                        <span className="print-dual">
+                          <span className="print-primary">{v}</span>
+                          <span className="print-sep"> / </span>
+                          <span className="print-oncall">{oc.join("+")}</span>
+                        </span>
+                      ) : oc.length > 0 ? (
+                        <span className="print-oncall">{oc.join("+")}</span>
+                      ) : (
+                        v
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
         </tbody>

@@ -1,25 +1,78 @@
-// Unsaved edits of a roster version (S08-Q1): pure, immutable, with undo / redo.
-// Nothing here judges whether an edit is allowed by the rules: the server does.
+// Unsaved edits of a roster version (S08-Q1; S31 multi-assignment oncall extension):
+// pure, immutable, with undo / redo. Nothing here judges whether an edit is allowed
+// by the rules: the server does.
 
-import type { Cells, Lock } from "../api/types";
+import type {
+  Assignment,
+  AssignmentInputPayload,
+  AssignmentSlot,
+  Cells,
+  Lock,
+  OncallEntry,
+  OncallSlot,
+  RosterVersion,
+  ServiceScope,
+} from "../api/types";
 
 interface Snapshot {
   cells: Cells;
+  oncall: Record<string, OncallEntry[]>;
   locks: ReadonlySet<string>;
 }
 
 export interface Draft {
   readonly saved: Snapshot;
   readonly cells: Cells;
+  readonly oncall: Record<string, OncallEntry[]>;
   readonly lockKeys: ReadonlySet<string>;
   readonly dates: readonly string[];
   readonly past: readonly Snapshot[];
   readonly future: readonly Snapshot[];
   readonly dirty: boolean;
+  readonly hasMultiAssignments: boolean;
   readonly locks: Lock[];
 }
 
 const key = (staff: string, date: string) => `${staff}|${date}`;
+
+const SLOT_ORDER: Record<OncallSlot, number> = {
+  standby: 0,
+  oncall_tier2: 1,
+  oncall_tier3: 2,
+};
+
+export function shiftSlotFromTags(tags: readonly string[] | undefined): AssignmentSlot {
+  if (!tags || tags.length === 0) return "primary";
+  const set = new Set(tags);
+  if (set.has("standby")) return "standby";
+  if (set.has("oncall_tier2") || set.has("tier2")) return "oncall_tier2";
+  if (set.has("oncall_tier3") || set.has("tier3")) return "oncall_tier3";
+  return "primary";
+}
+
+function sortOncall(entries: readonly OncallEntry[]): OncallEntry[] {
+  return [...entries].sort((a, b) => SLOT_ORDER[a.slot] - SLOT_ORDER[b.slot] || a.shift_code.localeCompare(b.shift_code));
+}
+
+function sameOncallList(a: readonly OncallEntry[] | undefined, b: readonly OncallEntry[] | undefined): boolean {
+  const x = a ?? [];
+  const y = b ?? [];
+  if (x.length !== y.length) return false;
+  return x.every(
+    (entry, i) =>
+      entry.slot === y[i]?.slot &&
+      entry.shift_code === y[i]?.shift_code &&
+      entry.service_scope?.level === y[i]?.service_scope?.level &&
+      entry.service_scope?.id === y[i]?.service_scope?.id,
+  );
+}
+
+function sameOncall(a: Record<string, OncallEntry[]>, b: Record<string, OncallEntry[]>): boolean {
+  const keysA = Object.keys(a).filter((k) => (a[k]?.length ?? 0) > 0);
+  const keysB = Object.keys(b).filter((k) => (b[k]?.length ?? 0) > 0);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => sameOncallList(a[k], b[k]));
+}
 
 function sameLocks(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return a.size === b.size && [...a].every((k) => b.has(k));
@@ -35,6 +88,10 @@ function sameCells(a: Cells, b: Cells): boolean {
   });
 }
 
+function hasAnyOncall(oncall: Record<string, OncallEntry[]>): boolean {
+  return Object.values(oncall).some((list) => list.length > 0);
+}
+
 function make(
   saved: Snapshot,
   current: Snapshot,
@@ -45,11 +102,16 @@ function make(
   return {
     saved,
     cells: current.cells,
+    oncall: current.oncall,
     lockKeys: current.locks,
     dates,
     past,
     future,
-    dirty: !sameCells(saved.cells, current.cells) || !sameLocks(saved.locks, current.locks),
+    dirty:
+      !sameCells(saved.cells, current.cells) ||
+      !sameOncall(saved.oncall, current.oncall) ||
+      !sameLocks(saved.locks, current.locks),
+    hasMultiAssignments: hasAnyOncall(current.oncall),
     locks: [...current.locks].sort().map((k) => {
       const [staff = "", date = ""] = k.split("|");
       return { staff, date };
@@ -57,13 +119,36 @@ function make(
   };
 }
 
-export function load(cells: Cells, locks: Lock[], dates: readonly string[]): Draft {
-  const snap = { cells, locks: new Set(locks.map((l) => key(l.staff, l.date))) };
+export function load(
+  cells: Cells,
+  locks: Lock[],
+  dates: readonly string[],
+  assignments?: readonly Assignment[],
+): Draft {
+  const oncall: Record<string, OncallEntry[]> = {};
+  if (assignments) {
+    for (const item of assignments) {
+      if (item.slot === "primary") continue;
+      const k = key(item.staff, item.date);
+      const list = oncall[k] ?? [];
+      list.push({
+        slot: item.slot,
+        shift_code: item.shift_code,
+        ...(item.assignment_id ? { assignment_id: item.assignment_id } : {}),
+        ...(item.service_scope ? { service_scope: item.service_scope } : {}),
+      });
+      oncall[k] = list;
+    }
+    for (const k of Object.keys(oncall)) {
+      oncall[k] = sortOncall(oncall[k]!);
+    }
+  }
+  const snap: Snapshot = { cells, oncall, locks: new Set(locks.map((l) => key(l.staff, l.date))) };
   return make(snap, snap, dates, [], []);
 }
 
 function current(d: Draft): Snapshot {
-  return { cells: d.cells, locks: d.lockKeys };
+  return { cells: d.cells, oncall: d.oncall, locks: d.lockKeys };
 }
 
 export function isLocked(d: Draft, staff: string, index: number): boolean {
@@ -76,7 +161,39 @@ export function setCell(d: Draft, staff: string, index: number, value: string): 
   if (!row || row[index] === value || isLocked(d, staff, index)) return d;
   const next = [...row];
   next[index] = value;
-  const snap = { cells: { ...d.cells, [staff]: next }, locks: d.lockKeys };
+  const snap: Snapshot = { cells: { ...d.cells, [staff]: next }, oncall: d.oncall, locks: d.lockKeys };
+  return make(d.saved, snap, d.dates, [...d.past, current(d)], []);
+}
+
+export function setCellOncall(
+  d: Draft,
+  staff: string,
+  date: string,
+  slot: OncallSlot,
+  shiftCode: string | null,
+  serviceScope?: ServiceScope,
+): Draft {
+  const index = d.dates.indexOf(date);
+  if (index < 0 || !d.cells[staff] || isLocked(d, staff, index)) return d;
+  const k = key(staff, date);
+  const existing = d.oncall[k] ?? [];
+  const filtered = existing.filter((item) => item.slot !== slot);
+  const nextList =
+    shiftCode && shiftCode.trim()
+      ? sortOncall([
+          ...filtered,
+          {
+            slot,
+            shift_code: shiftCode,
+            ...(serviceScope ? { service_scope: serviceScope } : {}),
+          },
+        ])
+      : filtered;
+  if (sameOncallList(existing, nextList)) return d;
+  const nextOncall = { ...d.oncall };
+  if (nextList.length > 0) nextOncall[k] = nextList;
+  else delete nextOncall[k];
+  const snap: Snapshot = { cells: d.cells, oncall: nextOncall, locks: d.lockKeys };
   return make(d.saved, snap, d.dates, [...d.past, current(d)], []);
 }
 
@@ -87,7 +204,7 @@ export function toggleLock(d: Draft, staff: string, index: number): Draft {
   const k = key(staff, date);
   if (locks.has(k)) locks.delete(k);
   else locks.add(k);
-  return make(d.saved, { cells: d.cells, locks }, d.dates, [...d.past, current(d)], []);
+  return make(d.saved, { cells: d.cells, oncall: d.oncall, locks }, d.dates, [...d.past, current(d)], []);
 }
 
 export const canUndo = (d: Draft) => d.past.length > 0;
@@ -124,8 +241,66 @@ export function changedCells(d: Draft): CellChange[] {
   for (const [staff, row] of Object.entries(d.cells)) {
     const before = d.saved.cells[staff];
     row.forEach((after, index) => {
-      if (before?.[index] !== after) out.push({ staff, index, before: before?.[index], after });
+      const date = d.dates[index];
+      const primaryChanged = before?.[index] !== after;
+      const oncallChanged =
+        date !== undefined && !sameOncallList(d.saved.oncall[key(staff, date)], d.oncall[key(staff, date)]);
+      if (primaryChanged || oncallChanged) {
+        out.push({ staff, index, before: before?.[index], after });
+      }
     });
   }
   return out;
+}
+
+/**
+ * Build the request payload for `/rosters/validate`, `/rosters/cell-candidates`, and `POST /rosters`.
+ * Preserves legacy cells-only payload when no non-primary assignments exist.
+ */
+export function buildRosterPayload(
+  d: Draft,
+  roster: Pick<RosterVersion, "assignments" | "has_multi_assignments"> | null | undefined,
+  wardId: string,
+): { cells: Cells; assignments?: AssignmentInputPayload[] } {
+  if (!d.hasMultiAssignments && !roster?.has_multi_assignments) {
+    return { cells: d.cells };
+  }
+  const primaryIdByKey = new Map<string, string>();
+  for (const item of roster?.assignments ?? []) {
+    if (item.slot === "primary" && item.assignment_id) {
+      primaryIdByKey.set(key(item.staff, item.date), item.assignment_id);
+    }
+  }
+  const defaultScope: ServiceScope = { level: "ward", id: wardId };
+  const assignments: AssignmentInputPayload[] = [];
+  for (const staff of Object.keys(d.cells).sort()) {
+    const row = d.cells[staff] ?? [];
+    for (let index = 0; index < d.dates.length; index += 1) {
+      const date = d.dates[index]!;
+      const code = row[index] ?? "";
+      const cellKey = key(staff, date);
+      if (code) {
+        const existingId = primaryIdByKey.get(cellKey);
+        assignments.push({
+          ...(existingId ? { assignment_id: existingId } : {}),
+          staff,
+          date,
+          slot: "primary",
+          shift_code: code,
+          service_scope: defaultScope,
+        });
+      }
+      for (const oc of d.oncall[cellKey] ?? []) {
+        assignments.push({
+          ...(oc.assignment_id ? { assignment_id: oc.assignment_id } : {}),
+          staff,
+          date,
+          slot: oc.slot,
+          shift_code: oc.shift_code,
+          service_scope: oc.service_scope ?? defaultScope,
+        });
+      }
+    }
+  }
+  return { cells: d.cells, assignments };
 }

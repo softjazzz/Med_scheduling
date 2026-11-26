@@ -13,7 +13,7 @@ import { chromium } from "playwright-core";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
 
-export async function runBrowserAcceptance(verify) {
+export async function runBrowserAcceptance(verify, { withWorker = false } = {}) {
   const dist = path.join(repo, "web", "dist");
   if (!existsSync(path.join(dist, "index.html"))) throw new Error("Run npm run build first");
   const work = mkdtempSync(path.join(tmpdir(), "nsched-browser-acceptance-"));
@@ -72,6 +72,9 @@ export async function runBrowserAcceptance(verify) {
       NSCHED_WEB_DIST: dist,
       NSCHED_BRIDGE_URL: "fake",
     });
+    if (withWorker) {
+      start(["python", "-m", "nsched_api.worker"], { NSCHED_DATABASE_DSN: info.dsn });
+    }
     const deadline = Date.now() + 60000;
     while (true) {
       try {
@@ -106,6 +109,8 @@ export async function runBrowserAcceptance(verify) {
       token: info.head_nurse_token,
       nurseToken: info.nurse_token,
       nursingDeptToken: info.nursing_dept_token,
+      deptHeadNurseToken: info.dept_head_nurse_token,
+      specialistToken: info.specialist_token,
       grid: info.grid,
       multiward: info.multiward,
       fixtures: info.fixtures,
