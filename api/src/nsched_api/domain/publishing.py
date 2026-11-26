@@ -18,8 +18,13 @@ from nsched_engine.solve import diff
 from psycopg.types.json import Jsonb
 
 from nsched_api import audit
-from nsched_api.auth import WardScope
+from nsched_api.auth import WardScope, require_pc_channel
 from nsched_api.db import Conn
+from nsched_api.domain.approvals import (
+    has_input_drifted,
+    load_active_approval,
+    load_latest_approval_for_version,
+)
 from nsched_api.domain.rosters import (
     SLOT_ORDER,
     cells_to_roster,
@@ -115,12 +120,27 @@ def unlocked_assignments(
     return [c for c in changes_between_assignments(published, candidate) if c["before"] is not None]
 
 
-def check_publishable(conn: Conn, ward_id: uuid.UUID, period: dict[str, Any], cells) -> None:
+def check_publishable(
+    conn: Conn,
+    ward_id: uuid.UUID,
+    period: dict[str, Any],
+    row_or_cells: Mapping[str, Any],
+    assignments: Sequence[Mapping[str, Any]] | None = None,
+) -> None:
     """Zero hard violations under the current rules, configuration and requests."""
     from nsched_api.jobs import validated  # local import: jobs imports this module's peers
 
+    if "cells" in row_or_cells and isinstance(row_or_cells["cells"], Mapping):
+        cells = row_or_cells["cells"]
+        if assignments is None:
+            assignments = row_or_cells.get("assignments")
+    else:
+        cells = row_or_cells
+
     problem = validated(build(conn, ward_id, period), "请先修正配置")
-    checked = validation(problem, cells_to_roster(cells, period["start_date"]))
+    checked = validation(
+        problem, cells_to_roster(cells, period["start_date"]), assignments=assignments
+    )
     if checked["hard_violations"]:
         raise ApiError(
             422,
@@ -209,6 +229,9 @@ def publish(
     note: str | None,
 ) -> dict[str, Any]:
     """Publish ``version`` (moving the current version to it if needed). Period row locked."""
+    require_pc_channel(request)
+    if not scope.principal.can_publish_ward(scope.ward_id):
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色没有排班发布权限")
     if period["roster_version"] != expected_head:
         raise ApiError(
             409,
@@ -221,13 +244,42 @@ def publish(
     row = load_version(conn, period["id"], version)
     previous = period["published_version"]
     prev_row = load_version(conn, period["id"], previous) if previous is not None else None
-    if _row_is_multi(row) or (prev_row is not None and _row_is_multi(prev_row)):
-        raise ApiError(
-            422,
-            "PUBLISH_MULTI_ASSIGNMENT_NOT_READY",
-            "包含同日多班或听班安排的版本尚不能发布",
-            "多班版本需待 2B 完整约束校验与 2C 审批流接通后再开放发布；填写解锁理由不能代替审批",
+
+    active_approval = load_active_approval(conn, period["id"])
+    latest_for_version = load_latest_approval_for_version(conn, period["id"], version)
+    approved_record = (
+        active_approval
+        if (
+            active_approval is not None
+            and active_approval["status"] == "approved"
+            and active_approval["roster_version"] == version
         )
+        else None
+    )
+
+    if _row_is_multi(row) or (prev_row is not None and _row_is_multi(prev_row)):
+        if approved_record is None:
+            raise ApiError(
+                422,
+                "PUBLISH_MULTI_ASSIGNMENT_NOT_READY",
+                "包含同日多班或听班安排的版本尚不能发布",
+                "多班版本需经审批通过且满足全部硬约束后方可发布；填写解锁理由不能代替审批",
+            )
+    elif prev_row is not None and row["source"] in ("swap", "repair"):
+        # Post-publish single-shift swap/repair stays directly publishable after baseline auth
+        pass
+    elif approved_record is None and (
+        bool(period.get("approval_required"))
+        or (active_approval is not None and active_approval["status"] == "pending_approval")
+        or (latest_for_version is not None and latest_for_version["status"] == "rejected")
+    ):
+        raise ApiError(
+            409,
+            "APPROVAL_REQUIRED",
+            "该排班周期需审批通过后方可发布",
+            "请先送审并等待科护士长或护理部审批通过",
+        )
+
     changes: list[dict[str, Any]] = []
     if prev_row is not None:
         if prev_row.get("assignments") is not None and row.get("assignments") is not None:
@@ -235,7 +287,18 @@ def publish(
         else:
             changes = changes_between(period["start_date"], prev_row["cells"], row["cells"])
         check_change_authorization(conn, period, row, changes)
-    check_publishable(conn, scope.ward_id, period, row["cells"])
+
+    # FIRST hard-rule check (422 PUBLISH_BLOCKED), THEN drift check (409)
+    check_publishable(conn, scope.ward_id, period, row)
+    if approved_record is not None and has_input_drifted(
+        conn, scope.ward_id, period, approved_record
+    ):
+        raise ApiError(
+            409,
+            "APPROVAL_STALE_REVALIDATE_REQUIRED",
+            "审批后规则、人员配置或请假意愿已变化，请重新校验并送审",
+        )
+
     if version != period["roster_version"]:
         assert move_head(conn, period["id"], period["roster_version"], version)
     if previous is None:
@@ -244,11 +307,12 @@ def publish(
     else:
         notify = sorted({c["staff"] for c in changes})
         kind = KIND_BY_SOURCE.get(row["source"], "change")
+    approval_id = approved_record["id"] if approved_record is not None else None
     conn.execute(
         """
         INSERT INTO roster_publication (id, tenant_id, ward_id, period_id, version, kind,
-            previous_version, changes, notify, note, published_by)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            previous_version, changes, notify, note, published_by, approval_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             uuid7(),
@@ -262,6 +326,7 @@ def publish(
             notify,
             note,
             scope.principal.user_id,
+            approval_id,
         ),
     )
     conn.execute(
@@ -274,7 +339,12 @@ def publish(
         "roster.publish",
         "roster_version",
         f"{period['id']}:{version}",
-        {"kind": kind, "changed_cells": len(changes), "notify": len(notify)},
+        {
+            "kind": kind,
+            "changed_cells": len(changes),
+            "notify": len(notify),
+            "approval_id": str(approval_id) if approval_id is not None else None,
+        },
     )
     return {
         "published_version": version,
@@ -282,6 +352,7 @@ def publish(
         "notify": notify,
         "changed_cells": len(changes),
         "changes": changes[:500],
+        "approval_id": str(approval_id) if approval_id is not None else None,
     }
 
 

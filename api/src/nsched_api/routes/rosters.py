@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from nsched_api import audit
 from nsched_api.auth import ManagerReadScope, ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
+from nsched_api.domain.approvals import invalidate_active_approvals
 from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.explain import explain
 from nsched_api.domain.org import ward_topology, writable_ward_departments
@@ -43,7 +44,12 @@ from nsched_api.domain.rosters import (
 )
 from nsched_api.domain.snapshot import build
 from nsched_api.domain.wards import lock_config
-from nsched_api.domain.workbench import cell_sources, export_workbook, validation
+from nsched_api.domain.workbench import (
+    cell_sources,
+    evaluate_cell_candidates,
+    export_workbook,
+    validation,
+)
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.jobs import store_input, validated
@@ -83,6 +89,16 @@ class Validate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     base_version: int = Field(ge=0)
+    cells: dict[str, list[str]] | None = None
+    assignments: list[AssignmentInput] | None = Field(default=None, max_length=50000)
+
+
+class CellCandidatesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_version: int = Field(default=0, ge=0)
+    staff: str = Field(min_length=1, max_length=64)
+    date: date
     cells: dict[str, list[str]] | None = None
     assignments: list[AssignmentInput] | None = Field(default=None, max_length=50000)
 
@@ -239,6 +255,16 @@ def adopt_version(
                 "当前班表已被修改，请刷新后重试",
                 current_version=period["roster_version"],
             )
+        if version != body.expected_version:
+            invalidate_active_approvals(
+                conn,
+                tenant_id=scope.tenant_id,
+                ward_id=scope.ward_id,
+                period_id=period_id,
+                reason="roster_version_changed",
+                request=request,
+                scope=scope,
+            )
         audit.record(
             conn, request, scope, "roster.adopt", "roster_version", f"{period_id}:{version}"
         )
@@ -367,6 +393,63 @@ def validate_cells(
             cells = body.cells
         problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
     return validation(problem, cells_to_roster(cells, period["start_date"]), assignments=resolved)
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/rosters/cell-candidates")
+def cell_candidates(
+    scope: WriteScope,
+    period_id: uuid.UUID,
+    body: CellCandidatesRequest,
+    db: Annotated[Database, Depends(database)],
+) -> dict[str, Any]:
+    """Read-only server-side compliance evaluation for one cell's candidate shifts (S31 AC-06)."""
+    with db.tx_for_scope(scope) as conn:
+        period = load_period(conn, scope.ward_id, period_id)
+        if not period["start_date"] <= body.date <= period["end_date"]:
+            raise ApiError(422, "DATE_OUT_OF_PERIOD", "日期不在这个排班周期内")
+        dates = period_dates(period["start_date"], period["end_date"])
+        resolved: list[dict[str, Any]] | None = None
+        if body.assignments is not None:
+            staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
+            shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
+            topology = ward_topology(conn, scope.ward_id)
+            ward_depts = writable_ward_departments(conn, scope.principal)
+            resolved = resolve_assignments(
+                [a.model_dump(mode="python") for a in body.assignments],
+                ward_id=scope.ward_id,
+                dates=dates,
+                staff_codes=staff_codes,
+                shift_by_code=shift_by_code,
+                principal=scope.principal,
+                topology=topology,
+                ward_departments=ward_depts,
+                period_start=period["start_date"],
+            )
+            cells = project_primary_cells(resolved, dates, sorted(staff_codes))
+            if body.cells is not None:
+                _check_cells(body.cells, len(dates))
+                if body.cells != cells:
+                    raise ApiError(422, "ROSTER_PAYLOAD_CONFLICT", "班表格子与安排列表不一致")
+        elif body.cells is not None:
+            _check_cells(body.cells, len(dates))
+            cells = body.cells
+        elif body.base_version > 0:
+            base_row = load_version(conn, period_id, body.base_version)
+            cells = base_row["cells"]
+            resolved = base_row.get("assignments")
+        else:
+            raise ApiError(422, "ROSTER_PAYLOAD_REQUIRED", "必须提供班表格子或安排列表")
+        if body.staff not in cells:
+            raise ApiError(404, "STAFF_NOT_FOUND", "班表中没有这名人员")
+        problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
+    return evaluate_cell_candidates(
+        problem,
+        cells_to_roster(cells, period["start_date"]),
+        body.staff,
+        body.date,
+        assignments=resolved,
+        service_scope=str(scope.ward_id),
+    )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/rosters", status_code=201)
@@ -593,6 +676,15 @@ def save_manual_version(
         )
         moved = move_head(conn, period_id, body.expected_version, version)
         assert moved
+        invalidate_active_approvals(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period_id,
+            reason="roster_version_changed",
+            request=request,
+            scope=scope,
+        )
         audit.record(
             conn,
             request,

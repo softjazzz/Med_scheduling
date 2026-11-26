@@ -12,6 +12,7 @@ from nsched_engine.solve import SolveResult
 from psycopg.types.json import Jsonb
 
 from nsched_api.db import Conn
+from nsched_api.domain.approvals import invalidate_active_approvals
 from nsched_api.domain.diagnosis import diagnosis_out
 from nsched_api.domain.issue_text import translate
 from nsched_api.domain.rosters import insert_version, move_head, period_dates, roster_to_cells
@@ -292,6 +293,16 @@ def write_result(
         # repair results are candidates the head nurse confirms (S10 AC-08)
         if not is_repair:
             adopted = move_head(conn, job["period_id"], job["base_roster_version"], version)
+            if adopted:
+                invalidate_active_approvals(
+                    conn,
+                    tenant_id=tenant_id,
+                    ward_id=ward_id,
+                    period_id=job["period_id"],
+                    reason="roster_version_changed",
+                    actor_user_id=None,
+                    trace_id=f"job:{job['id']}",
+                )
     diagnosis = diagnosis_out(problem, result.diagnosis) if result.diagnosis is not None else None
     stages = [
         {

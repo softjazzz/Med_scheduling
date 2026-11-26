@@ -132,4 +132,9 @@ class Database:
     def tx_for_worker(
         self, tenant_id: uuid.UUID, ward_id: uuid.UUID
     ) -> AbstractContextManager[Conn]:
-        return self.tx(tenant_id, read_ward_ids=(ward_id,), write_ward_ids=(ward_id,))
+        return self.tx(
+            tenant_id,
+            read_ward_ids=(ward_id,),
+            write_ward_ids=(ward_id,),
+            actor_role="worker",
+        )

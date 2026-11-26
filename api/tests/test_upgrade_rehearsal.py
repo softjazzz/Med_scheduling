@@ -78,7 +78,7 @@ def test_legacy_storage_is_upgraded_then_maintained_before_authorized_reads(rehe
     checks = _checks(report)
     for name in (
         "legacy_seeded_0007",
-        "upgraded_to_0015",
+        "upgraded_to_0016",
         "reads_blocked_before_maintenance",
         "preflight_requires_maintenance",
         "maintenance_applied",
@@ -112,6 +112,7 @@ def test_backups_restore_into_new_databases_and_manifests_stay_bound(rehearsal) 
 def test_each_stateful_downgrade_is_refused_separately_and_keeps_its_data(rehearsal) -> None:
     _, report, _ = rehearsal
     assert report["downgrades"] == {
+        "0016->0015": "refused_and_kept",
         "0014->0013": "refused_and_kept",
         "0013->0012": "refused_and_kept",
         "0012->0011": "refused_and_kept",

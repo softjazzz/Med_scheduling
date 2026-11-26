@@ -22,6 +22,12 @@ ALL_ROLES = frozenset(
     {"nursing_dept", "dept_head_nurse", "head_nurse", "scheduler_specialist", "nurse"}
 )
 MANAGER_ROLES = frozenset({"nursing_dept", "dept_head_nurse", "head_nurse"})
+APPROVAL_SUBMIT_ROLES = frozenset(
+    {"head_nurse", "scheduler_specialist", "dept_head_nurse", "nursing_dept"}
+)
+APPROVAL_DECIDE_ROLES = frozenset({"dept_head_nurse", "nursing_dept"})
+PUBLISH_ROLES = frozenset({"head_nurse", "dept_head_nurse", "nursing_dept"})
+NON_PC_CHANNELS = frozenset({"mobile", "miniprogram", "h5", "wechat_miniprogram"})
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,15 @@ class Principal:
 
     def can_write_ward(self, ward_id: uuid.UUID) -> bool:
         return ward_id in self.write_ward_ids
+
+    def can_submit_approval(self, ward_id: uuid.UUID) -> bool:
+        return self.role in APPROVAL_SUBMIT_ROLES and ward_id in self.write_ward_ids
+
+    def can_decide_approval(self, ward_id: uuid.UUID) -> bool:
+        return self.role in APPROVAL_DECIDE_ROLES and ward_id in self.write_ward_ids
+
+    def can_publish_ward(self, ward_id: uuid.UUID) -> bool:
+        return self.role in PUBLISH_ROLES and ward_id in self.write_ward_ids
 
     def can_view_private_rules(self, ward_id: uuid.UUID) -> bool:
         return self.role in MANAGER_ROLES and ward_id in self.read_ward_ids
@@ -231,6 +246,12 @@ def nursing_dept_scope(
     principal: Annotated[Principal, Depends(nursing_dept_principal)],
 ) -> TenantScope:
     return TenantScope(principal)
+
+
+def require_pc_channel(request: Request) -> None:
+    channel = (request.headers.get("X-Client-Channel") or "").strip().lower()
+    if channel in NON_PC_CHANNELS:
+        raise ApiError(403, "PUBLISH_PC_ONLY", "排班发布仅支持 PC 端操作")
 
 
 ReadScope = Annotated[WardScope, Depends(ward_reader)]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any, cast
@@ -23,6 +24,170 @@ from nsched_api.domain.quality import staff_stats, violation_out
 MAX_VIOLATIONS = 500
 WEEKDAYS = "一二三四五六日"
 ONCALL_ONLY_CODE = "__ONCALL_ONLY__"
+_SENSITIVE_REASON_TERMS = ("孕", "哺", "怀孕", "哺乳", "妊娠", "产假", "pregnancy", "lactation")
+
+
+def _sanitize_reason(text: str) -> str:
+    lowered = text.lower()
+    if any(term in lowered for term in _SENSITIVE_REASON_TERMS):
+        return "受限区间不可安排该班次"
+    return text
+
+
+def _with_oncall_only_shift(problem: ValidatedProblem) -> ValidatedProblem:
+    payload = problem.model.model_dump(mode="json")
+    if not any(s.get("code") == ONCALL_ONLY_CODE for s in payload["shift_types"]):
+        payload["shift_types"].append(
+            {
+                "code": ONCALL_ONLY_CODE,
+                "display_name": "仅听班无主班",
+                "state": "oncall_only",
+                "counts_as_work_day": False,
+                "counts_as_rest_day": False,
+                "paid_minutes": 0,
+            }
+        )
+    parsed = parse_problem(payload)
+    assert parsed.problem is not None, parsed.issues
+    return parsed.problem
+
+
+def _to_oncall_assignments(
+    assignments: Sequence[Mapping[str, Any]] | None,
+) -> list[OncallAssignment]:
+    out: list[OncallAssignment] = []
+    for item in assignments or ():
+        if item.get("slot") == "primary":
+            continue
+        staff_id = str(item["staff"])
+        raw_day = item["date"]
+        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+        slot = cast(OncallSlot, str(item["slot"]))
+        shift_code = str(item["shift_code"])
+        scope_raw = item.get("service_scope")
+        service_scope = (
+            str(scope_raw["id"]) if isinstance(scope_raw, Mapping) and scope_raw.get("id") else None
+        )
+        out.append(
+            OncallAssignment(
+                staff_id=staff_id,
+                date=day,
+                shift_code=shift_code,
+                slot=slot,
+                service_scope=service_scope,
+            )
+        )
+    return out
+
+
+def evaluate_cell_candidates(
+    problem: ValidatedProblem,
+    roster: Mapping[tuple[str, date], str],
+    staff: str,
+    target_date: date,
+    assignments: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    service_scope: str | None = None,
+) -> dict[str, Any]:
+    """Evaluate all candidate primary & oncall shifts for one (staff, date) cell (S31 AC-06)."""
+    t0 = time.perf_counter()
+    labels = rule_labels(problem)
+    base_oncall = _to_oncall_assignments(assignments)
+    has_oncall_shifts = any(
+        s.slot in ("standby", "oncall_tier2", "oncall_tier3")
+        for s in problem.shift_types
+        if s.code != ONCALL_ONLY_CODE
+    )
+    eval_problem = (
+        _with_oncall_only_shift(problem) if (base_oncall or has_oncall_shifts) else problem
+    )
+
+    base_eval_roster = dict(roster)
+    for item in base_oncall:
+        if not base_eval_roster.get((item.staff_id, item.date)):
+            base_eval_roster[(item.staff_id, item.date)] = ONCALL_ONLY_CODE
+
+    def _cell_hits(evaluation: Any) -> tuple[int, list[str]]:
+        count = 0
+        reasons: list[str] = []
+        for v in evaluation.violations:
+            if v.staff_id is not None and v.staff_id != staff:
+                continue
+            if v.dates:
+                if target_date not in _span(v.dates) and target_date not in v.dates:
+                    continue
+            elif v.staff_id != staff:
+                continue
+            count += 1
+            if len(reasons) < 3:
+                raw_label = labels.get(v.rule_id) or v.rule_id
+                reason = _sanitize_reason(str(raw_label))
+                if reason not in reasons:
+                    reasons.append(reason)
+        return count, reasons
+
+    options: list[dict[str, Any]] = []
+    for shift in problem.shift_types:
+        if shift.code == ONCALL_ONLY_CODE:
+            continue
+        if shift.slot == "primary":
+            cand_roster = dict(base_eval_roster)
+            cand_roster[(staff, target_date)] = shift.code
+            if base_oncall:
+                ev = evaluate_schedule(
+                    eval_problem, cand_roster, oncall_assignments=tuple(base_oncall)
+                )
+            else:
+                ev = evaluate(problem, cand_roster)
+            hard_count, reasons = _cell_hits(ev)
+            options.append(
+                {
+                    "shift_code": shift.code,
+                    "display_name": shift.display_name,
+                    "slot": "primary",
+                    "compliant": hard_count == 0,
+                    "hard_violations": hard_count,
+                    "reasons": reasons,
+                }
+            )
+        elif shift.slot in ("standby", "oncall_tier2", "oncall_tier3"):
+            cand_roster = dict(base_eval_roster)
+            if not cand_roster.get((staff, target_date)):
+                cand_roster[(staff, target_date)] = ONCALL_ONLY_CODE
+            cand_oncall = [
+                o
+                for o in base_oncall
+                if not (o.staff_id == staff and o.date == target_date and o.slot == shift.slot)
+            ]
+            cand_oncall.append(
+                OncallAssignment(
+                    staff_id=staff,
+                    date=target_date,
+                    shift_code=shift.code,
+                    slot=cast(OncallSlot, shift.slot),
+                    service_scope=service_scope,
+                )
+            )
+            ev = evaluate_schedule(eval_problem, cand_roster, oncall_assignments=tuple(cand_oncall))
+            hard_count, reasons = _cell_hits(ev)
+            options.append(
+                {
+                    "shift_code": shift.code,
+                    "display_name": shift.display_name,
+                    "slot": shift.slot,
+                    "compliant": hard_count == 0,
+                    "hard_violations": hard_count,
+                    "reasons": reasons,
+                }
+            )
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "staff": staff,
+        "date": target_date.isoformat(),
+        "elapsed_ms": elapsed_ms,
+        "options": options,
+    }
 
 
 def rule_labels(problem: ValidatedProblem) -> dict[str, str]:

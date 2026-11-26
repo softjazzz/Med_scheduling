@@ -13,6 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from nsched_api import audit
 from nsched_api.auth import ReadScope, WriteScope, database
 from nsched_api.db import Conn, Database
+from nsched_api.domain.approvals import (
+    approval_out,
+    derive_workflow_status,
+    load_active_approval,
+    load_active_approvals_by_period,
+)
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.ids import uuid7
@@ -22,7 +28,7 @@ router = APIRouter(tags=["periods"])
 MIN_DAYS, MAX_DAYS = 7, 62
 PERIOD_COLUMNS = (
     "id, start_date, end_date, holidays, roster_version, requests_version, version, "
-    "published_version, origin"
+    "published_version, origin, approval_required"
 )
 REQUEST_COLUMNS = (
     "r.id, r.staff_id, s.code AS staff_code, r.kind, r.start_date, r.end_date, r.wish_mode, "
@@ -36,13 +42,15 @@ class PeriodCreate(BaseModel):
     start_date: date
     end_date: date
     holidays: list[date] = Field(default=[], max_length=62)
+    approval_required: bool = False
 
 
 class PeriodPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_version: int
-    holidays: list[date] = Field(max_length=62)
+    holidays: list[date] | None = Field(default=None, max_length=62)
+    approval_required: bool | None = None
 
 
 class RequestCreate(BaseModel):
@@ -65,7 +73,12 @@ class Expected(BaseModel):
     expected_version: int
 
 
-def period_out(row: dict) -> dict[str, Any]:
+def period_out(
+    row: dict,
+    *,
+    active_approval: dict[str, Any] | None = None,
+    is_nurse: bool = False,
+) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
         "start_date": row["start_date"].isoformat(),
@@ -77,6 +90,11 @@ def period_out(row: dict) -> dict[str, Any]:
         "version": row["version"],
         "published_version": row["published_version"],
         "origin": row["origin"],
+        "approval_required": bool(row.get("approval_required", False)),
+        "workflow_status": derive_workflow_status(row, active_approval, is_nurse=is_nurse),
+        "active_approval": (
+            None if is_nurse or active_approval is None else approval_out(active_approval)
+        ),
     }
 
 
@@ -139,7 +157,19 @@ def list_periods(
             "ORDER BY start_date DESC",
             (scope.ward_id,),
         ).fetchall()
-    return [period_out(r) for r in rows]
+        active_by_period = (
+            {}
+            if scope.principal.is_nurse
+            else load_active_approvals_by_period(conn, [r["id"] for r in rows])
+        )
+    return [
+        period_out(
+            r,
+            active_approval=active_by_period.get(r["id"]),
+            is_nurse=scope.principal.is_nurse,
+        )
+        for r in rows
+    ]
 
 
 @router.get("/wards/{ward_id}/periods/{period_id}")
@@ -147,7 +177,9 @@ def get_period(
     scope: ReadScope, period_id: uuid.UUID, db: Annotated[Database, Depends(database)]
 ) -> dict[str, Any]:
     with db.tx_for_scope(scope) as conn:
-        return period_out(load_period(conn, scope.ward_id, period_id))
+        row = load_period(conn, scope.ward_id, period_id)
+        active = None if scope.principal.is_nurse else load_active_approval(conn, period_id)
+    return period_out(row, active_approval=active, is_nurse=scope.principal.is_nurse)
 
 
 @router.post("/wards/{ward_id}/periods", status_code=201)
@@ -181,8 +213,9 @@ def create_period(
                 ],
             )
         row = conn.execute(
-            "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date, holidays) "
-            f"VALUES (%s, %s, %s, %s, %s, %s) RETURNING {PERIOD_COLUMNS}",
+            "INSERT INTO schedule_period "
+            "(id, tenant_id, ward_id, start_date, end_date, holidays, approval_required) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING {PERIOD_COLUMNS}",
             (
                 uuid7(),
                 scope.tenant_id,
@@ -190,6 +223,7 @@ def create_period(
                 body.start_date,
                 body.end_date,
                 sorted(set(body.holidays)),
+                body.approval_required,
             ),
         ).fetchone()
         assert row is not None
@@ -217,16 +251,38 @@ def patch_period(
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
         period = load_period(conn, scope.ward_id, period_id, lock=True)
-        errors = _check_holidays(body.holidays, period["start_date"], period["end_date"])
-        if errors:
-            raise invalid("PERIOD_INVALID", "排班周期不符合要求", errors)
-        holidays = sorted(set(body.holidays))
-        input_changed = holidays != sorted(set(period["holidays"]))
+        if body.holidays is None and body.approval_required is None:
+            raise invalid(
+                "PERIOD_INVALID",
+                "排班周期不符合要求",
+                [{"path": "holidays", "message": "至少提供一个待修改字段"}],
+            )
+        next_holidays = (
+            sorted(set(body.holidays))
+            if body.holidays is not None
+            else sorted(set(period["holidays"]))
+        )
+        if body.holidays is not None:
+            errors = _check_holidays(body.holidays, period["start_date"], period["end_date"])
+            if errors:
+                raise invalid("PERIOD_INVALID", "排班周期不符合要求", errors)
+        next_approval_required = (
+            body.approval_required
+            if body.approval_required is not None
+            else bool(period["approval_required"])
+        )
+        input_changed = next_holidays != sorted(set(period["holidays"]))
         row = conn.execute(
-            "UPDATE schedule_period SET holidays = %s, version = version + 1, "
-            "requests_version = requests_version + %s "
+            "UPDATE schedule_period SET holidays = %s, approval_required = %s, "
+            "version = version + 1, requests_version = requests_version + %s "
             f"WHERE id = %s AND version = %s RETURNING {PERIOD_COLUMNS}",
-            (holidays, int(input_changed), period_id, body.expected_version),
+            (
+                next_holidays,
+                next_approval_required,
+                int(input_changed),
+                period_id,
+                body.expected_version,
+            ),
         ).fetchone()
         if row is None:
             raise ApiError(
@@ -235,8 +291,9 @@ def patch_period(
                 "排班周期已被他人修改，请刷新后重试",
                 current_version=period["version"],
             )
+        active = load_active_approval(conn, period_id)
         audit.record(conn, request, scope, "period.update", "period", str(period_id))
-        return 200, period_out(row)
+        return 200, period_out(row, active_approval=active)
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)
 
