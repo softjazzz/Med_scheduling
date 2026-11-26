@@ -24,6 +24,7 @@ from nsched_api.settings import Settings
 DBNAME = "nsched_test"
 
 ALL_TABLES = (
+    "bcc_notification, open_shift, ward_leave_coverage_rule, schedule_change_request, "
     "roster_approval, rule_governance_switch, staff_pregnancy_lactation, user_org_scope, "
     "ai_message_preview, ai_event, proposal, ai_session, "
     "pattern_decision, roster_publication, ledger_opening, solve_result, roster_version, "

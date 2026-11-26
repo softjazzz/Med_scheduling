@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+import psycopg
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field
 
-from nsched_api.auth import CurrentPrincipal, database
+from nsched_api import audit
+from nsched_api.auth import CurrentPrincipal, WardScope, database
 from nsched_api.db import Database
 from nsched_api.domain.pregnancy import load_self_restrictions
 from nsched_api.domain.wards import ward_summaries
+from nsched_api.errors import ApiError
 
 router = APIRouter(tags=["me"])
+
+
+class BindStaffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ward_id: uuid.UUID
+    employee_no: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=64)
 
 
 @router.get("/me")
@@ -49,3 +62,48 @@ def my_restrictions(
         "staff_id": str(principal.staff_id),
         "pregnancy_lactation": items,
     }
+
+
+@router.post("/me/bind-staff")
+def bind_staff(
+    request: Request,
+    principal: CurrentPrincipal,
+    db: Annotated[Database, Depends(database)],
+    body: BindStaffRequest,
+) -> dict[str, Any]:
+    """Self-service nurse real-name staff binding (S35 AC-01)."""
+    if body.ward_id not in principal.read_ward_ids:
+        raise ApiError(403, "WARD_FORBIDDEN", "没有这个科室的访问权限")
+    if not principal.is_nurse or principal.staff_id is not None:
+        raise ApiError(409, "STAFF_ALREADY_BOUND", "当前账号已绑定人员或不支持自助绑定")
+    with db.tx_for_principal(principal) as conn:
+        try:
+            row = conn.execute(
+                "SELECT bind_self_staff(%s, %s, %s) AS staff_id",
+                (body.ward_id, body.employee_no.strip(), body.name.strip()),
+            ).fetchone()
+        except psycopg.Error as exc:
+            if exc.sqlstate == "P0002":
+                raise ApiError(409, "STAFF_ALREADY_BOUND", "该账号或该工号已绑定人员") from exc
+            if exc.sqlstate == "P0003":
+                raise ApiError(
+                    422,
+                    "STAFF_IDENTITY_MISMATCH",
+                    "工号与姓名未匹配到本科室在册人员",
+                    "请核对工号与姓名后重试",
+                ) from exc
+            if exc.sqlstate == "42501":
+                raise ApiError(403, "WARD_FORBIDDEN", "没有该科室的绑定权限") from exc
+            raise
+        assert row is not None and row["staff_id"] is not None
+        staff_id = row["staff_id"]
+        audit.record(
+            conn,
+            request,
+            WardScope(principal, body.ward_id),
+            "user.bind_staff",
+            "app_user",
+            str(principal.user_id),
+            {"staff_id": str(staff_id)},
+        )
+    return {"bound": True, "staff_id": str(staff_id), "ward_id": str(body.ward_id)}

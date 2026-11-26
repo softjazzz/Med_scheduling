@@ -26,6 +26,7 @@ from nsched_api.domain.approvals import (
     load_active_approval,
     load_latest_approval_for_version,
 )
+from nsched_api.domain.notifications import dispatch_roster_published_bcc
 from nsched_api.domain.rosters import (
     SLOT_ORDER,
     cells_to_roster,
@@ -364,6 +365,16 @@ def publish(
             "notify": len(notify),
             "approval_id": str(approval_id) if approval_id is not None else None,
         },
+    )
+    dispatch_roster_published_bcc(
+        conn,
+        tenant_id=scope.tenant_id,
+        ward_id=scope.ward_id,
+        period=period,
+        version=version,
+        notify_codes=notify,
+        changes=changes,
+        created_by=scope.principal.user_id,
     )
     return {
         "published_version": version,

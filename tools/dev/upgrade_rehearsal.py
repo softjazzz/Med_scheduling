@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0018", version == [{"version_num": "0018"}])
+        self.check("upgraded_to_0019", version == [{"version_num": "0019"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0018"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0019"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -438,29 +438,55 @@ class Rehearsal:
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
 
-        db = "rehearsal_down_0018"
+        db = "rehearsal_down_0019"
         self.restore(maintained, db)
-        dept_id_s33, j_id_s33 = uuid.uuid4(), uuid.uuid4()
+        rule_id_s35, notif_id_s35 = uuid.uuid4(), uuid.uuid4()
         with self.connect(db) as conn:
             conn.execute(
-                "INSERT INTO department (id, tenant_id, code, name) "
-                "VALUES (%s, %s, 'DEPT_S33_REH', '合成演练大科S33')",
-                (dept_id_s33, t),
+                "INSERT INTO ward_leave_coverage_rule "
+                "(id, tenant_id, ward_id, rule_kind, name, start_date, end_date, created_by) "
+                "VALUES (%s, %s, %s, 'embargo', '合成演练禁休期', '2026-12-07', '2026-12-09', %s)",
+                (rule_id_s35, t, w, head),
             )
             conn.execute(
-                "INSERT INTO joint_solve_job "
-                "(id, tenant_id, department_id, start_date, end_date, split_mode, fingerprint, "
-                "problem, requested_by) "
-                "VALUES (%s, %s, %s, '2026-12-07', '2026-12-20', 'fortnight_split', 'fp', "
-                "'{}', %s)",
-                (j_id_s33, t, dept_id_s33, head),
+                "INSERT INTO bcc_notification "
+                "(id, tenant_id, ward_id, recipient_user_id, event_type, ref_type, ref_id, "
+                "title, body, created_by) "
+                "VALUES (%s, %s, %s, %s, 'manual_bcc', 'ward', %s, '合成通知', '合成内容', %s)",
+                (notif_id_s35, t, w, head, str(w), head),
             )
         self.refused(
             db,
-            "0018->0017",
-            "0017",
-            "SELECT id, split_mode FROM joint_solve_job",
+            "0019->0018",
+            "0018",
+            "SELECT r.id AS rule_id, n.id AS notif_id "
+            "FROM ward_leave_coverage_rule r, bcc_notification n",
         )
+
+        db = "rehearsal_down_0018"
+        self.restore(maintained, db)
+        if self.downgrade(db, "0018"):
+            dept_id_s33, j_id_s33 = uuid.uuid4(), uuid.uuid4()
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO department (id, tenant_id, code, name) "
+                    "VALUES (%s, %s, 'DEPT_S33_REH', '合成演练大科S33')",
+                    (dept_id_s33, t),
+                )
+                conn.execute(
+                    "INSERT INTO joint_solve_job "
+                    "(id, tenant_id, department_id, start_date, end_date, split_mode, fingerprint, "
+                    "problem, requested_by) "
+                    "VALUES (%s, %s, %s, '2026-12-07', '2026-12-20', 'fortnight_split', 'fp', "
+                    "'{}', %s)",
+                    (j_id_s33, t, dept_id_s33, head),
+                )
+            self.refused(
+                db,
+                "0018->0017",
+                "0017",
+                "SELECT id, split_mode FROM joint_solve_job",
+            )
 
         db = "rehearsal_down_0017"
         self.restore(maintained, db)

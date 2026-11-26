@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -19,6 +19,13 @@ from nsched_api.domain.approvals import (
     load_active_approval,
     load_active_approvals_by_period,
 )
+from nsched_api.domain.leave_coverage import enforce_leave_coverage_rules
+from nsched_api.domain.preferences import (
+    assert_preference_open,
+    effective_preference_deadline,
+    is_preference_locked,
+    lock_and_check_wish_quota,
+)
 from nsched_api.domain.week_dependency import (
     WeekDependencyCheck,
     evaluate_period_week1_dependency,
@@ -32,7 +39,7 @@ router = APIRouter(tags=["periods"])
 MIN_DAYS, MAX_DAYS = 7, 62
 PERIOD_COLUMNS = (
     "id, start_date, end_date, holidays, roster_version, requests_version, version, "
-    "published_version, origin, approval_required"
+    "published_version, origin, approval_required, preference_deadline_at"
 )
 REQUEST_COLUMNS = (
     "r.id, r.staff_id, s.code AS staff_code, r.kind, r.start_date, r.end_date, r.wish_mode, "
@@ -47,6 +54,7 @@ class PeriodCreate(BaseModel):
     end_date: date
     holidays: list[date] = Field(default=[], max_length=62)
     approval_required: bool = False
+    preference_deadline_at: datetime | None = None
 
 
 class PeriodPatch(BaseModel):
@@ -55,6 +63,7 @@ class PeriodPatch(BaseModel):
     expected_version: int
     holidays: list[date] | None = Field(default=None, max_length=62)
     approval_required: bool | None = None
+    preference_deadline_at: datetime | None = None
 
 
 class RequestCreate(BaseModel):
@@ -62,7 +71,7 @@ class RequestCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    staff_id: uuid.UUID
+    staff_id: uuid.UUID | None = None
     kind: Literal["leave", "wish"]
     start_date: date
     end_date: date
@@ -112,6 +121,13 @@ def period_out(
         "current_week1_version": (
             None if is_nurse or dependency is None else dependency.current_week1_version
         ),
+        "preference_deadline_at": (
+            row["preference_deadline_at"].isoformat()
+            if row.get("preference_deadline_at") is not None
+            else None
+        ),
+        "effective_preference_deadline_at": effective_preference_deadline(row).isoformat(),
+        "preference_locked": is_preference_locked(row),
     }
 
 
@@ -248,8 +264,9 @@ def create_period(
             )
         row = conn.execute(
             "INSERT INTO schedule_period "
-            "(id, tenant_id, ward_id, start_date, end_date, holidays, approval_required) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING {PERIOD_COLUMNS}",
+            "(id, tenant_id, ward_id, start_date, end_date, holidays, approval_required, "
+            "preference_deadline_at) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING {PERIOD_COLUMNS}",
             (
                 uuid7(),
                 scope.tenant_id,
@@ -258,6 +275,7 @@ def create_period(
                 body.end_date,
                 sorted(set(body.holidays)),
                 body.approval_required,
+                body.preference_deadline_at,
             ),
         ).fetchone()
         assert row is not None
@@ -285,7 +303,8 @@ def patch_period(
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
         period = load_period(conn, scope.ward_id, period_id, lock=True)
-        if body.holidays is None and body.approval_required is None:
+        has_deadline_field = "preference_deadline_at" in body.model_fields_set
+        if body.holidays is None and body.approval_required is None and not has_deadline_field:
             raise invalid(
                 "PERIOD_INVALID",
                 "排班周期不符合要求",
@@ -305,14 +324,21 @@ def patch_period(
             if body.approval_required is not None
             else bool(period["approval_required"])
         )
+        next_deadline = (
+            body.preference_deadline_at
+            if has_deadline_field
+            else period.get("preference_deadline_at")
+        )
         input_changed = next_holidays != sorted(set(period["holidays"]))
         row = conn.execute(
             "UPDATE schedule_period SET holidays = %s, approval_required = %s, "
+            "preference_deadline_at = %s, "
             "version = version + 1, requests_version = requests_version + %s "
             f"WHERE id = %s AND version = %s RETURNING {PERIOD_COLUMNS}",
             (
                 next_holidays,
                 next_approval_required,
+                next_deadline,
                 int(input_changed),
                 period_id,
                 body.expected_version,
@@ -335,11 +361,18 @@ def patch_period(
 # -- requests ----------------------------------------------------------------------------
 
 
-def _check_request(conn: Conn, ward_id: uuid.UUID, period: dict, body: RequestCreate) -> None:
+def _check_request(
+    conn: Conn,
+    ward_id: uuid.UUID,
+    period: dict,
+    body: RequestCreate,
+    *,
+    staff_id: uuid.UUID,
+) -> None:
     errors = []
     staff = conn.execute(
         "SELECT 1 FROM staff WHERE id = %s AND ward_id = %s AND archived_at IS NULL",
-        (body.staff_id, ward_id),
+        (staff_id, ward_id),
     ).fetchone()
     if staff is None:
         errors.append({"path": "staff_id", "message": "本科室没有这名在册人员"})
@@ -407,23 +440,60 @@ def list_requests(
 
 
 def _bump_requests(conn: Conn, period_id: uuid.UUID) -> None:
-    conn.execute(
-        "UPDATE schedule_period SET requests_version = requests_version + 1 WHERE id = %s",
-        (period_id,),
-    )
+    conn.execute("SELECT bump_period_requests_version(%s)", (period_id,))
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/requests", status_code=201)
 def create_request(
     request: Request,
-    scope: WriteScope,
+    scope: ReadScope,
     key: IdempotencyKey,
     period_id: uuid.UUID,
     body: RequestCreate,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
-        period = load_period(conn, scope.ward_id, period_id, lock=True)
-        _check_request(conn, scope.ward_id, period, body)
+        if scope.principal.is_nurse:
+            if scope.principal.staff_id is None:
+                raise ApiError(
+                    403,
+                    "STAFF_BINDING_REQUIRED",
+                    "请先完成本人实名绑定后再提交排班意愿",
+                )
+            if body.kind != "wish":
+                raise ApiError(403, "FORBIDDEN", "护士仅可自助提交本人排班意愿")
+            target_staff_id = body.staff_id or scope.principal.staff_id
+            if target_staff_id != scope.principal.staff_id:
+                raise ApiError(403, "FORBIDDEN", "不能代他人提交排班意愿")
+            period = load_period(conn, scope.ward_id, period_id, lock=False)
+            ensure_planned(period)
+            assert_preference_open(period)
+            lock_and_check_wish_quota(conn, period_id, target_staff_id)
+        else:
+            if not scope.principal.can_write_ward(scope.ward_id):
+                raise ApiError(403, "ROLE_FORBIDDEN", "当前角色只能查看，不能修改")
+            if body.staff_id is None:
+                raise ApiError(
+                    422,
+                    "VALIDATION_FAILED",
+                    "请指定人员",
+                    errors=[{"path": "staff_id", "message": "管理角色录入时必须指定 staff_id"}],
+                )
+            target_staff_id = body.staff_id
+            period = load_period(conn, scope.ward_id, period_id, lock=True)
+            ensure_planned(period)
+            if body.kind == "wish":
+                lock_and_check_wish_quota(conn, period_id, target_staff_id)
+
+        _check_request(conn, scope.ward_id, period, body, staff_id=target_staff_id)
+        if body.kind == "leave":
+            enforce_leave_coverage_rules(
+                conn,
+                scope.ward_id,
+                period,
+                staff_id=target_staff_id,
+                start_date=body.start_date,
+                end_date=body.end_date,
+            )
         request_id = uuid7()
         conn.execute(
             """
@@ -437,7 +507,7 @@ def create_request(
                 scope.tenant_id,
                 scope.ward_id,
                 period_id,
-                body.staff_id,
+                target_staff_id,
                 body.kind,
                 body.start_date,
                 body.end_date,
@@ -465,33 +535,69 @@ def create_request(
 @router.post("/wards/{ward_id}/periods/{period_id}/requests/{request_id}/withdraw")
 def withdraw_request(
     request: Request,
-    scope: WriteScope,
+    scope: ReadScope,
     key: IdempotencyKey,
     period_id: uuid.UUID,
     request_id: uuid.UUID,
     body: Expected,
 ) -> JSONResponse:
     def operation(conn: Conn) -> tuple[int, Any]:
-        load_period(conn, scope.ward_id, period_id, lock=True)
-        updated = conn.execute(
-            "UPDATE period_request SET withdrawn_at = now(), version = version + 1 "
-            "WHERE id = %s AND period_id = %s AND version = %s AND withdrawn_at IS NULL "
-            "RETURNING id",
-            (request_id, period_id, body.expected_version),
-        ).fetchone()
-        if updated is None:
-            current = conn.execute(
-                "SELECT version FROM period_request WHERE id = %s AND period_id = %s",
+        if scope.principal.is_nurse:
+            if scope.principal.staff_id is None:
+                raise ApiError(
+                    403,
+                    "STAFF_BINDING_REQUIRED",
+                    "请先完成本人实名绑定后再操作排班意愿",
+                )
+            period = load_period(conn, scope.ward_id, period_id, lock=False)
+            ensure_planned(period)
+            assert_preference_open(period)
+            existing = conn.execute(
+                "SELECT staff_id, kind, version, withdrawn_at FROM period_request "
+                "WHERE id = %s AND period_id = %s",
                 (request_id, period_id),
             ).fetchone()
-            if current is None:
+            if existing is None:
                 raise ApiError(404, "REQUEST_NOT_FOUND", "没有找到这条请假或意愿")
-            raise ApiError(
-                409,
-                "VERSION_CONFLICT",
-                "这条记录已被修改或撤销，请刷新后重试",
-                current_version=current["version"],
-            )
+            if existing["staff_id"] != scope.principal.staff_id or existing["kind"] != "wish":
+                raise ApiError(403, "FORBIDDEN", "仅可撤回本人的排班意愿")
+            updated = conn.execute(
+                "UPDATE period_request SET withdrawn_at = now(), version = version + 1 "
+                "WHERE id = %s AND period_id = %s AND staff_id = %s AND kind = 'wish' "
+                "AND version = %s AND withdrawn_at IS NULL RETURNING id",
+                (request_id, period_id, scope.principal.staff_id, body.expected_version),
+            ).fetchone()
+            if updated is None:
+                raise ApiError(
+                    409,
+                    "VERSION_CONFLICT",
+                    "这条记录已被修改或撤销，请刷新后重试",
+                    current_version=existing["version"],
+                )
+        else:
+            if not scope.principal.can_write_ward(scope.ward_id):
+                raise ApiError(403, "ROLE_FORBIDDEN", "当前角色只能查看，不能修改")
+            period = load_period(conn, scope.ward_id, period_id, lock=True)
+            ensure_planned(period)
+            updated = conn.execute(
+                "UPDATE period_request SET withdrawn_at = now(), version = version + 1 "
+                "WHERE id = %s AND period_id = %s AND version = %s AND withdrawn_at IS NULL "
+                "RETURNING id",
+                (request_id, period_id, body.expected_version),
+            ).fetchone()
+            if updated is None:
+                current = conn.execute(
+                    "SELECT version FROM period_request WHERE id = %s AND period_id = %s",
+                    (request_id, period_id),
+                ).fetchone()
+                if current is None:
+                    raise ApiError(404, "REQUEST_NOT_FOUND", "没有找到这条请假或意愿")
+                raise ApiError(
+                    409,
+                    "VERSION_CONFLICT",
+                    "这条记录已被修改或撤销，请刷新后重试",
+                    current_version=current["version"],
+                )
         _bump_requests(conn, period_id)
         row = conn.execute(
             f"SELECT {REQUEST_COLUMNS} FROM period_request r JOIN staff s ON s.id = r.staff_id "

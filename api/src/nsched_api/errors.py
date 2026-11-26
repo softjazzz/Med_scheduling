@@ -41,6 +41,10 @@ UNIQUE_CONSTRAINTS = {
         "APPROVAL_ALREADY_ACTIVE",
         "该排班周期已有待审批或已审批的记录",
     ),
+    "open_shift_active_slot_uniq": (
+        "OPEN_SHIFT_DUPLICATE",
+        "该日期班次岗位已存在未关闭的开放班",
+    ),
 }
 
 
