@@ -1,0 +1,332 @@
+// S36 (4C): Tiered on-call definitions & rotation, Tier-2 (department) & Tier-3 (campus)
+// publishing, cross-midnight call -> arrive -> duplicate-arrive conflict (409 ONCALL_ALREADY_ARRIVED)
+// -> handover (actual_on_duty_minutes) -> Excel export, head_nurse 8-item sider compatibility,
+// and #/mobile 390x844 nurse self check-in/handover with 0px horizontal overflow (AC-07, AC-08).
+//
+// Runs either standalone (`node web/e2e/s36-tiered-oncall-ledger.mjs`) or inside `web/e2e/run.mjs`.
+
+import assert from "node:assert/strict";
+import { rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { runBrowserAcceptance } from "./browser-fixture.mjs";
+
+async function signInWithToken(page, token, hash = "#/oncall") {
+  const normalized = hash.startsWith("#") ? hash : `#${hash}`;
+  await page.evaluate(
+    ([t, h]) => {
+      sessionStorage.setItem("nsched.token", t);
+      window.history.replaceState(null, "", `/${h}`);
+    },
+    [token, normalized],
+  );
+  await page.reload();
+  if (normalized.startsWith("#/mobile")) {
+    await page.locator('[data-testid="mobile-portal"]').waitFor({ timeout: 15000 });
+  } else {
+    await page.locator(".ward-select").first().waitFor({ timeout: 15000 });
+  }
+}
+
+function addDaysIso(isoDate, days) {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+export async function verifyS36TieredOncallLedger(args) {
+  const { page, baseUrl, token, s36 } = args;
+  assert.ok(s36?.dept_head_nurse_token, "S36 requires s36.dept_head_nurse_token from e2e_env.py");
+  assert.ok(s36?.nursing_dept_writer_token, "S36 requires s36.nursing_dept_writer_token from e2e_env.py");
+  assert.ok(s36?.nurse_token, "S36 requires s36.nurse_token from e2e_env.py");
+
+  const checks = [];
+  const check = (cond, msg) => {
+    assert.ok(cond, msg);
+    checks.push(msg);
+  };
+
+  const apiCall = async (method, suffix, body, authToken, extraHeaders = {}) => {
+    const resp = await fetch(`${baseUrl}/api/v1${suffix}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": crypto.randomUUID(),
+        ...extraHeaders,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await resp.json().catch(() => null);
+    return { status: resp.status, ok: resp.ok, data };
+  };
+
+  // =========================================================================
+  // 1. Desktop 1440x900: head_nurse PC sider strictly 8 items + header-oncall-link
+  // =========================================================================
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInWithToken(page, token, "#/workbench");
+
+  const siderCount = await page.locator(".app-sider .ant-menu-item").count();
+  check(siderCount === 8, `S36 AC-07: head_nurse PC sider keeps strictly 8 menu items (${siderCount})`);
+
+  const headerLink = page.locator('[data-testid="header-oncall-link"]');
+  await headerLink.waitFor({ timeout: 10000 });
+  await headerLink.click();
+  await page.locator('[data-testid="oncall-ledger-page"]').waitFor({ timeout: 10000 });
+  const bannerText = await page.locator('[data-testid="oncall-policy-banner"]').innerText();
+  check(
+    bannerText.includes("仅记录实到分钟，整段听班不计出勤"),
+    "S36 AC-07: header-oncall-link navigates to #/oncall and shows Route A policy banner",
+  );
+
+  // =========================================================================
+  // 2. Desktop 1440x900: dept_head_nurse Tier-2 definition, rotation, generate & publish
+  // =========================================================================
+  await signInWithToken(page, s36.dept_head_nurse_token, "#/oncall");
+  await page.locator('[data-testid="oncall-definitions-tab"]').waitFor({ timeout: 10000 });
+
+  await page.locator('[data-testid="oncall-add-definition-btn"]').click();
+  const defModal = page.locator('[data-testid="oncall-definition-modal"]');
+  await defModal.waitFor({ timeout: 5000 });
+  await defModal.getByLabel("定义名称").fill("S36大科夜班二值");
+  await defModal.getByLabel("班次代码").fill("二值");
+  await page.locator(".ant-modal-footer button.ant-btn-primary").click();
+  await page.getByText("听班定义已创建").waitFor({ timeout: 10000 });
+  await page.locator(".ant-table-row", { hasText: "S36大科夜班二值" }).waitFor({ timeout: 10000 });
+  check(true, "S36 AC-01/07: dept_head_nurse creates Tier-2 on-call definition via UI");
+
+  // Maintain rotation order: add OC02 then OC01, move OC01 up to #1
+  await page.locator('[data-testid^="oncall-rotation-btn-"]').first().click();
+  const rotDrawer = page.locator('[data-testid="oncall-rotation-drawer"]');
+  await rotDrawer.waitFor({ timeout: 5000 });
+
+  const pickStaff = async (labelPart) => {
+    await rotDrawer.locator('[data-testid="rotation-staff-select"]').click();
+    const dd = page.locator(".ant-select-dropdown:visible").last();
+    await dd.waitFor({ timeout: 5000 });
+    await dd.locator(".ant-select-item-option", { hasText: labelPart }).first().click();
+    await rotDrawer.locator('[data-testid="rotation-add-member-btn"]').click();
+  };
+  await pickStaff("OC02");
+  await pickStaff("OC01");
+  await rotDrawer.locator('[data-testid="rotation-move-up-OC01"]').click();
+  await page.locator('[data-testid="rotation-save-btn"]').click();
+  await page.getByText("轮转顺序已保存").waitFor({ timeout: 10000 });
+  await page.locator(".ant-table-row", { hasText: "2 人" }).waitFor({ timeout: 10000 });
+  check(true, "S36 AC-01/07: rotation members added and reordered via UI drawer");
+
+  // Generate & publish Tier-2 schedules
+  await page.getByRole("tab", { name: "分级排班与发布" }).click();
+  await page.locator('[data-testid="oncall-schedules-tab"]').waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="schedule-generate-btn"]').click();
+  await page.getByText(/已按轮转顺序生成 \d+ 条听班草案/).waitFor({ timeout: 10000 });
+
+  // Verify mobile channel publish is blocked with 403 PUBLISH_PC_ONLY
+  const schedListRes = await apiCall(
+    "GET",
+    `/oncall/schedules?tier=oncall_tier2&scope_level=department&scope_id=${s36.department_id}`,
+    undefined,
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(schedListRes.ok && schedListRes.data.length >= 2, "generated >= 2 Tier-2 draft schedules");
+  const firstDate = schedListRes.data[0].duty_date;
+  const lastDate = schedListRes.data[schedListRes.data.length - 1].duty_date;
+  const h5PubRes = await apiCall(
+    "POST",
+    "/oncall/schedules/publish",
+    {
+      tier: "oncall_tier2",
+      scope_level: "department",
+      scope_id: s36.department_id,
+      date_from: firstDate,
+      date_to: lastDate,
+    },
+    s36.dept_head_nurse_token,
+    { "X-Client-Channel": "h5" },
+  );
+  check(
+    h5PubRes.status === 403 && h5PubRes.data?.code === "PUBLISH_PC_ONLY",
+    `S36 AC-02: mobile channel Tier-2 publish rejected with 403 PUBLISH_PC_ONLY (got ${h5PubRes.status} ${h5PubRes.data?.code})`,
+  );
+
+  // Publish on PC UI
+  await page.locator('[data-testid="schedule-publish-btn"]').click();
+  await page.getByText(/已发布 \d+ 条大科二值排班/).waitFor({ timeout: 10000 });
+  await page.locator(".ant-table-row", { hasText: "已发布" }).first().waitFor({ timeout: 10000 });
+  check(true, "S36 AC-02/07: Tier-2 schedules generated and published on PC workbench");
+
+  // =========================================================================
+  // 3. Desktop 1440x900: nursing_dept Tier-3 (campus) definition, rotation & publish
+  // =========================================================================
+  await signInWithToken(page, s36.nursing_dept_writer_token, "#/oncall");
+  await page.locator('[data-testid="oncall-definitions-tab"]').waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="oncall-add-definition-btn"]').click();
+  const tier3Modal = page.locator('[data-testid="oncall-definition-modal"]');
+  await tier3Modal.waitFor({ timeout: 5000 });
+  await tier3Modal.getByLabel("定义名称").fill("S36院区总值三值");
+  await tier3Modal.getByLabel("班次代码").fill("三值");
+  await page.locator(".ant-modal-footer button.ant-btn-primary").click();
+  await page.getByText("听班定义已创建").waitFor({ timeout: 10000 });
+  await page.locator(".ant-table-row", { hasText: "S36院区总值三值" }).waitFor({ timeout: 10000 });
+
+  await page.locator('[data-testid^="oncall-rotation-btn-"]').first().click();
+  const tier3Drawer = page.locator('[data-testid="oncall-rotation-drawer"]');
+  await tier3Drawer.waitFor({ timeout: 5000 });
+  await tier3Drawer.locator('[data-testid="rotation-staff-select"]').click();
+  const dd3 = page.locator(".ant-select-dropdown:visible").last();
+  await dd3.waitFor({ timeout: 5000 });
+  await dd3.locator(".ant-select-item-option", { hasText: "OC02" }).first().click();
+  await tier3Drawer.locator('[data-testid="rotation-add-member-btn"]').click();
+  await page.locator('[data-testid="rotation-save-btn"]').click();
+  await page.getByText("轮转顺序已保存").waitFor({ timeout: 10000 });
+
+  await page.getByRole("tab", { name: "分级排班与发布" }).click();
+  await page.locator('[data-testid="schedule-generate-btn"]').click();
+  await page.getByText(/已按轮转顺序生成 \d+ 条听班草案/).waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="schedule-publish-btn"]').click();
+  await page.getByText(/已发布 \d+ 条院区三值排班/).waitFor({ timeout: 10000 });
+  check(true, "S36 AC-02/07: nursing_dept creates and publishes Tier-3 campus schedules via UI");
+
+  // =========================================================================
+  // 4. Desktop 1440x900: Call -> Cross-midnight Arrive -> Duplicate Arrive 409 -> Handover -> Excel
+  // =========================================================================
+  await signInWithToken(page, s36.dept_head_nurse_token, "#/oncall");
+  await page.getByRole("tab", { name: "呼叫与事件台账" }).click();
+  await page.locator('[data-testid="oncall-events-tab"]').waitFor({ timeout: 10000 });
+
+  // Open Call Modal and initiate cross-midnight call at 23:30 on firstDate
+  await page.locator('[data-testid="oncall-call-btn"]').click();
+  const callModal = page.locator('[data-testid="oncall-call-modal"]');
+  await callModal.waitFor({ timeout: 5000 });
+  const nextDate = addDaysIso(firstDate, 1);
+  await callModal.locator('[data-testid="call-at-input"]').fill(`${firstDate} 23:30`);
+  await callModal.locator('[data-testid="call-reason-input"]').fill("S36夜间急诊手术增援");
+  await page.locator(".ant-modal-footer button.ant-btn-primary").click();
+  await page.getByText("已发起听班呼叫并发送私发通知").waitFor({ timeout: 10000 });
+  await page.locator(".ant-table-row", { hasText: "已呼叫" }).first().waitFor({ timeout: 10000 });
+  check(true, "S36 AC-02/03: on-call event initiated via UI");
+
+  // Arrive cross-midnight at nextDate 00:15
+  await page.locator('[data-testid^="event-arrive-btn-"]').first().click();
+  const arriveModal = page.locator('[data-testid="oncall-arrive-modal"]');
+  await arriveModal.waitFor({ timeout: 5000 });
+  await arriveModal.locator('[data-testid="arrive-at-input"]').fill(`${nextDate} 00:15`);
+  await arriveModal.locator('[data-testid="arrive-note-input"]').fill("已到岗接诊");
+  await page.locator(".ant-modal-footer button.ant-btn-primary").click();
+  await page.getByText("签到到岗已记录").waitFor({ timeout: 10000 });
+  await page.locator(".ant-table-row", { hasText: "已到岗" }).first().waitFor({ timeout: 10000 });
+  check(true, "S36 AC-03: cross-midnight arrival recorded via UI");
+
+  // Verify duplicate arrival with a different Idempotency-Key returns 409 ONCALL_ALREADY_ARRIVED
+  const eventsRes = await apiCall(
+    "GET",
+    `/oncall/events?tier=oncall_tier2&scope_level=department&scope_id=${s36.department_id}`,
+    undefined,
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(eventsRes.ok && eventsRes.data.length === 1, "expected 1 Tier-2 event");
+  const ev1 = eventsRes.data[0];
+  const dupArrive = await apiCall(
+    "POST",
+    `/oncall/events/${ev1.id}/arrive`,
+    { arrived_at: `${nextDate}T00:20:00+08:00`, arrival_note: "重复签到" },
+    s36.dept_head_nurse_token,
+  );
+  check(
+    dupArrive.status === 409 && dupArrive.data?.code === "ONCALL_ALREADY_ARRIVED",
+    `S36 AC-03: duplicate arrival rejected with 409 ONCALL_ALREADY_ARRIVED (got ${dupArrive.status} ${dupArrive.data?.code})`,
+  );
+
+  // Handover cross-midnight at nextDate 02:30 -> actual_on_duty_minutes == 135, duty_date == firstDate
+  await page.locator('[data-testid^="event-handover-btn-"]').first().click();
+  const handoverModal = page.locator('[data-testid="oncall-handover-modal"]');
+  await handoverModal.waitFor({ timeout: 5000 });
+  await handoverModal.locator('[data-testid="handover-at-input"]').fill(`${nextDate} 02:30`);
+  await handoverModal.locator('[data-testid="handover-note-input"]').fill("手术结束交接完成");
+  await page.locator(".ant-modal-footer button.ant-btn-primary").click();
+  await page.getByText("交接完成，实到 135 分钟").waitFor({ timeout: 10000 });
+  await page.locator(".ant-table-row", { hasText: "135 分钟" }).first().waitFor({ timeout: 10000 });
+  check(true, "S36 AC-02/03: cross-midnight handover computes exact 135 actual_on_duty_minutes on original duty_date");
+
+  // Export Excel ledger
+  const [downloadEv] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator('[data-testid="oncall-export-btn"]').click(),
+  ]);
+  const xlsxPath = path.join(tmpdir(), `s36-export-${Date.now()}.xlsx`);
+  await downloadEv.saveAs(xlsxPath);
+  const xlsxSize = statSync(xlsxPath).size;
+  rmSync(xlsxPath, { force: true });
+  check(
+    downloadEv.suggestedFilename().endsWith(".xlsx") && xlsxSize > 1000,
+    `S36 AC-05/07: event ledger exported as Excel (${downloadEv.suggestedFilename()}, ${xlsxSize} bytes)`,
+  );
+
+  // =========================================================================
+  // 5. Mobile 390x844: Nurse #/mobile on-call check-in & handover + 0px overflow
+  // =========================================================================
+  // Create a fresh call for OC01 on the 3rd published date (index 2, since OC01 is index 0, 2, 4...)
+  const pubSchedsRes = await apiCall(
+    "GET",
+    `/oncall/schedules?tier=oncall_tier2&scope_level=department&scope_id=${s36.department_id}&status=published`,
+    undefined,
+    s36.dept_head_nurse_token,
+  );
+  const oc01FutureSched = pubSchedsRes.data.find(
+    (s) => s.staff_id === s36.nurse_staff_id && s.duty_date !== firstDate,
+  );
+  assert.ok(oc01FutureSched, "expected another published Tier-2 shift for OC01");
+  const mobileCallRes = await apiCall(
+    "POST",
+    "/oncall/events",
+    {
+      source_kind: "tiered_oncall_schedule",
+      source_schedule_entry_id: oc01FutureSched.id,
+      called_at: `${oc01FutureSched.duty_date}T20:00:00+08:00`,
+      call_reason: "移动端听班签到验收",
+    },
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(mobileCallRes.ok, `create mobile call event: ${mobileCallRes.status}`);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInWithToken(page, s36.nurse_token, "#/mobile");
+  await page.locator('[data-testid="mobile-nav-actions"]').click();
+  await page.locator('[data-testid="mobile-oncall-card"]').waitFor({ timeout: 10000 });
+
+  const overflowBefore = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  check(
+    overflowBefore <= 1,
+    `S36 AC-08: #/mobile on-call card has 0px horizontal overflow at 390px (delta=${overflowBefore}px)`,
+  );
+
+  await page.locator('[data-testid="mobile-oncall-arrive-btn"]').first().click();
+  await page.getByText("听班签到到岗成功").waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="mobile-oncall-handover-btn"]').first().waitFor({ timeout: 10000 });
+  check(true, "S36 AC-07/08: nurse completes one-click on-call arrival on 390px #/mobile");
+
+  await page.locator('[data-testid="mobile-oncall-handover-btn"]').first().click();
+  await page.getByText(/交接完成，实到 \d+ 分钟/).waitFor({ timeout: 10000 });
+  const overflowAfter = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  check(
+    overflowAfter <= 1,
+    `S36 AC-08: #/mobile stays 0px horizontal overflow after handover (delta=${overflowAfter}px)`,
+  );
+
+  // Restore desktop viewport for any subsequent checks
+  await page.setViewportSize({ width: 1440, height: 900 });
+  return checks;
+}
+
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  await runBrowserAcceptance(verifyS36TieredOncallLedger, { withWorker: false });
+}

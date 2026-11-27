@@ -117,6 +117,7 @@ export async function runBrowserAcceptance(verify, { withWorker = false } = {}) 
       s32: info.s32,
       s33: info.s33,
       s35: info.s35,
+      s36: info.s36,
     });
     for (const check of checks) console.log(`ok ${check}`);
     if (errors.length) throw new Error(errors.join(" | "));

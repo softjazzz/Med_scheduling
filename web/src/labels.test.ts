@@ -7,6 +7,11 @@ import {
   CHANGE_REQUEST_STATUS_TEXT,
   CHANGE_REQUEST_TYPE_TEXT,
   LEAVE_COVERAGE_RULE_KIND_TEXT,
+  ONCALL_CONFLICT_KIND_TEXT,
+  ONCALL_EVENT_STATUS_TEXT,
+  ONCALL_SCHEDULE_STATUS_TEXT,
+  ONCALL_SCOPE_LEVEL_TEXT,
+  ONCALL_TIER_TEXT,
   OPEN_SHIFT_SLOT_TEXT,
   OPEN_SHIFT_STATUS_TEXT,
   OVERTIME_COMP_MODE_TEXT,
@@ -65,6 +70,35 @@ describe("S35 Chinese labels", () => {
       OPEN_SHIFT_SLOT_TEXT,
       LEAVE_COVERAGE_RULE_KIND_TEXT,
       BCC_EVENT_TYPE_TEXT,
+    ]) {
+      for (const [k, v] of Object.entries(dict)) {
+        expect(v).not.toBe(k);
+        expect(/[\u4e00-\u9fa5]/.test(v)).toBe(true);
+      }
+    }
+  });
+});
+
+describe("S36 Chinese labels", () => {
+  it("maps all S36 tiered on-call enums to Chinese without raw English leakage", () => {
+    expect(ONCALL_TIER_TEXT.standby).toBe("病区备班");
+    expect(ONCALL_TIER_TEXT.oncall_tier2).toBe("大科二值");
+    expect(ONCALL_TIER_TEXT.oncall_tier3).toBe("院区三值");
+    expect(ONCALL_EVENT_STATUS_TEXT.called).toBe("已呼叫");
+    expect(ONCALL_EVENT_STATUS_TEXT.arrived).toBe("已到岗");
+    expect(ONCALL_EVENT_STATUS_TEXT.handed_over).toBe("已交接");
+    expect(ONCALL_EVENT_STATUS_TEXT.cancelled).toBe("已取消");
+    expect(BCC_EVENT_TYPE_TEXT.oncall_published).toBe("听班排班发布");
+    expect(BCC_EVENT_TYPE_TEXT.oncall_called).toBe("听班呼叫通知");
+    expect(BCC_EVENT_TYPE_TEXT.oncall_arrived).toBe("听班到岗确认");
+    expect(BCC_EVENT_TYPE_TEXT.oncall_handed_over).toBe("听班交接完成");
+
+    for (const dict of [
+      ONCALL_TIER_TEXT,
+      ONCALL_SCOPE_LEVEL_TEXT,
+      ONCALL_SCHEDULE_STATUS_TEXT,
+      ONCALL_EVENT_STATUS_TEXT,
+      ONCALL_CONFLICT_KIND_TEXT,
     ]) {
       for (const [k, v] of Object.entries(dict)) {
         expect(v).not.toBe(k);

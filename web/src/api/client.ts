@@ -9,6 +9,7 @@ export class ApiError extends Error {
   readonly code: string;
   readonly detail: string;
   readonly errors: { path?: string; message: string; row?: number; column?: string }[];
+  readonly conflict?: Record<string, unknown>;
 
   constructor(status: number, body: Record<string, unknown>) {
     super(String(body.title ?? `请求失败（${status}）`));
@@ -16,6 +17,9 @@ export class ApiError extends Error {
     this.code = String(body.code ?? "UNKNOWN");
     this.detail = String(body.detail ?? "");
     this.errors = Array.isArray(body.errors) ? (body.errors as ApiError["errors"]) : [];
+    if (body.conflict && typeof body.conflict === "object") {
+      this.conflict = body.conflict as Record<string, unknown>;
+    }
   }
 
   /** One line for a toast: title plus detail. */

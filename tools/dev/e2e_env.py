@@ -412,6 +412,83 @@ def seed_s33_fortnight(conn: Conn, tenant: UUID) -> dict[str, str]:
     }
 
 
+def seed_s36_oncall(conn: Conn, tenant: UUID) -> dict[str, str]:
+    """Isolated campus/department/ward fixture for S36 tiered on-call browser acceptance."""
+    campus_id = admin.create_site(conn, tenant, "S36_CAMPUS", "听班验收院区（合成）")
+    dept_id = admin.create_department(
+        conn, tenant, "DEPT_S36", "听班验收大科（合成）", campus_id=campus_id
+    )
+    ward_id = admin.create_ward(
+        conn,
+        tenant,
+        "S36W",
+        "听班验收病区（合成）",
+        site_ids=[campus_id],
+        department_id=dept_id,
+    )
+
+    shifts = TEMPLATES["apn"]["shift_types"]
+    for i, shift in enumerate(shifts):
+        insert_shift_type(conn, tenant, ward_id, {"sort_order": i * 10} | shift)
+
+    staff_rows: list[dict[str, object]] = []
+    for i in range(3):
+        row = insert_staff(
+            conn,
+            tenant,
+            ward_id,
+            {
+                "code": f"OC{i + 1:02d}",
+                "employee_no": f"S36{i + 1:03d}",
+                "name": f"听班验收护士{i + 1:02d}",
+                "labels": ["N2"],
+                "pools": ["rotating"],
+                "target_minutes": 40 * 60,
+            },
+        )
+        staff_rows.append(dict(row))
+
+    period_id = uuid7()
+    conn.execute(
+        "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date, holidays) "
+        "VALUES (%s, %s, %s, %s, %s, %s)",
+        (period_id, tenant, ward_id, date(2027, 6, 7), date(2027, 6, 13), []),
+    )
+
+    dept_head = admin.create_user(conn, tenant, "S36验收科护士长", "dept_head_nurse")
+    admin.grant_org_scope(conn, tenant, dept_head, "department", dept_id, "write")
+    dept_head_token = admin.issue_token(conn, dept_head)
+
+    nursing_dept_writer = admin.create_user(conn, tenant, "S36验收护理部", "nursing_dept")
+    admin.grant_org_scope(conn, tenant, nursing_dept_writer, "campus", campus_id, "write")
+    nursing_dept_writer_token = admin.issue_token(conn, nursing_dept_writer)
+
+    oc01_id = staff_rows[0]["id"]
+    assert isinstance(oc01_id, UUID)
+    nurse_user = admin.create_user(
+        conn,
+        tenant,
+        "听班验收护士01",
+        "nurse",
+        [ward_id],
+        staff_id=oc01_id,
+        employee_no="S36001",
+    )
+    nurse_token = admin.issue_token(conn, nurse_user)
+
+    return {
+        "campus_id": str(campus_id),
+        "department_id": str(dept_id),
+        "ward_id": str(ward_id),
+        "dept_head_nurse_token": dept_head_token,
+        "nursing_dept_writer_token": nursing_dept_writer_token,
+        "nurse_token": nurse_token,
+        "nurse_staff_id": str(oc01_id),
+        "nurse_code": "OC01",
+        "nurse_name": "听班验收护士01",
+    }
+
+
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
@@ -461,6 +538,7 @@ def main() -> None:
             nursing_dept_token = admin.issue_token(conn, nursing_dept_user)
             s32 = seed_s32_joint(conn, tenant)
             s33 = seed_s33_fortnight(conn, tenant)
+            s36 = seed_s36_oncall(conn, tenant)
             unbound_nurse_user = admin.create_user(
                 conn, tenant, "S35待绑定护士", "nurse", [demo_ward]
             )
@@ -499,6 +577,7 @@ def main() -> None:
             "s32": s32,
             "s33": s33,
             "s35": s35,
+            "s36": s36,
         }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin

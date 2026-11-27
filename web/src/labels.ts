@@ -8,7 +8,11 @@ import type {
   GovernanceSourceLevel,
   Job,
   LeaveCoverageRuleKind,
+  OncallEventStatus,
+  OncallScheduleStatus,
+  OncallScopeLevel,
   OncallSlot,
+  OncallTier,
   OpenShiftSlot,
   OpenShiftStatus,
   OvertimeCompMode,
@@ -231,4 +235,40 @@ export const BCC_EVENT_TYPE_TEXT: Record<BccNotificationEventType, string> = {
   open_shift_approved: "开放班认领生效",
   open_shift_closed: "开放班已关闭",
   manual_bcc: "病区私发通知",
+  oncall_published: "听班排班发布",
+  oncall_called: "听班呼叫通知",
+  oncall_arrived: "听班到岗确认",
+  oncall_handed_over: "听班交接完成",
+};
+
+// -- S36 (4C) labels --
+
+export const ONCALL_TIER_TEXT: Record<OncallTier, string> = {
+  standby: "病区备班",
+  oncall_tier2: "大科二值",
+  oncall_tier3: "院区三值",
+};
+
+export const ONCALL_SCOPE_LEVEL_TEXT: Record<OncallScopeLevel, string> = {
+  ward: "病区",
+  department: "大科",
+  campus: "院区",
+};
+
+export const ONCALL_SCHEDULE_STATUS_TEXT: Record<OncallScheduleStatus, string> = {
+  draft: "草稿",
+  published: "已发布",
+  superseded: "已替代",
+};
+
+export const ONCALL_EVENT_STATUS_TEXT: Record<OncallEventStatus, string> = {
+  called: "已呼叫",
+  arrived: "已到岗",
+  handed_over: "已交接",
+  cancelled: "已取消",
+};
+
+export const ONCALL_CONFLICT_KIND_TEXT: Record<string, string> = {
+  active_oncall_event: "已有进行中的听班到岗事件",
+  published_primary_shift: "处于已发布主班在岗时段",
 };

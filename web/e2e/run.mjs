@@ -29,6 +29,7 @@ import { verifyS32JointSolveDrawer } from "./s32-joint-solve-drawer.mjs";
 import { verifyS33FortnightSplitPublish } from "./s33-fortnight-split-publish.mjs";
 import { verifyS34BatchEditDashboard } from "./s34-batch-edit-dashboard.mjs";
 import { verifyS35RequestsMobileH5 } from "./s35-requests-mobile-h5.mjs";
+import { verifyS36TieredOncallLedger } from "./s36-tiered-oncall-ledger.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1106,6 +1107,17 @@ async function main() {
       token: info.head_nurse_token,
       nurseToken: info.nurse_token,
       s35: info.s35,
+    })) {
+      check(true, description);
+    }
+
+    step = "s36-tiered-oncall-ledger";
+    for (const description of await verifyS36TieredOncallLedger({
+      page,
+      baseUrl,
+      wardId: info.ward,
+      token: info.head_nurse_token,
+      s36: info.s36,
     })) {
       check(true, description);
     }

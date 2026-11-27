@@ -1091,7 +1091,11 @@ export type BccNotificationEventType =
   | "change_request_rejected"
   | "open_shift_approved"
   | "open_shift_closed"
-  | "manual_bcc";
+  | "manual_bcc"
+  | "oncall_published"
+  | "oncall_called"
+  | "oncall_arrived"
+  | "oncall_handed_over";
 
 export interface BccNotification {
   id: string;
@@ -1136,4 +1140,125 @@ export interface MobileRosterResponse {
   };
   my_shifts?: MobileRosterEntry[];
   ward_roster: MobileRosterEntry[];
+}
+
+// -- S36 (4C): Tiered on-call definitions, rotation, schedules & event ledger --
+
+export type OncallTier = "standby" | "oncall_tier2" | "oncall_tier3";
+export type OncallScopeLevel = "ward" | "department" | "campus";
+export type OncallScheduleStatus = "draft" | "published" | "superseded";
+export type OncallEventStatus = "called" | "arrived" | "handed_over" | "cancelled";
+export type OncallEventSourceKind = "ward_roster_assignment" | "tiered_oncall_schedule";
+
+export interface OncallRotationMember {
+  id: string;
+  staff_id: string;
+  staff_ward_id: string;
+  staff_code: string;
+  staff_name: string;
+  ward_name: string;
+  group_name: string;
+  sort_order: number;
+  qualified: boolean;
+  active: boolean;
+}
+
+export interface OncallDefinition {
+  id: string;
+  tier: OncallTier;
+  scope_level: OncallScopeLevel;
+  scope_id: string;
+  scope_name: string;
+  name: string;
+  description: string;
+  group_name: string;
+  shift_code: string;
+  default_segments: ShiftSegment[];
+  rotation_enabled: boolean;
+  active: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  rotation_members: OncallRotationMember[];
+}
+
+export interface OncallScheduleEntry {
+  id: string;
+  source_kind: OncallEventSourceKind;
+  source_schedule_entry_id?: string;
+  source_ward_id?: string;
+  source_period_id?: string;
+  source_roster_version?: number;
+  source_assignment_id?: string;
+  definition_id?: string;
+  definition_name?: string;
+  tier: OncallTier;
+  scope_level: OncallScopeLevel;
+  scope_id: string;
+  scope_name: string;
+  duty_date: string;
+  staff_id: string;
+  staff_ward_id: string;
+  staff_code: string;
+  staff_name: string;
+  shift_code: string;
+  segments: ShiftSegment[];
+  shift_start_at: string;
+  shift_end_at: string;
+  status: OncallScheduleStatus;
+  published_version: number | null;
+  published_at?: string | null;
+  note?: string | null;
+  version?: number;
+}
+
+export interface OncallGenerateSchedulesResponse {
+  generated_count: number;
+  entries: OncallScheduleEntry[];
+}
+
+export interface OncallPublishSchedulesResponse {
+  published_count: number;
+  published_version: number;
+  notification_summary?: Record<string, unknown>;
+  entries: OncallScheduleEntry[];
+}
+
+export interface OncallEvent {
+  id: string;
+  tier: OncallTier;
+  scope_level: OncallScopeLevel;
+  scope_id: string;
+  scope_name: string;
+  staff_id: string;
+  staff_ward_id: string;
+  staff_code: string;
+  staff_name: string;
+  duty_date: string;
+  source_kind: OncallEventSourceKind;
+  shift_code: string;
+  shift_start_at: string;
+  shift_end_at: string;
+  status: OncallEventStatus;
+  call_reason: string;
+  called_at: string;
+  arrived_at: string | null;
+  arrival_note: string | null;
+  handed_over_at: string | null;
+  handover_note: string | null;
+  actual_on_duty_minutes: number | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  source_ward_id?: string | null;
+  source_period_id?: string | null;
+  source_roster_version?: number | null;
+  source_assignment_id?: string | null;
+  source_schedule_entry_id?: string | null;
+  called_by?: string;
+  arrived_by?: string | null;
+  handed_over_by?: string | null;
+  cancelled_by?: string | null;
 }

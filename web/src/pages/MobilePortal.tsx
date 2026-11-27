@@ -35,6 +35,7 @@ import type {
   BccNotificationsResponse,
   MobileRosterEntry,
   MobileRosterResponse,
+  OncallEvent,
   OpenShift,
   Period,
   PeriodRequest,
@@ -47,6 +48,8 @@ import {
   BCC_EVENT_TYPE_TEXT,
   dayLabel,
   hours,
+  ONCALL_EVENT_STATUS_TEXT,
+  ONCALL_TIER_TEXT,
   OPEN_SHIFT_SLOT_TEXT,
   OPEN_SHIFT_STATUS_TEXT,
   ROLE_TEXT,
@@ -82,6 +85,7 @@ export function MobilePortal() {
 
   const [openShifts, setOpenShifts] = useState<OpenShift[]>([]);
   const [requests, setRequests] = useState<PeriodRequest[]>([]);
+  const [myOncallEvents, setMyOncallEvents] = useState<OncallEvent[]>([]);
   const [inbox, setInbox] = useState<BccNotificationsResponse>({ unread_count: 0, items: [] });
 
   const [busy, setBusy] = useState(false);
@@ -144,11 +148,25 @@ export function MobilePortal() {
     }
   }, []);
 
+  const loadMyOncallEvents = useCallback(async () => {
+    if (!isNurse || !myStaffId) {
+      setMyOncallEvents([]);
+      return;
+    }
+    try {
+      const rows = await api.get<OncallEvent[]>("/oncall/events?mine_only=true");
+      setMyOncallEvents(rows);
+    } catch {
+      // Ignore transient errors
+    }
+  }, [isNurse, myStaffId]);
+
   useEffect(() => {
     void loadMobileRoster();
     void loadActionsData();
     void loadInbox();
-  }, [loadMobileRoster, loadActionsData, loadInbox]);
+    void loadMyOncallEvents();
+  }, [loadMobileRoster, loadActionsData, loadInbox, loadMyOncallEvents]);
 
   const availableDates = useMemo(() => {
     const set = new Set<string>();
@@ -296,6 +314,44 @@ export function MobilePortal() {
       await loadInbox();
     } catch (err) {
       message.error(errorText(err));
+    }
+  };
+
+  const handleMobileOncallArrive = async (ev: OncallEvent) => {
+    setBusy(true);
+    try {
+      const calledMs = new Date(ev.called_at).getTime();
+      const targetMs = Math.max(Date.now(), Number.isNaN(calledMs) ? Date.now() : calledMs + 15 * 60_000);
+      await api.post<OncallEvent>(`/oncall/events/${ev.id}/arrive`, {
+        arrived_at: new Date(targetMs).toISOString(),
+        arrival_note: "移动端签到到岗",
+        expected_version: ev.version,
+      });
+      message.success("听班签到到岗成功");
+      await Promise.all([loadMyOncallEvents(), loadInbox()]);
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMobileOncallHandover = async (ev: OncallEvent) => {
+    setBusy(true);
+    try {
+      const arrivedMs = new Date(ev.arrived_at ?? ev.called_at).getTime();
+      const targetMs = Math.max(Date.now(), Number.isNaN(arrivedMs) ? Date.now() : arrivedMs + 45 * 60_000);
+      const updated = await api.post<OncallEvent>(`/oncall/events/${ev.id}/handover`, {
+        handed_over_at: new Date(targetMs).toISOString(),
+        handover_note: "移动端完成交接",
+        expected_version: ev.version,
+      });
+      message.success(`交接完成，实到 ${updated.actual_on_duty_minutes ?? 0} 分钟`);
+      await Promise.all([loadMyOncallEvents(), loadInbox()]);
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -520,6 +576,79 @@ export function MobilePortal() {
           </div>
         ) : tab === "actions" ? (
           <div data-testid="mobile-tab-actions">
+            {isNurse && myStaffId && (
+              <Card
+                size="small"
+                title="我的听班与签到"
+                className="mb"
+                data-testid="mobile-oncall-card"
+              >
+                {myOncallEvents.length === 0 ? (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待处理的听班呼叫" />
+                ) : (
+                  <List
+                    size="small"
+                    dataSource={myOncallEvents}
+                    renderItem={(ev) => (
+                      <List.Item
+                        style={{ display: "block", padding: "8px 0" }}
+                        data-testid={`mobile-oncall-item-${ev.id}`}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                          <Space size={4} wrap>
+                            <Tag color="blue">{ONCALL_TIER_TEXT[ev.tier] ?? ev.tier}</Tag>
+                            <strong>{ev.duty_date}</strong>
+                            <Tag>{ev.shift_code}</Tag>
+                          </Space>
+                          <Tag
+                            color={
+                              ev.status === "handed_over"
+                                ? "green"
+                                : ev.status === "arrived"
+                                  ? "processing"
+                                  : ev.status === "called"
+                                    ? "orange"
+                                    : "default"
+                            }
+                          >
+                            {ONCALL_EVENT_STATUS_TEXT[ev.status] ?? ev.status}
+                          </Tag>
+                        </div>
+                        <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginBottom: 6 }}>
+                          呼叫：{ev.called_at.slice(0, 16).replace("T", " ")}
+                          {ev.actual_on_duty_minutes !== null ? ` · 实到 ${ev.actual_on_duty_minutes} 分钟` : ""}
+                        </Typography.Text>
+                        {ev.status === "called" && (
+                          <Button
+                            size="small"
+                            type="primary"
+                            block
+                            loading={busy}
+                            onClick={() => void handleMobileOncallArrive(ev)}
+                            data-testid="mobile-oncall-arrive-btn"
+                          >
+                            签到到岗
+                          </Button>
+                        )}
+                        {ev.status === "arrived" && (
+                          <Button
+                            size="small"
+                            type="primary"
+                            block
+                            loading={busy}
+                            onClick={() => void handleMobileOncallHandover(ev)}
+                            data-testid="mobile-oncall-handover-btn"
+                          >
+                            完成交接
+                          </Button>
+                        )}
+                      </List.Item>
+                    )}
+                  />
+                )}
+              </Card>
+            )}
+
             {isNurse && !myStaffId && (
               <Card size="small" title="实名绑定" className="mb" data-testid="mobile-bind-card">
                 <Form form={bindForm} layout="vertical" onFinish={handleBind}>

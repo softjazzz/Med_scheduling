@@ -8,6 +8,7 @@ import {
   LogoutOutlined,
   MenuOutlined,
   MobileOutlined,
+  PhoneOutlined,
   RobotOutlined,
   ScheduleOutlined,
   TeamOutlined,
@@ -26,6 +27,7 @@ import { DeptDashboard } from "./pages/DeptDashboard";
 import { History } from "./pages/History";
 import { Login } from "./pages/Login";
 import { MobilePortal } from "./pages/MobilePortal";
+import { OncallLedger } from "./pages/OncallLedger";
 import { PrintMonthlyView } from "./pages/PrintMonthlyView";
 import { PrintView } from "./pages/PrintView";
 import { Requests } from "./pages/Requests";
@@ -50,6 +52,7 @@ const PAGES = [
 const EXTRA_PAGES = [
   { key: "today", label: "今日概览", icon: <DashboardOutlined /> },
   { key: "dept-dashboard", label: "护理部看板", icon: <ApartmentOutlined /> },
+  { key: "oncall", label: "分级听班", icon: <PhoneOutlined /> },
 ] as const;
 
 const ALL_PAGES = [...PAGES, ...EXTRA_PAGES] as const;
@@ -271,7 +274,8 @@ export function App() {
   const page: PageKey = ALL_PAGES.some((p) => p.key === route) ? (route as PageKey) : "workbench";
   const showSiderDashboards = me.role === "nursing_dept" || me.role === "dept_head_nurse";
   const showHeaderTodayLink = me.role === "head_nurse" || me.role === "scheduler_specialist";
-  const visibleMenuPages = showSiderDashboards ? ALL_PAGES : PAGES;
+  const siderDashboardPages = EXTRA_PAGES.filter((p) => p.key !== "oncall");
+  const visibleMenuPages = showSiderDashboards ? [...PAGES, ...siderDashboardPages] : PAGES;
   const menu = (
     <Menu
       mode="inline"
@@ -343,6 +347,17 @@ export function App() {
           )}
           <Button
             size="small"
+            icon={<PhoneOutlined />}
+            aria-label="分级听班"
+            data-testid="header-oncall-link"
+            onClick={() => {
+              window.location.hash = "#/oncall";
+            }}
+          >
+            {!narrow && "分级听班"}
+          </Button>
+          <Button
+            size="small"
             icon={<MobileOutlined />}
             data-testid="header-mobile-link"
             onClick={() => {
@@ -403,6 +418,7 @@ export function App() {
             {page === "assistant" && <Assistant key={session.ward.id} />}
             {page === "today" && <TodayOverview />}
             {page === "dept-dashboard" && <DeptDashboard />}
+            {page === "oncall" && <OncallLedger />}
           </Layout.Content>
         </Layout>
       </Layout>
