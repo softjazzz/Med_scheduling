@@ -1753,6 +1753,10 @@ def handover_event(
         },
     )
 
+    from nsched_api.domain.work_hours import sync_oncall_handover_hours
+
+    sync_oncall_handover_hours(conn, event_id)
+
     enriched = _fetch_event_enriched(conn, event_id)
     scope_names = _scope_name_map(conn, principal.tenant_id)
     return event_out(enriched, scope_names, is_nurse=principal.is_nurse)

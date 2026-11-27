@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0020", version == [{"version_num": "0020"}])
+        self.check("upgraded_to_0021", version == [{"version_num": "0021"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0020"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0021"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -438,23 +438,41 @@ class Rehearsal:
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
 
-        db = "rehearsal_down_0020"
+        db = "rehearsal_down_0021"
         self.restore(maintained, db)
-        def_id_s36 = uuid.uuid4()
+        rule_id_s37 = uuid.uuid4()
         with self.connect(db) as conn:
             conn.execute(
-                "INSERT INTO oncall_definition "
-                "(id, tenant_id, tier, scope_level, scope_id, ward_id, name, shift_code, "
-                "created_by) "
-                "VALUES (%s, %s, 'standby', 'ward', %s, %s, '合成演练备班', 'SB_REH', %s)",
-                (def_id_s36, t, w, w, head),
+                "INSERT INTO hours_comp_rule_config "
+                "(id, tenant_id, scope_level, scope_id, ward_id, updated_by) "
+                "VALUES (%s, %s, 'ward', %s, %s, %s)",
+                (rule_id_s37, t, w, w, head),
             )
         self.refused(
             db,
-            "0020->0019",
-            "0019",
-            "SELECT id, tier FROM oncall_definition",
+            "0021->0020",
+            "0020",
+            "SELECT id, comp_mode FROM hours_comp_rule_config",
         )
+
+        db = "rehearsal_down_0020"
+        self.restore(maintained, db)
+        if self.downgrade(db, "0020"):
+            def_id_s36 = uuid.uuid4()
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO oncall_definition "
+                    "(id, tenant_id, tier, scope_level, scope_id, ward_id, name, shift_code, "
+                    "created_by) "
+                    "VALUES (%s, %s, 'standby', 'ward', %s, %s, '合成演练备班', 'SB_REH', %s)",
+                    (def_id_s36, t, w, w, head),
+                )
+            self.refused(
+                db,
+                "0020->0019",
+                "0019",
+                "SELECT id, tier FROM oncall_definition",
+            )
 
         db = "rehearsal_down_0019"
         self.restore(maintained, db)

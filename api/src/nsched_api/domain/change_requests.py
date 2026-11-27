@@ -512,6 +512,15 @@ def approve_change_request(
             decision="approved",
             created_by=scope.principal.user_id,
         )
+        from nsched_api.domain.work_hours import record_overtime_comp_hours
+
+        record_overtime_comp_hours(
+            conn,
+            scope.tenant_id,
+            scope.ward_id,
+            out,
+            scope.principal.user_id,
+        )
         return change_request_out(out)
 
     # 4 roster-mutating types

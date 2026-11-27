@@ -376,6 +376,16 @@ def publish(
         changes=changes,
         created_by=scope.principal.user_id,
     )
+    from nsched_api.domain.work_hours import sync_published_period_hours
+
+    sync_published_period_hours(
+        conn,
+        scope.tenant_id,
+        scope.ward_id,
+        period["id"],
+        scope.principal.user_id,
+        respect_auto_switch=True,
+    )
     return {
         "published_version": version,
         "kind": kind,
