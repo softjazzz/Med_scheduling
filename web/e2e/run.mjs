@@ -30,6 +30,7 @@ import { verifyS33FortnightSplitPublish } from "./s33-fortnight-split-publish.mj
 import { verifyS34BatchEditDashboard } from "./s34-batch-edit-dashboard.mjs";
 import { verifyS35RequestsMobileH5 } from "./s35-requests-mobile-h5.mjs";
 import { verifyS36TieredOncallLedger } from "./s36-tiered-oncall-ledger.mjs";
+import { verifyS37HoursCompNightAllowance } from "./s37-hours-comp-night-allowance.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1118,6 +1119,17 @@ async function main() {
       wardId: info.ward,
       token: info.head_nurse_token,
       s36: info.s36,
+    })) {
+      check(true, description);
+    }
+
+    step = "s37-hours-comp-night-allowance";
+    for (const description of await verifyS37HoursCompNightAllowance({
+      page,
+      baseUrl,
+      wardId: info.ward,
+      token: info.head_nurse_token,
+      s37: info.s37,
     })) {
       check(true, description);
     }

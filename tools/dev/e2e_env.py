@@ -489,6 +489,151 @@ def seed_s36_oncall(conn: Conn, tenant: UUID) -> dict[str, str]:
     }
 
 
+def seed_s37_hours_payroll(conn: Conn, tenant: UUID) -> dict[str, object]:
+    """Isolated campus/department/ward with synthetic staff, work hours & tokens for S37 E2E."""
+    campus_id = admin.create_site(conn, tenant, "S37_CAMPUS", "工时夜班费验收院区（合成）")
+    dept_id = admin.create_department(
+        conn, tenant, "S37_DEPT", "工时夜班费验收大科（合成）", campus_id=campus_id
+    )
+    ward_id = admin.create_ward(
+        conn,
+        tenant,
+        "S37W",
+        "工时夜班费验收病区（合成）",
+        site_ids=[campus_id],
+        department_id=dept_id,
+    )
+
+    shifts = TEMPLATES["apn"]["shift_types"]
+    for i, shift in enumerate(shifts):
+        shift_payload = {"sort_order": i * 10} | shift
+        if shift.get("is_night"):
+            shift_payload["night_allowance_eligible"] = True
+        insert_shift_type(conn, tenant, ward_id, shift_payload)
+
+    staff_rows: list[dict[str, object]] = []
+    levels = ["N2", "N3", "N1"]
+    for i, lvl in enumerate(levels):
+        row = insert_staff(
+            conn,
+            tenant,
+            ward_id,
+            {
+                "code": f"HP{i + 1:02d}",
+                "employee_no": f"S37{i + 1:03d}",
+                "name": f"工时验收护士{i + 1:02d}",
+                "labels": [lvl],
+                "pools": ["rotating"],
+                "target_minutes": 40 * 60,
+            },
+        )
+        staff_rows.append(dict(row))
+
+    period_id = uuid7()
+    conn.execute(
+        "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date, holidays) "
+        "VALUES (%s, %s, %s, %s, %s, %s)",
+        (period_id, tenant, ward_id, date(2026, 11, 24), date(2026, 11, 30), []),
+    )
+
+    head_user = admin.create_user(conn, tenant, "S37验收护士长", "head_nurse", [ward_id])
+    head_token = admin.issue_token(conn, head_user)
+
+    nursing_dept_writer = admin.create_user(conn, tenant, "S37验收护理部", "nursing_dept")
+    admin.grant_org_scope(conn, tenant, nursing_dept_writer, "campus", campus_id, "write")
+    nursing_dept_writer_token = admin.issue_token(conn, nursing_dept_writer)
+
+    hp01_id = staff_rows[0]["id"]
+    hp02_id = staff_rows[1]["id"]
+    assert isinstance(hp01_id, UUID)
+    assert isinstance(hp02_id, UUID)
+
+    nurse_user = admin.create_user(
+        conn,
+        tenant,
+        "工时验收护士01",
+        "nurse",
+        [ward_id],
+        staff_id=hp01_id,
+        employee_no="S37001",
+    )
+    nurse_token = admin.issue_token(conn, nurse_user)
+
+    # Seed plan work_hour_entry rows in 2026-11:
+    # 1) HP01 cross-midnight night shift on 2026-11-30 (workload 600 vs perf 480)
+    # 2) HP01 non-perf training entry on 2026-11-29 (workload 240, perf_eligible=false -> perf 0)
+    # 3) HP02 night shift on 2026-11-28 (workload 600, perf 480, night_allowance_eligible=true)
+    night_entry_id = uuid7()
+    conn.execute(
+        """
+        INSERT INTO work_hour_entry (
+            id, tenant_id, ward_id, staff_id, staff_ward_id, work_date, settlement_month,
+            caliber, source_kind, source_entity_id, source_version, idempotency_key,
+            shift_code, workload_minutes, performance_minutes, is_night,
+            night_allowance_eligible, overtime_eligible, perf_eligible, is_cross_midnight,
+            note, created_by
+        ) VALUES
+            (%s, %s, %s, %s, %s, %s, '2026-11',
+             'plan', 'published_plan', %s, 1, 'seed:s37:hp01:night',
+             'N', 600, 480, true,
+             true, false, true, true,
+             '月末跨午夜夜班（2026-11-30 22:00-次日08:00）', %s),
+            (%s, %s, %s, %s, %s, %s, '2026-11',
+             'plan', 'published_plan', %s, 1, 'seed:s37:hp01:nonperf',
+             'A', 240, 0, false,
+             false, false, false, false,
+             '非绩效口径培训班次', %s),
+            (%s, %s, %s, %s, %s, %s, '2026-11',
+             'plan', 'published_plan', %s, 1, 'seed:s37:hp02:night',
+             'N', 600, 480, true,
+             true, false, true, true,
+             '夜班计划工时', %s)
+        """,
+        (
+            night_entry_id,
+            tenant,
+            ward_id,
+            hp01_id,
+            ward_id,
+            date(2026, 11, 30),
+            str(period_id),
+            head_user,
+            uuid7(),
+            tenant,
+            ward_id,
+            hp01_id,
+            ward_id,
+            date(2026, 11, 29),
+            str(period_id),
+            head_user,
+            uuid7(),
+            tenant,
+            ward_id,
+            hp02_id,
+            ward_id,
+            date(2026, 11, 28),
+            str(period_id),
+            head_user,
+        ),
+    )
+
+    return {
+        "campus_id": str(campus_id),
+        "department_id": str(dept_id),
+        "ward_id": str(ward_id),
+        "period_id": str(period_id),
+        "month": "2026-11",
+        "next_month": "2026-12",
+        "night_entry_id": str(night_entry_id),
+        "head_nurse_token": head_token,
+        "nursing_dept_writer_token": nursing_dept_writer_token,
+        "nurse_token": nurse_token,
+        "nurse_staff_id": str(hp01_id),
+        "nurse_code": "HP01",
+        "nurse_name": "工时验收护士01",
+    }
+
+
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
@@ -539,6 +684,7 @@ def main() -> None:
             s32 = seed_s32_joint(conn, tenant)
             s33 = seed_s33_fortnight(conn, tenant)
             s36 = seed_s36_oncall(conn, tenant)
+            s37 = seed_s37_hours_payroll(conn, tenant)
             unbound_nurse_user = admin.create_user(
                 conn, tenant, "S35待绑定护士", "nurse", [demo_ward]
             )
@@ -578,6 +724,7 @@ def main() -> None:
             "s33": s33,
             "s35": s35,
             "s36": s36,
+            "s37": s37,
         }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin

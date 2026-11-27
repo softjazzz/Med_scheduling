@@ -5,9 +5,17 @@ import type {
   BccNotificationEventType,
   ChangeRequestStatus,
   ChangeRequestType,
+  CompLeaveEntryType,
+  CompLeaveMode,
+  CompRoundingMode,
+  CrossMidnightAttribution,
+  DeltaOriginalRecordKind,
   GovernanceSourceLevel,
+  HoursRuleScopeLevel,
   Job,
   LeaveCoverageRuleKind,
+  NightClaimStatus,
+  NightClaimWorkflowMode,
   OncallEventStatus,
   OncallScheduleStatus,
   OncallScopeLevel,
@@ -18,9 +26,13 @@ import type {
   OvertimeCompMode,
   PreflightRiskLevel,
   RuleEntry,
+  SettlementDeltaKind,
+  SettlementDeltaStatus,
   SolveResult,
   Stage,
   UserRole,
+  WorkHourCaliber,
+  WorkHourSourceKind,
   WorkflowStatus,
 } from "./api/types";
 
@@ -239,6 +251,9 @@ export const BCC_EVENT_TYPE_TEXT: Record<BccNotificationEventType, string> = {
   oncall_called: "听班呼叫通知",
   oncall_arrived: "听班到岗确认",
   oncall_handed_over: "听班交接完成",
+  night_claim_approved: "夜班费审核通过",
+  night_claim_rejected: "夜班费申报退回",
+  night_claim_settled: "夜班费月结冻结",
 };
 
 // -- S36 (4C) labels --
@@ -272,3 +287,91 @@ export const ONCALL_CONFLICT_KIND_TEXT: Record<string, string> = {
   active_oncall_event: "已有进行中的听班到岗事件",
   published_primary_shift: "处于已发布主班在岗时段",
 };
+
+// -- S37 (4D) labels --
+
+export const WORK_HOUR_CALIBER_TEXT: Record<WorkHourCaliber, string> = {
+  plan: "计划口径",
+  adjusted: "调整口径",
+  actual: "实绩口径",
+};
+
+export const WORK_HOUR_SOURCE_KIND_TEXT: Record<WorkHourSourceKind, string> = {
+  published_plan: "周发布计划",
+  approved_adjustment: "加减班审批",
+  actual_attendance: "考勤实绩",
+  oncall_actual: "听班实到",
+  manual_supplement: "受控补录",
+};
+
+export const COMP_LEAVE_MODE_TEXT: Record<CompLeaveMode, string> = {
+  tiered_custom: "阶梯式自定义",
+  standard_hours: "按标准工时折算",
+  monthly_fixed: "按月固定天数",
+};
+
+export const COMP_ROUNDING_MODE_TEXT: Record<CompRoundingMode, string> = {
+  floor: "向下取整",
+  half_up: "四舍五入",
+  ceil: "向上取整",
+};
+
+export const COMP_LEAVE_ENTRY_TYPE_TEXT: Record<CompLeaveEntryType, string> = {
+  accrual: "计提入账",
+  redeem: "调休核销",
+  expire: "超期扣减",
+  reversal: "冲销调整",
+  manual_adjust: "人工调整",
+};
+
+export const NIGHT_CLAIM_STATUS_TEXT: Record<NightClaimStatus, string> = {
+  draft: "草稿",
+  submitted: "已提交待审",
+  approved: "已审核待冻结",
+  rejected: "已退回修改",
+  settled: "已月结冻结",
+};
+
+export const NIGHT_CLAIM_WORKFLOW_MODE_TEXT: Record<NightClaimWorkflowMode, string> = {
+  ward_submit_nursing_approve: "病区提交 → 护理部审核冻结",
+  dept_review_nursing_approve: "病区提交 → 大科复核 → 护理部冻结",
+};
+
+export const CROSS_MIDNIGHT_ATTR_TEXT: Record<CrossMidnightAttribution, string> = {
+  shift_start_date: "按班次开始日归属",
+  shift_end_date: "按班次结束日归属",
+};
+
+export const HOURS_RULE_SCOPE_LEVEL_TEXT: Record<HoursRuleScopeLevel, string> = {
+  tenant: "全院",
+  campus: "院区",
+  department: "大科",
+  ward: "病区",
+};
+
+export const DELTA_ORIGINAL_RECORD_KIND_TEXT: Record<DeltaOriginalRecordKind, string> = {
+  work_hour_entry: "工时台账记录",
+  night_allowance_item: "夜班费明细",
+  oncall_event: "听班实到事件",
+  change_request: "加减班申请",
+};
+
+export const SETTLEMENT_DELTA_KIND_TEXT: Record<SettlementDeltaKind, string> = {
+  hours_and_allowance: "工时与夜班费差额",
+  night_allowance: "夜班费差额",
+  work_hours: "工时差额",
+  comp_leave: "调休差额",
+};
+
+export const SETTLEMENT_DELTA_STATUS_TEXT: Record<SettlementDeltaStatus, string> = {
+  pending: "待入账下月",
+  included_in_claim: "已挂接下月申报",
+  settled: "已随下月结算",
+};
+
+export function formatYuan(cents: number | null | undefined): string {
+  if (cents === null || cents === undefined) return "—";
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  return `${sign}¥${(abs / 100).toFixed(2)}`;
+}

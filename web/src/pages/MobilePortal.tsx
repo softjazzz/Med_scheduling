@@ -35,6 +35,7 @@ import type {
   BccNotificationsResponse,
   MobileRosterEntry,
   MobileRosterResponse,
+  MyHoursCompSummaryResponse,
   OncallEvent,
   OpenShift,
   Period,
@@ -86,6 +87,7 @@ export function MobilePortal() {
   const [openShifts, setOpenShifts] = useState<OpenShift[]>([]);
   const [requests, setRequests] = useState<PeriodRequest[]>([]);
   const [myOncallEvents, setMyOncallEvents] = useState<OncallEvent[]>([]);
+  const [myHoursSummary, setMyHoursSummary] = useState<MyHoursCompSummaryResponse | null>(null);
   const [inbox, setInbox] = useState<BccNotificationsResponse>({ unread_count: 0, items: [] });
 
   const [busy, setBusy] = useState(false);
@@ -161,12 +163,28 @@ export function MobilePortal() {
     }
   }, [isNurse, myStaffId]);
 
+  const loadMyHoursSummary = useCallback(async () => {
+    if (!isNurse || !myStaffId) {
+      setMyHoursSummary(null);
+      return;
+    }
+    try {
+      const m = period?.start_date?.slice(0, 7);
+      const q = m ? `?month=${encodeURIComponent(m)}` : "";
+      const data = await api.get<MyHoursCompSummaryResponse>(`/hours-payroll/my-summary${q}`);
+      setMyHoursSummary(data);
+    } catch {
+      // Ignore transient errors
+    }
+  }, [isNurse, myStaffId, period?.start_date]);
+
   useEffect(() => {
     void loadMobileRoster();
     void loadActionsData();
     void loadInbox();
     void loadMyOncallEvents();
-  }, [loadMobileRoster, loadActionsData, loadInbox, loadMyOncallEvents]);
+    void loadMyHoursSummary();
+  }, [loadMobileRoster, loadActionsData, loadInbox, loadMyOncallEvents, loadMyHoursSummary]);
 
   const availableDates = useMemo(() => {
     const set = new Set<string>();
@@ -576,6 +594,40 @@ export function MobilePortal() {
           </div>
         ) : tab === "actions" ? (
           <div data-testid="mobile-tab-actions">
+            {isNurse && myStaffId && (
+              <Card
+                size="small"
+                title={`本月工时与调休余额（${myHoursSummary?.month ?? "当月"}）`}
+                className="mb"
+                data-testid="mobile-hours-comp-card"
+              >
+                {!myHoursSummary ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    暂无本月个人工时与调休记录
+                  </Typography.Text>
+                ) : (
+                  <Space direction="vertical" size={6} className="full">
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                      <span>计划 / 调整 / 实绩工时</span>
+                      <strong>
+                        {myHoursSummary.by_caliber.plan ?? 0} / {myHoursSummary.by_caliber.adjusted ?? 0} /{" "}
+                        {myHoursSummary.by_caliber.actual ?? 0} 分
+                      </strong>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                      <span>当前调休余额</span>
+                      <strong>
+                        {myHoursSummary.comp_balance_minutes} 分钟（{myHoursSummary.comp_balance_days.toFixed(2)} 天）
+                      </strong>
+                    </div>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      仅展示本人排班与实到工时及调休余额（脱敏视图）。
+                    </Typography.Text>
+                  </Space>
+                )}
+              </Card>
+            )}
+
             {isNurse && myStaffId && (
               <Card
                 size="small"

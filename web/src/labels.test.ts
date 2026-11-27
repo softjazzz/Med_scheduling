@@ -6,7 +6,16 @@ import {
   CELL_SOURCE_TEXT,
   CHANGE_REQUEST_STATUS_TEXT,
   CHANGE_REQUEST_TYPE_TEXT,
+  COMP_LEAVE_ENTRY_TYPE_TEXT,
+  COMP_LEAVE_MODE_TEXT,
+  COMP_ROUNDING_MODE_TEXT,
+  CROSS_MIDNIGHT_ATTR_TEXT,
+  DELTA_ORIGINAL_RECORD_KIND_TEXT,
+  formatYuan,
+  HOURS_RULE_SCOPE_LEVEL_TEXT,
   LEAVE_COVERAGE_RULE_KIND_TEXT,
+  NIGHT_CLAIM_STATUS_TEXT,
+  NIGHT_CLAIM_WORKFLOW_MODE_TEXT,
   ONCALL_CONFLICT_KIND_TEXT,
   ONCALL_EVENT_STATUS_TEXT,
   ONCALL_SCHEDULE_STATUS_TEXT,
@@ -17,8 +26,12 @@ import {
   OVERTIME_COMP_MODE_TEXT,
   PREFLIGHT_RISK_TEXT,
   PRIORITY_TEXT,
+  SETTLEMENT_DELTA_KIND_TEXT,
+  SETTLEMENT_DELTA_STATUS_TEXT,
   stageText,
   VERSION_SOURCE_TEXT,
+  WORK_HOUR_CALIBER_TEXT,
+  WORK_HOUR_SOURCE_KIND_TEXT,
 } from "./labels";
 
 describe("stageText", () => {
@@ -99,6 +112,42 @@ describe("S36 Chinese labels", () => {
       ONCALL_SCHEDULE_STATUS_TEXT,
       ONCALL_EVENT_STATUS_TEXT,
       ONCALL_CONFLICT_KIND_TEXT,
+    ]) {
+      for (const [k, v] of Object.entries(dict)) {
+        expect(v).not.toBe(k);
+        expect(/[\u4e00-\u9fa5]/.test(v)).toBe(true);
+      }
+    }
+  });
+});
+
+describe("S37 Chinese labels", () => {
+  it("maps all S37 hours/comp-leave/night-allowance enums to Chinese and formats yuan", () => {
+    expect(WORK_HOUR_CALIBER_TEXT.plan).toBe("计划口径");
+    expect(WORK_HOUR_CALIBER_TEXT.adjusted).toBe("调整口径");
+    expect(WORK_HOUR_CALIBER_TEXT.actual).toBe("实绩口径");
+    expect(COMP_LEAVE_MODE_TEXT.tiered_custom).toBe("阶梯式自定义");
+    expect(COMP_LEAVE_MODE_TEXT.standard_hours).toBe("按标准工时折算");
+    expect(COMP_LEAVE_MODE_TEXT.monthly_fixed).toBe("按月固定天数");
+    expect(NIGHT_CLAIM_STATUS_TEXT.settled).toBe("已月结冻结");
+    expect(BCC_EVENT_TYPE_TEXT.night_claim_settled).toBe("夜班费月结冻结");
+    expect(formatYuan(12500)).toBe("¥125.00");
+    expect(formatYuan(-8050)).toBe("-¥80.50");
+    expect(formatYuan(null)).toBe("—");
+
+    for (const dict of [
+      WORK_HOUR_CALIBER_TEXT,
+      WORK_HOUR_SOURCE_KIND_TEXT,
+      COMP_LEAVE_MODE_TEXT,
+      COMP_ROUNDING_MODE_TEXT,
+      COMP_LEAVE_ENTRY_TYPE_TEXT,
+      NIGHT_CLAIM_STATUS_TEXT,
+      NIGHT_CLAIM_WORKFLOW_MODE_TEXT,
+      CROSS_MIDNIGHT_ATTR_TEXT,
+      HOURS_RULE_SCOPE_LEVEL_TEXT,
+      DELTA_ORIGINAL_RECORD_KIND_TEXT,
+      SETTLEMENT_DELTA_KIND_TEXT,
+      SETTLEMENT_DELTA_STATUS_TEXT,
     ]) {
       for (const [k, v] of Object.entries(dict)) {
         expect(v).not.toBe(k);

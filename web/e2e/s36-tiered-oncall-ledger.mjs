@@ -14,6 +14,7 @@ import { runBrowserAcceptance } from "./browser-fixture.mjs";
 
 async function signInWithToken(page, token, hash = "#/oncall") {
   const normalized = hash.startsWith("#") ? hash : `#${hash}`;
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
   await page.evaluate(
     ([t, h]) => {
       sessionStorage.setItem("nsched.token", t);
@@ -27,6 +28,7 @@ async function signInWithToken(page, token, hash = "#/oncall") {
   } else {
     await page.locator(".ward-select").first().waitFor({ timeout: 15000 });
   }
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
 }
 
 function addDaysIso(isoDate, days) {

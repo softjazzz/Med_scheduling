@@ -1,4 +1,5 @@
 import {
+  AccountBookOutlined,
   ApartmentOutlined,
   BarChartOutlined,
   CalendarOutlined,
@@ -25,6 +26,7 @@ import { NotificationBell } from "./components/NotificationBell";
 import { Assistant } from "./pages/Assistant";
 import { DeptDashboard } from "./pages/DeptDashboard";
 import { History } from "./pages/History";
+import { HoursPayroll } from "./pages/HoursPayroll";
 import { Login } from "./pages/Login";
 import { MobilePortal } from "./pages/MobilePortal";
 import { OncallLedger } from "./pages/OncallLedger";
@@ -53,6 +55,7 @@ const EXTRA_PAGES = [
   { key: "today", label: "今日概览", icon: <DashboardOutlined /> },
   { key: "dept-dashboard", label: "护理部看板", icon: <ApartmentOutlined /> },
   { key: "oncall", label: "分级听班", icon: <PhoneOutlined /> },
+  { key: "hours-payroll", label: "工时与夜班费", icon: <AccountBookOutlined /> },
 ] as const;
 
 const ALL_PAGES = [...PAGES, ...EXTRA_PAGES] as const;
@@ -274,7 +277,7 @@ export function App() {
   const page: PageKey = ALL_PAGES.some((p) => p.key === route) ? (route as PageKey) : "workbench";
   const showSiderDashboards = me.role === "nursing_dept" || me.role === "dept_head_nurse";
   const showHeaderTodayLink = me.role === "head_nurse" || me.role === "scheduler_specialist";
-  const siderDashboardPages = EXTRA_PAGES.filter((p) => p.key !== "oncall");
+  const siderDashboardPages = EXTRA_PAGES.filter((p) => p.key !== "oncall" && p.key !== "hours-payroll");
   const visibleMenuPages = showSiderDashboards ? [...PAGES, ...siderDashboardPages] : PAGES;
   const menu = (
     <Menu
@@ -358,6 +361,17 @@ export function App() {
           </Button>
           <Button
             size="small"
+            icon={<AccountBookOutlined />}
+            aria-label="工时与夜班费"
+            data-testid="header-hours-payroll-link"
+            onClick={() => {
+              window.location.hash = "#/hours-payroll";
+            }}
+          >
+            {!narrow && "工时与夜班费"}
+          </Button>
+          <Button
+            size="small"
             icon={<MobileOutlined />}
             data-testid="header-mobile-link"
             onClick={() => {
@@ -419,6 +433,7 @@ export function App() {
             {page === "today" && <TodayOverview />}
             {page === "dept-dashboard" && <DeptDashboard />}
             {page === "oncall" && <OncallLedger />}
+            {page === "hours-payroll" && <HoursPayroll key={session.ward.id} />}
           </Layout.Content>
         </Layout>
       </Layout>

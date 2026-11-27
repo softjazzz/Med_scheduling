@@ -1,7 +1,7 @@
 // Multi-period statistics and fairness ledgers (S14 AC-11, AC-12). All figures come
 // from the server.
 
-import { DownloadOutlined, EditOutlined } from "@ant-design/icons";
+import { AccountBookOutlined, DownloadOutlined, EditOutlined } from "@ant-design/icons";
 import {
   Alert,
   App,
@@ -125,6 +125,15 @@ export function Statistics() {
           }
         >
           导出 Excel
+        </Button>
+        <Button
+          icon={<AccountBookOutlined />}
+          data-testid="statistics-hours-payroll-link"
+          onClick={() => {
+            window.location.hash = "#/hours-payroll";
+          }}
+        >
+          工时、调休与夜班费
         </Button>
       </div>
       {stats && (

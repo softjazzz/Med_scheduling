@@ -1095,7 +1095,10 @@ export type BccNotificationEventType =
   | "oncall_published"
   | "oncall_called"
   | "oncall_arrived"
-  | "oncall_handed_over";
+  | "oncall_handed_over"
+  | "night_claim_approved"
+  | "night_claim_rejected"
+  | "night_claim_settled";
 
 export interface BccNotification {
   id: string;
@@ -1261,4 +1264,338 @@ export interface OncallEvent {
   arrived_by?: string | null;
   handed_over_by?: string | null;
   cancelled_by?: string | null;
+}
+
+// -- S37 (4D): Work hours, three comp-leave modes, night allowance claims, freeze & deltas --
+
+export type HoursRuleScopeLevel = "tenant" | "campus" | "department" | "ward";
+export type NightStandardScopeLevel = "tenant" | "campus" | "department";
+export type CompLeaveMode = "tiered_custom" | "standard_hours" | "monthly_fixed";
+export type CompRoundingMode = "floor" | "half_up" | "ceil";
+export type CrossMidnightAttribution = "shift_start_date" | "shift_end_date";
+export type NightClaimWorkflowMode = "ward_submit_nursing_approve" | "dept_review_nursing_approve";
+export type WorkHourCaliber = "plan" | "adjusted" | "actual";
+export type WorkHourSourceKind =
+  | "published_plan"
+  | "approved_adjustment"
+  | "actual_attendance"
+  | "oncall_actual"
+  | "manual_supplement";
+export type CompLeaveEntryType = "accrual" | "redeem" | "expire" | "reversal" | "manual_adjust";
+export type NightClaimStatus = "draft" | "submitted" | "approved" | "rejected" | "settled";
+export type DeltaOriginalRecordKind =
+  | "work_hour_entry"
+  | "night_allowance_item"
+  | "oncall_event"
+  | "change_request";
+export type SettlementDeltaKind =
+  | "hours_and_allowance"
+  | "night_allowance"
+  | "work_hours"
+  | "comp_leave";
+export type SettlementDeltaStatus = "pending" | "included_in_claim" | "settled";
+
+export interface CompTierItem {
+  min_minutes: number;
+  max_minutes: number | null;
+  grant_minutes: number;
+}
+
+export interface HoursRuleValues {
+  auto_generate_shift_hours: boolean;
+  winter_summer_enabled: boolean;
+  overtime_to_comp_enabled: boolean;
+  roster_modify_lock_after_publish: boolean;
+  roster_modify_requires_approval: boolean;
+  night_claim_workflow_mode: NightClaimWorkflowMode;
+  standard_day_minutes: number;
+  comp_mode: CompLeaveMode;
+  comp_mode_params: Record<string, unknown>;
+  comp_rounding_unit_minutes: number;
+  comp_rounding_mode: CompRoundingMode;
+  comp_expiry_days: number | null;
+  cross_midnight_attribution: CrossMidnightAttribution;
+}
+
+export interface HoursCompRuleConfig extends HoursRuleValues {
+  id: string;
+  scope_level: HoursRuleScopeLevel;
+  scope_id: string;
+  ward_overridable_keys: string[];
+  version: number;
+  updated_at: string;
+}
+
+export interface HoursRulesWardResponse {
+  ward_id: string;
+  effective: HoursRuleValues;
+  ward_overridable_keys: string[];
+  ward_config: HoursCompRuleConfig | null;
+  layers: HoursCompRuleConfig[];
+}
+
+export interface WorkHourEntry {
+  id: string;
+  ward_id: string;
+  staff_id: string;
+  staff_code: string | null;
+  staff_name: string | null;
+  work_date: string;
+  settlement_month: string;
+  caliber: WorkHourCaliber;
+  source_kind: WorkHourSourceKind;
+  source_entity_id: string;
+  source_version: number;
+  idempotency_key: string;
+  shift_code: string | null;
+  shift_template_id: string | null;
+  shift_template_version: number | null;
+  workload_minutes: number;
+  performance_minutes: number;
+  is_night: boolean;
+  night_allowance_eligible: boolean;
+  overtime_eligible: boolean;
+  perf_eligible: boolean;
+  is_cross_midnight: boolean;
+  is_superseded: boolean;
+  note: string;
+  created_at: string;
+  deduplicated?: boolean;
+}
+
+export interface WorkHourCaliberBucket {
+  workload_minutes: number;
+  performance_minutes: number;
+}
+
+export interface WorkHourReconcileDiffs {
+  adjusted_minus_plan_workload: number;
+  adjusted_minus_plan_performance: number;
+  actual_minus_adjusted_workload: number;
+  actual_minus_adjusted_performance: number;
+  workload_minus_performance_plan: number;
+  workload_minus_performance_adjusted: number;
+  workload_minus_performance_actual: number;
+}
+
+export interface WorkHourReconcileStaff {
+  staff_id: string;
+  staff_code: string;
+  staff_name: string;
+  plan: WorkHourCaliberBucket;
+  adjusted: WorkHourCaliberBucket;
+  actual: WorkHourCaliberBucket;
+  night_count: number;
+  entry_count: number;
+  diffs: WorkHourReconcileDiffs;
+}
+
+export interface WorkHourReconcileResponse {
+  ward_id: string;
+  month: string;
+  settled: boolean;
+  totals: {
+    plan: WorkHourCaliberBucket;
+    adjusted: WorkHourCaliberBucket;
+    actual: WorkHourCaliberBucket;
+    night_count: number;
+    diffs: WorkHourReconcileDiffs;
+  };
+  staff: WorkHourReconcileStaff[];
+}
+
+export interface CompPreviewResponse {
+  granted_minutes: number;
+  granted_days: number;
+  calc_trace: Record<string, unknown>;
+}
+
+export interface CompLeaveLedgerEntry {
+  id: string;
+  ward_id: string;
+  staff_id: string;
+  staff_code: string | null;
+  staff_name: string | null;
+  settlement_month: string;
+  entry_type: CompLeaveEntryType;
+  comp_mode: CompLeaveMode;
+  delta_minutes: number;
+  delta_days: number;
+  standard_day_minutes_snapshot: number;
+  source_work_hour_entry_id: string | null;
+  source_change_request_id: string | null;
+  expires_at: string | null;
+  calc_trace: Record<string, unknown>;
+  note: string;
+  created_at: string;
+}
+
+export interface CompLeaveStaffBalance {
+  staff_id: string;
+  staff_code: string;
+  staff_name: string;
+  balance_minutes: number;
+  balance_days: number;
+  accrued_minutes: number;
+  redeemed_minutes: number;
+  expired_minutes: number;
+  entries: CompLeaveLedgerEntry[];
+}
+
+export interface CompLeaveBalancesResponse {
+  ward_id: string;
+  standard_day_minutes: number;
+  comp_mode: CompLeaveMode;
+  balances: CompLeaveStaffBalance[];
+}
+
+export interface CompAccrueResponse {
+  accrued: boolean;
+  deduplicated?: boolean;
+  granted_minutes: number;
+  granted_days: number;
+  calc_trace: Record<string, unknown>;
+  entry: CompLeaveLedgerEntry | null;
+  balance_minutes: number;
+  balance_days?: number;
+}
+
+export interface CompRedeemResponse {
+  deduplicated: boolean;
+  entry: CompLeaveLedgerEntry;
+  balance_minutes: number;
+  balance_days: number;
+}
+
+export interface CompExpireResponse {
+  ward_id: string;
+  as_of_date: string;
+  expired_count: number;
+  total_expired_minutes: number;
+  entries: CompLeaveLedgerEntry[];
+}
+
+export interface NightAllowanceStandard {
+  id: string;
+  scope_level: NightStandardScopeLevel;
+  scope_id: string;
+  shift_code: string;
+  staff_level: string;
+  unit_amount_cents: number;
+  summer_multiplier: number;
+  holiday_multiplier: number;
+  effective_from: string;
+  effective_to: string | null;
+  active: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NightAllowanceClaimItem {
+  id: string;
+  claim_id: string;
+  settlement_month: string;
+  staff_id: string;
+  staff_code: string | null;
+  staff_name: string | null;
+  duty_date: string;
+  shift_code: string;
+  work_hour_entry_id: string;
+  standard_id: string;
+  standard_version: number;
+  unit_amount_cents: number;
+  applied_multiplier: number;
+  amount_cents: number;
+  is_cross_midnight: boolean;
+  created_at: string;
+}
+
+export interface SettlementDeltaRecord {
+  id: string;
+  ward_id: string;
+  ward_name: string | null;
+  staff_id: string;
+  staff_code: string | null;
+  staff_name: string | null;
+  original_month: string;
+  target_month: string;
+  target_claim_id: string | null;
+  original_record_id: string;
+  original_record_kind: DeltaOriginalRecordKind;
+  correction_key: string;
+  delta_kind: SettlementDeltaKind;
+  delta_workload_minutes: number;
+  delta_performance_minutes: number;
+  delta_night_count: number;
+  delta_amount_cents: number;
+  reason: string;
+  status: SettlementDeltaStatus;
+  created_at: string;
+}
+
+export interface NightAllowanceClaim {
+  id: string;
+  ward_id: string;
+  ward_name: string | null;
+  settlement_month: string;
+  status: NightClaimStatus;
+  total_night_count: number;
+  total_base_amount_cents: number;
+  total_delta_amount_cents: number;
+  total_payable_amount_cents: number;
+  standard_snapshot: Record<string, unknown>;
+  submitted_by: string | null;
+  submitted_at: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  settled_by: string | null;
+  settled_at: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  items?: NightAllowanceClaimItem[];
+  deltas?: SettlementDeltaRecord[];
+}
+
+export interface DeltaCorrectionResponse {
+  delta: SettlementDeltaRecord;
+  deduplicated: boolean;
+}
+
+export interface MyHoursCompSummaryEntry {
+  id: string;
+  work_date: string;
+  settlement_month: string;
+  caliber: WorkHourCaliber;
+  source_kind: WorkHourSourceKind;
+  shift_code: string | null;
+  workload_minutes: number;
+  is_cross_midnight: boolean;
+  note: string;
+}
+
+export interface MyHoursCompSummaryLedger {
+  id: string;
+  settlement_month: string;
+  entry_type: CompLeaveEntryType;
+  comp_mode: CompLeaveMode;
+  delta_minutes: number;
+  delta_days: number;
+  source_work_hour_entry_id: string | null;
+  expires_at: string | null;
+  note: string;
+  created_at: string;
+}
+
+export interface MyHoursCompSummaryResponse {
+  staff_id: string;
+  month: string;
+  by_caliber: Record<WorkHourCaliber, number>;
+  total_workload_minutes: number;
+  entries: MyHoursCompSummaryEntry[];
+  comp_balance_minutes: number;
+  comp_balance_days: number;
+  comp_ledger: MyHoursCompSummaryLedger[];
 }
