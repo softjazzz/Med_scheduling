@@ -77,6 +77,7 @@ class Database:
         read_department_ids: Collection[uuid.UUID] = (),
         write_department_ids: Collection[uuid.UUID] = (),
         read_campus_ids: Collection[uuid.UUID] = (),
+        write_campus_ids: Collection[uuid.UUID] = (),
         actor_role: str | None = None,
         actor_user_id: uuid.UUID | None = None,
         actor_staff_id: uuid.UUID | None = None,
@@ -91,6 +92,7 @@ class Database:
                 "set_config('app.read_department_ids', %s, true), "
                 "set_config('app.write_department_ids', %s, true), "
                 "set_config('app.read_campus_ids', %s, true), "
+                "set_config('app.write_campus_ids', %s, true), "
                 "set_config('app.actor_role', %s, true), "
                 "set_config('app.actor_user_id', %s, true), "
                 "set_config('app.actor_staff_id', %s, true)",
@@ -101,6 +103,7 @@ class Database:
                     ",".join(str(x) for x in read_department_ids),
                     ",".join(str(x) for x in write_department_ids),
                     ",".join(str(x) for x in read_campus_ids),
+                    ",".join(str(x) for x in write_campus_ids),
                     "" if actor_role is None else actor_role,
                     "" if actor_user_id is None else str(actor_user_id),
                     "" if actor_staff_id is None else str(actor_staff_id),
@@ -118,6 +121,7 @@ class Database:
         read_depts: Collection[uuid.UUID] = getattr(principal, "read_department_ids", ())
         write_depts: Collection[uuid.UUID] = getattr(principal, "write_department_ids", ())
         read_campuses: Collection[uuid.UUID] = getattr(principal, "read_campus_ids", ())
+        write_campuses: Collection[uuid.UUID] = getattr(principal, "write_campus_ids", ())
         staff_id: uuid.UUID | None = getattr(principal, "staff_id", None)
         return self.tx(
             principal.tenant_id,
@@ -126,6 +130,7 @@ class Database:
             read_department_ids=read_depts,
             write_department_ids=write_depts,
             read_campus_ids=read_campuses,
+            write_campus_ids=write_campuses,
             actor_role=principal.role,
             actor_user_id=principal.user_id,
             actor_staff_id=staff_id,

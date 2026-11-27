@@ -123,6 +123,34 @@ class Principal:
             return scope_id in ward_campus_ids and scope_id in self.write_campus_ids
         return False
 
+    def can_read_oncall_scope(self, scope_level: str, scope_id: uuid.UUID) -> bool:
+        if scope_level == "ward":
+            return scope_id in self.read_ward_ids
+        if scope_level == "department":
+            return (
+                self.role in ("dept_head_nurse", "nursing_dept")
+                and scope_id in self.read_department_ids
+            )
+        if scope_level == "campus":
+            return self.role == "nursing_dept" and scope_id in self.read_campus_ids
+        return False
+
+    def can_manage_oncall_scope(self, scope_level: str, scope_id: uuid.UUID) -> bool:
+        if scope_level == "ward":
+            return (
+                self.role
+                in ("head_nurse", "scheduler_specialist", "dept_head_nurse", "nursing_dept")
+                and scope_id in self.write_ward_ids
+            )
+        if scope_level == "department":
+            return (
+                self.role in ("dept_head_nurse", "nursing_dept")
+                and scope_id in self.write_department_ids
+            )
+        if scope_level == "campus":
+            return self.role == "nursing_dept" and scope_id in self.write_campus_ids
+        return False
+
 
 @dataclass(frozen=True)
 class WardScope:

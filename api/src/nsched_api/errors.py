@@ -45,6 +45,18 @@ UNIQUE_CONSTRAINTS = {
         "OPEN_SHIFT_DUPLICATE",
         "该日期班次岗位已存在未关闭的开放班",
     ),
+    "oncall_definition_active_name_uniq": (
+        "ONCALL_DUPLICATE",
+        "该范围内已存在同名的启用听班定义",
+    ),
+    "oncall_schedule_active_entry_uniq": (
+        "ONCALL_DUPLICATE",
+        "该听班定义下该人员当日已存在排班条目",
+    ),
+    "oncall_event_staff_active_arrived_uniq": (
+        "ONCALL_DUTY_CONFLICT",
+        "该人员当前已有进行中的听班到岗事件",
+    ),
 }
 
 

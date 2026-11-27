@@ -274,3 +274,68 @@ def dispatch_open_shift_bcc(
         ref_id=os_id,
         created_by=created_by,
     )
+
+
+def dispatch_oncall_bcc(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    recipients: Sequence[Mapping[str, Any]],
+    event_type: Literal[
+        "oncall_published", "oncall_called", "oncall_arrived", "oncall_handed_over"
+    ],
+    ref_type: str,
+    ref_id: str,
+    created_by: uuid.UUID,
+) -> dict[str, int]:
+    """Send per-recipient BCC for tiered on-call publish / call / arrive / handover.
+
+    Each recipient item carries ``recipient_staff_id``, ``staff_ward_id``, ``title``,
+    ``body``, and optional ``payload``. Using each nurse's own ``staff_ward_id``
+    satisfies both the composite staff FK and downward-expanded RLS write policies.
+    """
+    if not recipients:
+        return {"sent_count": 0, "skipped_unbound_count": 0}
+
+    staff_ids = sorted({r["recipient_staff_id"] for r in recipients})
+    user_rows = conn.execute(
+        "SELECT id, staff_id FROM app_user WHERE tenant_id = %s AND active AND staff_id = ANY(%s)",
+        (tenant_id, staff_ids),
+    ).fetchall()
+    user_by_staff: dict[uuid.UUID, uuid.UUID] = {
+        row["staff_id"]: row["id"] for row in user_rows if row["staff_id"] is not None
+    }
+
+    sent_count = 0
+    skipped_unbound_count = 0
+    for item in recipients:
+        sid: uuid.UUID = item["recipient_staff_id"]
+        uid = user_by_staff.get(sid)
+        if uid is None:
+            skipped_unbound_count += 1
+            continue
+        conn.execute(
+            """
+            INSERT INTO bcc_notification
+                (id, tenant_id, ward_id, recipient_user_id, recipient_staff_id,
+                 event_type, ref_type, ref_id, title, body, payload, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                uuid7(),
+                tenant_id,
+                item["staff_ward_id"],
+                uid,
+                sid,
+                event_type,
+                ref_type,
+                ref_id,
+                str(item["title"]),
+                str(item["body"]),
+                Jsonb(dict(item.get("payload") or {})),
+                created_by,
+            ),
+        )
+        sent_count += 1
+
+    return {"sent_count": sent_count, "skipped_unbound_count": skipped_unbound_count}
