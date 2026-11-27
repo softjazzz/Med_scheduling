@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   APPROVAL_INVALIDATED_REASON_TEXT,
+  ATTENDANCE_PUNCH_TYPE_TEXT,
+  ATTENDANCE_ROUTING_MODE_TEXT,
   BCC_EVENT_TYPE_TEXT,
   CELL_SOURCE_TEXT,
   CHANGE_REQUEST_STATUS_TEXT,
@@ -11,8 +13,14 @@ import {
   COMP_ROUNDING_MODE_TEXT,
   CROSS_MIDNIGHT_ATTR_TEXT,
   DELTA_ORIGINAL_RECORD_KIND_TEXT,
+  EXCEL_SUPPLEMENT_KIND_TEXT,
   formatYuan,
   HOURS_RULE_SCOPE_LEVEL_TEXT,
+  HR_SYNC_ACTION_TEXT,
+  INTEGRATION_BATCH_STATUS_TEXT,
+  INTEGRATION_CONTRACT_MODE_TEXT,
+  INTEGRATION_DIRECTION_TEXT,
+  INTEGRATION_INTERFACE_KIND_TEXT,
   LEAVE_COVERAGE_RULE_KIND_TEXT,
   NIGHT_CLAIM_STATUS_TEXT,
   NIGHT_CLAIM_WORKFLOW_MODE_TEXT,
@@ -23,7 +31,11 @@ import {
   ONCALL_TIER_TEXT,
   OPEN_SHIFT_SLOT_TEXT,
   OPEN_SHIFT_STATUS_TEXT,
+  ORG_REPORT_CALIBER_TEXT,
+  ORG_REPORT_GROUP_BY_TEXT,
   OVERTIME_COMP_MODE_TEXT,
+  PERFORMANCE_BATCH_STATUS_TEXT,
+  PERFORMANCE_PUSH_MODE_TEXT,
   PREFLIGHT_RISK_TEXT,
   PRIORITY_TEXT,
   SETTLEMENT_DELTA_KIND_TEXT,
@@ -148,6 +160,39 @@ describe("S37 Chinese labels", () => {
       DELTA_ORIGINAL_RECORD_KIND_TEXT,
       SETTLEMENT_DELTA_KIND_TEXT,
       SETTLEMENT_DELTA_STATUS_TEXT,
+    ]) {
+      for (const [k, v] of Object.entries(dict)) {
+        expect(v).not.toBe(k);
+        expect(/[\u4e00-\u9fa5]/.test(v)).toBe(true);
+      }
+    }
+  });
+});
+
+describe("S38 Chinese labels", () => {
+  it("maps all S38 org-report and hospital-interface enums to Chinese without raw English leakage", () => {
+    expect(ORG_REPORT_GROUP_BY_TEXT.campus).toBe("院区");
+    expect(ORG_REPORT_GROUP_BY_TEXT.staff_level).toContain("职级");
+    expect(ORG_REPORT_CALIBER_TEXT.published_plan).toBe("已发布排班计划");
+    expect(ORG_REPORT_CALIBER_TEXT.approved_adjusted).toBe("审批调整后班次");
+    expect(ORG_REPORT_CALIBER_TEXT.actual_attendance).toBe("实际考勤口径");
+    expect(INTEGRATION_CONTRACT_MODE_TEXT.synthetic_contract).toContain("合成契约模式");
+    expect(ATTENDANCE_ROUTING_MODE_TEXT.settled_month_delta).toContain("冻结月");
+    expect(DELTA_ORIGINAL_RECORD_KIND_TEXT.attendance_punch).toContain("考勤");
+
+    for (const dict of [
+      ORG_REPORT_GROUP_BY_TEXT,
+      ORG_REPORT_CALIBER_TEXT,
+      INTEGRATION_INTERFACE_KIND_TEXT,
+      INTEGRATION_DIRECTION_TEXT,
+      INTEGRATION_CONTRACT_MODE_TEXT,
+      INTEGRATION_BATCH_STATUS_TEXT,
+      HR_SYNC_ACTION_TEXT,
+      ATTENDANCE_PUNCH_TYPE_TEXT,
+      ATTENDANCE_ROUTING_MODE_TEXT,
+      PERFORMANCE_PUSH_MODE_TEXT,
+      PERFORMANCE_BATCH_STATUS_TEXT,
+      EXCEL_SUPPLEMENT_KIND_TEXT,
     ]) {
       for (const [k, v] of Object.entries(dict)) {
         expect(v).not.toBe(k);

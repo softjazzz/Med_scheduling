@@ -2,6 +2,8 @@
 
 import type {
   ApprovalStatus,
+  AttendancePunchType,
+  AttendanceRoutingMode,
   BccNotificationEventType,
   ChangeRequestStatus,
   ChangeRequestType,
@@ -10,8 +12,14 @@ import type {
   CompRoundingMode,
   CrossMidnightAttribution,
   DeltaOriginalRecordKind,
+  ExcelSupplementKind,
   GovernanceSourceLevel,
   HoursRuleScopeLevel,
+  HrSyncAction,
+  IntegrationBatchStatus,
+  IntegrationContractMode,
+  IntegrationDirection,
+  IntegrationInterfaceKind,
   Job,
   LeaveCoverageRuleKind,
   NightClaimStatus,
@@ -23,7 +31,11 @@ import type {
   OncallTier,
   OpenShiftSlot,
   OpenShiftStatus,
+  OrgReportCaliber,
+  OrgReportGroupBy,
   OvertimeCompMode,
+  PerformanceBatchStatus,
+  PerformancePushMode,
   PreflightRiskLevel,
   RuleEntry,
   SettlementDeltaKind,
@@ -354,6 +366,7 @@ export const DELTA_ORIGINAL_RECORD_KIND_TEXT: Record<DeltaOriginalRecordKind, st
   night_allowance_item: "夜班费明细",
   oncall_event: "听班实到事件",
   change_request: "加减班申请",
+  attendance_punch: "门禁/补录考勤",
 };
 
 export const SETTLEMENT_DELTA_KIND_TEXT: Record<SettlementDeltaKind, string> = {
@@ -375,3 +388,82 @@ export function formatYuan(cents: number | null | undefined): string {
   const abs = Math.abs(cents);
   return `${sign}¥${(abs / 100).toFixed(2)}`;
 }
+
+// -- S38 (4E) labels --
+
+export const ORG_REPORT_GROUP_BY_TEXT: Record<OrgReportGroupBy, string> = {
+  campus: "院区",
+  department: "大科",
+  ward: "病区",
+  staff_level: "职级（N0–N4）",
+  staff: "个人",
+};
+
+export const ORG_REPORT_CALIBER_TEXT: Record<OrgReportCaliber, string> = {
+  published_plan: "已发布排班计划",
+  approved_adjusted: "审批调整后班次",
+  actual_attendance: "实际考勤口径",
+};
+
+export const INTEGRATION_INTERFACE_KIND_TEXT: Record<IntegrationInterfaceKind, string> = {
+  hr_master_sync: "HR 主数据同步",
+  attendance_punch_sync: "门禁实际考勤接入",
+  performance_push: "绩效系统推送",
+  excel_temp_supplement: "Excel 临时异动补录",
+};
+
+export const INTEGRATION_DIRECTION_TEXT: Record<IntegrationDirection, string> = {
+  inbound: "院内接入",
+  outbound: "对外推送",
+  manual_excel: "Excel 补录",
+};
+
+export const INTEGRATION_CONTRACT_MODE_TEXT: Record<IntegrationContractMode, string> = {
+  synthetic_contract: "合成契约模式（院方实网联调见 §17.9）",
+  hospital_live: "院方生产联调",
+};
+
+export const INTEGRATION_BATCH_STATUS_TEXT: Record<IntegrationBatchStatus, string> = {
+  dry_run: "预检演练",
+  completed: "已完成",
+  partial_rejected: "部分拒绝",
+  rejected: "已拒绝",
+  replayed: "已重放",
+};
+
+export const HR_SYNC_ACTION_TEXT: Record<HrSyncAction, string> = {
+  create: "新建档案",
+  update: "增量更新",
+  transfer: "跨区调动建档",
+  unchanged: "无变更",
+  rejected: "已拒绝",
+};
+
+export const ATTENDANCE_PUNCH_TYPE_TEXT: Record<AttendancePunchType, string> = {
+  work: "正常出勤",
+  leave: "休假",
+  overtime: "加班打卡",
+};
+
+export const ATTENDANCE_ROUTING_MODE_TEXT: Record<AttendanceRoutingMode, string> = {
+  work_hour_entry: "直接落账工时台账",
+  settled_month_delta: "冻结月顺延差额",
+  leave_only: "仅记休假",
+  rejected: "已拒绝",
+};
+
+export const PERFORMANCE_PUSH_MODE_TEXT: Record<PerformancePushMode, string> = {
+  incremental_delta: "增量差额推送",
+  full_snapshot: "全量快照推送",
+};
+
+export const PERFORMANCE_BATCH_STATUS_TEXT: Record<PerformanceBatchStatus, string> = {
+  pushed: "已推送",
+  replayed: "已重放",
+  empty_no_delta: "无新增差额",
+};
+
+export const EXCEL_SUPPLEMENT_KIND_TEXT: Record<ExcelSupplementKind, string> = {
+  staff_change: "临时人员异动",
+  attendance_supplement: "临时考勤补录",
+};

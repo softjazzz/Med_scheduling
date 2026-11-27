@@ -1287,7 +1287,8 @@ export type DeltaOriginalRecordKind =
   | "work_hour_entry"
   | "night_allowance_item"
   | "oncall_event"
-  | "change_request";
+  | "change_request"
+  | "attendance_punch";
 export type SettlementDeltaKind =
   | "hours_and_allowance"
   | "night_allowance"
@@ -1598,4 +1599,175 @@ export interface MyHoursCompSummaryResponse {
   comp_balance_minutes: number;
   comp_balance_days: number;
   comp_ledger: MyHoursCompSummaryLedger[];
+}
+
+// -- S38 (4E): Five-dimensional org reports & HR/attendance/performance hospital interfaces --
+
+export type OrgReportGroupBy = "campus" | "department" | "ward" | "staff_level" | "staff";
+export type OrgReportCaliber = "published_plan" | "approved_adjusted" | "actual_attendance";
+
+export interface OrgReportCaliberMap {
+  duty: OrgReportCaliber;
+  night_shifts: OrgReportCaliber;
+  leave: OrgReportCaliber;
+  hours: OrgReportCaliber;
+  night_allowance: OrgReportCaliber;
+}
+
+export interface OrgReportSourceCounts {
+  work_hour_entries: number;
+  oncall_records: number;
+  attendance_punches: number;
+  leave_records: number;
+  claim_items: number;
+  delta_records: number;
+}
+
+export interface OrgReportBucket {
+  group_key: string;
+  group_code: string;
+  group_label: string;
+  duty_count: number;
+  oncall_scheduled_count: number;
+  oncall_actual_count: number;
+  oncall_actual_minutes: number;
+  night_shifts: number;
+  leave_days: number;
+  workload_minutes: number;
+  performance_minutes: number;
+  base_amount_cents: number;
+  delta_amount_cents: number;
+  total_payable_amount_cents: number;
+}
+
+export interface OrgReportRow extends OrgReportBucket {
+  trace: {
+    calibers: OrgReportCaliberMap;
+    source_record_counts: OrgReportSourceCounts;
+  };
+}
+
+export interface OrgReportSummaryResponse {
+  group_by: OrgReportGroupBy;
+  month: string;
+  caliber: OrgReportCaliber;
+  calibers: OrgReportCaliberMap;
+  rows: OrgReportRow[];
+  totals: OrgReportBucket;
+}
+
+export interface NurseMyReportResponse {
+  month: string;
+  caliber: OrgReportCaliber;
+  duty_count: number;
+  oncall_actual_count: number;
+  oncall_actual_minutes: number;
+  night_shifts: number;
+  leave_days: number;
+  workload_minutes: number;
+  trace: {
+    caliber: OrgReportCaliber;
+    source_record_counts: {
+      work_hour_entries: number;
+      oncall_records: number;
+      leave_records: number;
+    };
+  };
+}
+
+export type IntegrationInterfaceKind =
+  | "hr_master_sync"
+  | "attendance_punch_sync"
+  | "performance_push"
+  | "excel_temp_supplement";
+export type IntegrationDirection = "inbound" | "outbound" | "manual_excel";
+export type IntegrationContractMode = "synthetic_contract" | "hospital_live";
+export type IntegrationBatchStatus =
+  | "dry_run"
+  | "completed"
+  | "partial_rejected"
+  | "rejected"
+  | "replayed";
+export type HrSyncAction = "create" | "update" | "transfer" | "unchanged" | "rejected";
+export type AttendancePunchType = "work" | "leave" | "overtime";
+export type AttendanceRoutingMode =
+  | "work_hour_entry"
+  | "settled_month_delta"
+  | "leave_only"
+  | "rejected";
+export type PerformancePushMode = "incremental_delta" | "full_snapshot";
+export type PerformanceBatchStatus = "pushed" | "replayed" | "empty_no_delta";
+export type ExcelSupplementKind = "staff_change" | "attendance_supplement";
+
+export interface IntegrationDeliveryBatch {
+  batch_id: string | null;
+  interface_kind: IntegrationInterfaceKind;
+  direction: IntegrationDirection;
+  contract_mode: IntegrationContractMode;
+  delivery_id: string;
+  payload_sha256?: string;
+  scope_level?: string;
+  scope_id?: string;
+  status: IntegrationBatchStatus;
+  total_records: number;
+  accepted_records: number;
+  deduplicated_records: number;
+  delta_routed_records: number;
+  rejected_records: number;
+  replayed_from_batch_id?: string | null;
+  summary?: Record<string, unknown>;
+  created_at?: string;
+  deduplicated?: boolean;
+  records?: Record<string, unknown>[];
+  errors?: { row: number; path?: string; code?: string; message: string }[];
+}
+
+export interface PerformancePushBatch {
+  id: string;
+  delivery_batch_id: string;
+  batch_key: string;
+  contract_mode: IntegrationContractMode;
+  scope_level: string;
+  scope_id: string;
+  settlement_month: string;
+  caliber: OrgReportCaliber;
+  push_mode: PerformancePushMode;
+  status: PerformanceBatchStatus;
+  item_count: number;
+  skipped_already_pushed_count: number;
+  total_workload_minutes: number;
+  total_performance_minutes: number;
+  total_allowance_cents: number;
+  total_delta_cents: number;
+  payload_sha256: string;
+  payload?: Record<string, unknown>;
+  replay_count: number;
+  last_replayed_at: string | null;
+  created_at: string;
+  deduplicated?: boolean;
+}
+
+export interface ExcelSupplementPreviewRow {
+  row: number;
+  external_emp_no?: string;
+  action?: HrSyncAction;
+  external_punch_id?: string;
+  attributed_work_date?: string | null;
+  settlement_month?: string | null;
+  worked_minutes?: number;
+  will_route_to_delta: boolean;
+  deduplicated?: boolean;
+  reject_reason: string | null;
+}
+
+export interface ExcelSupplementPreviewResponse {
+  kind: ExcelSupplementKind;
+  ward_id: string;
+  total_rows: number;
+  valid_rows: number;
+  error_rows: number;
+  delta_routed_rows: number;
+  can_commit: boolean;
+  errors: { row: number; column: string; message: string }[];
+  preview_rows: ExcelSupplementPreviewRow[];
 }

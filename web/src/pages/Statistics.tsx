@@ -1,7 +1,7 @@
 // Multi-period statistics and fairness ledgers (S14 AC-11, AC-12). All figures come
 // from the server.
 
-import { AccountBookOutlined, DownloadOutlined, EditOutlined } from "@ant-design/icons";
+import { AccountBookOutlined, DownloadOutlined, EditOutlined, FundProjectionScreenOutlined } from "@ant-design/icons";
 import {
   Alert,
   App,
@@ -134,6 +134,15 @@ export function Statistics() {
           }}
         >
           工时、调休与夜班费
+        </Button>
+        <Button
+          icon={<FundProjectionScreenOutlined />}
+          data-testid="statistics-org-reports-link"
+          onClick={() => {
+            window.location.hash = "#/org-reports";
+          }}
+        >
+          组织报表与院内接口
         </Button>
       </div>
       {stats && (
