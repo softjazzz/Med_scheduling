@@ -83,6 +83,7 @@ class ShiftType(EngineModel):
     paid_minutes: int = Field(default=0, ge=0, le=MINUTES_PER_DAY)
     tags: StrSet = frozenset()
     site: Ident | None = None
+    ward_id: Ident | None = None
     counts_as_rest_day: bool | None = None
     counts_as_work_day: bool | None = None
 
@@ -216,6 +217,7 @@ class OncallAssignment(EngineModel):
     shift_code: ShiftCode
     slot: OncallSlot
     service_scope: Ident | None = None
+    segments: tuple[Segment, ...] = ()
 
 
 class OncallFixed(EngineModel):

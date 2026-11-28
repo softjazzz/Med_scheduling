@@ -479,18 +479,20 @@ def sync_hr_master(
 
     # Load active staff in accessible wards
     staff_rows = conn.execute(
-        "SELECT id, ward_id, code, employee_no, name, labels, job_title, phone, "
-        "employment_start, employment_end "
+        "SELECT id, ward_id, code, employee_no, name, labels, pools, sites, "
+        "job_title, phone, employment_start, employment_end, target_minutes, "
+        "long_absences, mentor_qualified "
         "FROM staff WHERE tenant_id = %s AND archived_at IS NULL",
         (principal.tenant_id,),
     ).fetchall()
-    staff_by_emp: dict[str, dict[str, Any]] = {}
+    staff_by_emp_all: dict[str, list[dict[str, Any]]] = {}
     staff_by_ward_code: dict[tuple[uuid.UUID, str], dict[str, Any]] = {}
     staff_by_code_all: dict[str, list[dict[str, Any]]] = {}
     for sr in staff_rows:
         d = dict(sr)
-        if d.get("employee_no"):
-            staff_by_emp[str(d["employee_no"])] = d
+        norm_emp = str(d.get("employee_no") or "").strip()
+        if norm_emp:
+            staff_by_emp_all.setdefault(norm_emp, []).append(d)
         staff_by_ward_code[(d["ward_id"], str(d["code"]))] = d
         staff_by_code_all.setdefault(str(d["code"]), []).append(d)
 
@@ -574,40 +576,51 @@ def sync_hr_master(
         matched: dict[str, Any] | None = None
         if row_reject_code is None:
             assert target_ward_id is not None
-            by_emp = staff_by_emp.get(emp_no)
-            by_code: dict[str, Any] | None = None
-            if staff_code:
-                by_code = staff_by_ward_code.get((target_ward_id, staff_code))
-                if by_code is None:
-                    cands = staff_by_code_all.get(staff_code, [])
-                    if len(cands) == 1:
-                        by_code = cands[0]
-            if by_emp is not None and by_code is not None and by_emp["id"] != by_code["id"]:
+            emp_cands = staff_by_emp_all.get(emp_no, [])
+            if len(emp_cands) > 1:
                 row_reject_code = "HR_IDENTITY_CONFLICT"
                 row_reject_reason = (
-                    f"工号 {emp_no} 与代号 {staff_code} 分别指向不同人员，存在身份冲突"
+                    f"工号 {emp_no} 匹配到 {len(emp_cands)} 条在册人员档案，"
+                    "存在身份冲突，请转人工核对"
                 )
                 conflict_error = conflict_error or ApiError(
                     409, "HR_IDENTITY_CONFLICT", row_reject_reason
                 )
             else:
-                matched = by_emp or by_code
-                if matched is not None and matched["ward_id"] != target_ward_id:
-                    if not allow_cross_ward_transfer:
-                        row_reject_code = "HR_IDENTITY_CONFLICT"
-                        row_reject_reason = (
-                            f"人员 {emp_no} 当前归属其他病区，默认禁止跨病区移动；"
-                            "如需调动请显式开启 allow_cross_ward_transfer=true"
-                        )
-                        conflict_error = conflict_error or ApiError(
-                            409, "HR_IDENTITY_CONFLICT", row_reject_reason
-                        )
-                    elif matched["ward_id"] not in principal.write_ward_ids:
-                        row_reject_code = "ORG_SCOPE_FORBIDDEN"
-                        row_reject_reason = "没有原病区的写权限，无法归档原档案完成跨病区调动"
-                        forbidden_error = forbidden_error or ApiError(
-                            403, "ORG_SCOPE_FORBIDDEN", row_reject_reason
-                        )
+                by_emp = emp_cands[0] if len(emp_cands) == 1 else None
+                by_code: dict[str, Any] | None = None
+                if staff_code:
+                    by_code = staff_by_ward_code.get((target_ward_id, staff_code))
+                    if by_code is None:
+                        cands = staff_by_code_all.get(staff_code, [])
+                        if len(cands) == 1:
+                            by_code = cands[0]
+                if by_emp is not None and by_code is not None and by_emp["id"] != by_code["id"]:
+                    row_reject_code = "HR_IDENTITY_CONFLICT"
+                    row_reject_reason = (
+                        f"工号 {emp_no} 与代号 {staff_code} 分别指向不同人员，存在身份冲突"
+                    )
+                    conflict_error = conflict_error or ApiError(
+                        409, "HR_IDENTITY_CONFLICT", row_reject_reason
+                    )
+                else:
+                    matched = by_emp or by_code
+                    if matched is not None and matched["ward_id"] != target_ward_id:
+                        if not allow_cross_ward_transfer:
+                            row_reject_code = "HR_IDENTITY_CONFLICT"
+                            row_reject_reason = (
+                                f"人员 {emp_no} 当前归属其他病区，默认禁止跨病区移动；"
+                                "如需调动请显式开启 allow_cross_ward_transfer=true"
+                            )
+                            conflict_error = conflict_error or ApiError(
+                                409, "HR_IDENTITY_CONFLICT", row_reject_reason
+                            )
+                        elif matched["ward_id"] not in principal.write_ward_ids:
+                            row_reject_code = "ORG_SCOPE_FORBIDDEN"
+                            row_reject_reason = "没有原病区的写权限，无法归档原档案完成跨病区调动"
+                            forbidden_error = forbidden_error or ApiError(
+                                403, "ORG_SCOPE_FORBIDDEN", row_reject_reason
+                            )
 
         if row_reject_code is not None:
             validation_errors.append(
@@ -829,10 +842,11 @@ def sync_hr_master(
             created_staff = conn.execute(
                 """
                 INSERT INTO staff (
-                    id, tenant_id, ward_id, code, employee_no, name, labels,
-                    job_title, phone, employment_start, employment_end
+                    id, tenant_id, ward_id, code, employee_no, name, labels, pools, sites,
+                    job_title, phone, employment_start, employment_end, target_minutes,
+                    long_absences, mentor_qualified
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, ward_id, code, employee_no, labels, job_title, phone,
                           employment_start, employment_end
                 """,
@@ -844,13 +858,24 @@ def sync_hr_master(
                     rec["external_emp_no"],
                     rec["name"],
                     new_labels,
+                    list(matched.get("pools") or []),
+                    list(matched.get("sites") or []),
                     new_job_title,
                     new_phone,
                     new_start,
                     new_end,
+                    matched.get("target_minutes"),
+                    Jsonb(list(matched.get("long_absences") or [])),
+                    bool(matched.get("mentor_qualified", False)),
                 ),
             ).fetchone()
             assert created_staff is not None
+            # Atomically carry over active pregnancy/lactation restrictions & rebind nurse account
+            conn.execute(
+                "SELECT copied_restrictions, rebound_users "
+                "FROM transfer_staff_continuations(%s, %s, %s, %s)",
+                (old_ward_id, matched["id"], target_ward_id, new_id),
+            ).fetchone()
             touched_wards.add(old_ward_id)
             touched_wards.add(target_ward_id)
             accepted += 1
@@ -1189,13 +1214,14 @@ def ingest_attendance_punches(
         "WHERE tenant_id = %s AND archived_at IS NULL",
         (principal.tenant_id,),
     ).fetchall()
-    staff_by_emp: dict[str, dict[str, Any]] = {}
+    staff_by_emp_all: dict[str, list[dict[str, Any]]] = {}
     staff_by_ward_code: dict[tuple[uuid.UUID, str], dict[str, Any]] = {}
     staff_by_code_all: dict[str, list[dict[str, Any]]] = {}
     for sr in staff_rows:
         d = dict(sr)
-        if d.get("employee_no"):
-            staff_by_emp[str(d["employee_no"])] = d
+        norm_emp = str(d.get("employee_no") or "").strip()
+        if norm_emp:
+            staff_by_emp_all.setdefault(norm_emp, []).append(d)
         staff_by_ward_code[(d["ward_id"], str(d["code"]))] = d
         staff_by_code_all.setdefault(str(d["code"]), []).append(d)
 
@@ -1267,22 +1293,47 @@ def ingest_attendance_punches(
                     )
             if reject_code is None:
                 if p["external_emp_no"]:
-                    matched_staff = staff_by_emp.get(p["external_emp_no"])
-                if matched_staff is None and p["staff_code"]:
+                    emp_cands = staff_by_emp_all.get(p["external_emp_no"], [])
+                    if len(emp_cands) > 1:
+                        reject_code = "ATTENDANCE_IDENTITY_CONFLICT"
+                        reject_reason = (
+                            f"工号 {p['external_emp_no']} 匹配到 {len(emp_cands)} 条在册人员档案，"
+                            "存在身份冲突，请人工核对后再接入"
+                        )
+                        conflict_error = conflict_error or ApiError(
+                            409, "ATTENDANCE_IDENTITY_CONFLICT", reject_reason
+                        )
+                    elif len(emp_cands) == 1:
+                        matched_staff = emp_cands[0]
+                if reject_code is None and matched_staff is None and p["staff_code"]:
                     if hint_ward_id is not None:
                         matched_staff = staff_by_ward_code.get((hint_ward_id, p["staff_code"]))
                     else:
                         cands = staff_by_code_all.get(p["staff_code"], [])
-                        if len(cands) == 1:
+                        if len(cands) > 1:
+                            reject_code = "ATTENDANCE_IDENTITY_CONFLICT"
+                            reject_reason = (
+                                f"人员代号 {p['staff_code']} 在多个病区匹配到"
+                                f" {len(cands)} 条在册档案，请补充病区编码或工号后重试"
+                            )
+                            conflict_error = conflict_error or ApiError(
+                                409, "ATTENDANCE_IDENTITY_CONFLICT", reject_reason
+                            )
+                        elif len(cands) == 1:
                             matched_staff = cands[0]
-                if matched_staff is None:
+                if reject_code is None and matched_staff is None:
                     emp_label = p["external_emp_no"] or "-"
                     code_label = p["staff_code"] or "-"
                     reject_code, reject_reason = (
                         "VALIDATION_FAILED",
                         f"未匹配到在册人员（工号={emp_label}，代号={code_label}）",
                     )
-                elif forced_ward_id is not None and matched_staff["ward_id"] != forced_ward_id:
+                elif (
+                    reject_code is None
+                    and matched_staff is not None
+                    and forced_ward_id is not None
+                    and matched_staff["ward_id"] != forced_ward_id
+                ):
                     reject_code, reject_reason = (
                         "ORG_SCOPE_FORBIDDEN",
                         "人员不属于当前补录病区",
@@ -1290,7 +1341,11 @@ def ingest_attendance_punches(
                     forbidden_error = forbidden_error or ApiError(
                         403, "ORG_SCOPE_FORBIDDEN", reject_reason
                     )
-                elif matched_staff["ward_id"] not in principal.write_ward_ids:
+                elif (
+                    reject_code is None
+                    and matched_staff is not None
+                    and matched_staff["ward_id"] not in principal.write_ward_ids
+                ):
                     reject_code, reject_reason = (
                         "ORG_SCOPE_FORBIDDEN",
                         "没有该人员所属病区的写权限",

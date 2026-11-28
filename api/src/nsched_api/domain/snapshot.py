@@ -22,6 +22,7 @@ from nsched_api.db import Conn
 from nsched_api.domain.config import (
     NON_COVERAGE_LABELS,
     NON_INDEPENDENT_LABELS,
+    effective_shift_segments,
     engine_shift,
     engine_staff,
     load_shift_types,
@@ -144,6 +145,77 @@ def history_tail(
     ]
 
 
+def history_oncall_tail(
+    conn: Conn,
+    ward_id: uuid.UUID,
+    start: date,
+    codes: set[str],
+    shift_by_code: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Non-primary on-call assignments (with frozen segments) from the adjacent previous period."""
+    prev = conn.execute(
+        "SELECT id, start_date, coalesce(published_version, roster_version) AS version "
+        "FROM schedule_period WHERE ward_id = %s AND end_date = %s",
+        (ward_id, start - timedelta(days=1)),
+    ).fetchone()
+    if prev is None or prev["version"] == 0:
+        return []
+    rv = conn.execute(
+        "SELECT assignments FROM roster_version WHERE period_id = %s AND version = %s",
+        (prev["id"], prev["version"]),
+    ).fetchone()
+    if rv is None or not rv.get("assignments"):
+        return []
+    first = start - timedelta(days=MAX_HISTORY_DAYS)
+    seen: set[tuple[str, str, str]] = set()
+    out: list[dict[str, Any]] = []
+    for item in rv["assignments"]:
+        if not isinstance(item, dict):
+            continue
+        slot = str(item.get("slot") or "primary")
+        if slot not in ("standby", "oncall_tier2", "oncall_tier3"):
+            continue
+        if item.get("is_external_support"):
+            continue
+        staff_code = str(item.get("staff") or "")
+        if staff_code not in codes:
+            continue
+        raw_day = item.get("date")
+        if not raw_day:
+            continue
+        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+        if not (first <= day < start):
+            continue
+        shift_code = str(item.get("shift_code") or "")
+        if not shift_code:
+            continue
+        dedup_key = (staff_code, day.isoformat(), slot)
+        if dedup_key in seen:
+            continue
+        segs = _normalize_external_segments(item.get("segments"))
+        if not segs and shift_code in shift_by_code:
+            segs = _normalize_external_segments(
+                effective_shift_segments(shift_by_code[shift_code], day)
+            )
+        if not segs and shift_code not in shift_by_code:
+            continue
+        seen.add(dedup_key)
+        entry: dict[str, Any] = {
+            "staff_id": staff_code,
+            "date": day.isoformat(),
+            "shift_code": shift_code,
+            "slot": slot,
+        }
+        if segs:
+            entry["segments"] = segs
+        scope_raw = item.get("service_scope")
+        if isinstance(scope_raw, dict) and scope_raw.get("id"):
+            entry["service_scope"] = str(scope_raw["id"])
+        out.append(entry)
+    out.sort(key=lambda e: (e["staff_id"], e["date"], e["slot"], e["shift_code"]))
+    return out
+
+
 def _normalize_external_segments(raw: Any) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     if not isinstance(raw, list):
@@ -238,6 +310,7 @@ def build(
     baseline: list[dict[str, Any]] | None = None,
     extra_rules: list[dict[str, Any]] | None = None,
     *,
+    oncall_fixed: list[dict[str, Any]] | None = None,
     apply_default_governance: bool = False,
     extra_period_ids: list[uuid.UUID] | None = None,
 ) -> Snapshot:
@@ -271,7 +344,22 @@ def build(
     rules += site_rules(staff, shifts) + request_rules(requests) + list(extra_rules or [])
     codes = {s["code"] for s in staff}
     shift_codes = {s["code"] for s in shifts}
+    shift_by_code = {s["code"]: s for s in shifts}
     engine_shifts = [engine_shift(s, on_date=period["start_date"]) for s in shifts]
+    has_oncall_shift = any(
+        es.get("slot") in ("standby", "oncall_tier2", "oncall_tier3") for es in engine_shifts
+    )
+    if has_oncall_shift and "__ONCALL_ONLY__" not in shift_codes:
+        engine_shifts.append(
+            {
+                "code": "__ONCALL_ONLY__",
+                "display_name": "仅听班无主班",
+                "state": "oncall_only",
+                "counts_as_work_day": False,
+                "counts_as_rest_day": False,
+                "paid_minutes": 0,
+            }
+        )
 
     gov = resolve_effective_governance(conn, ward["tenant_id"], ward_id)
     gov_values: dict[str, bool | int] = {k: item["value"] for k, item in gov["effective"].items()}
@@ -464,9 +552,23 @@ def build(
     def known(cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [c for c in cells if c["staff_id"] in codes and c["shift_code"] in shift_codes]
 
+    slot_by_code = {es["code"]: es.get("slot", "primary") for es in engine_shifts}
+
+    def known_oncall(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            c
+            for c in items
+            if c["staff_id"] in codes
+            and c["shift_code"] in slot_by_code
+            and slot_by_code[c["shift_code"]] == c.get("slot")
+        ]
+
     history: dict[str, Any] = {
         "tail": history_tail(conn, ward_id, period["start_date"], codes, shift_codes)
     }
+    oc_tail = history_oncall_tail(conn, ward_id, period["start_date"], codes, shift_by_code)
+    if oc_tail:
+        history["oncall_tail"] = oc_tail
     if external_nights:
         history["external_published_nights"] = external_nights
     if replaced_ids:
@@ -500,6 +602,10 @@ def build(
                 params["ledger_key"] = engine_key(params["ledger_key"])
     if fixed:
         problem["fixed"] = known(fixed)
+    if oncall_fixed:
+        known_oc = known_oncall(oncall_fixed)
+        if known_oc:
+            problem["oncall_fixed"] = known_oc
     if baseline:
         problem["baseline"] = known(baseline)
     return Snapshot(

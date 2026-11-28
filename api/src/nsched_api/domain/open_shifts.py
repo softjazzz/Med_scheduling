@@ -509,6 +509,7 @@ def approve_open_shift(
         cells_to_roster(candidate_cells, period["start_date"]),
         assignments=resolved_assignments,
         ward_id=scope.ward_id,
+        conn=conn,
     )
     dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
     sources = {s: dict(d) for s, d in (base_row.get("cell_sources") or {}).items()}

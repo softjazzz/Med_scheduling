@@ -76,13 +76,22 @@ def _assignment_sort_key(item: Mapping[str, Any]) -> tuple[str, str, int, str, s
     )
 
 
+def _assignment_staff_key(item: Mapping[str, Any]) -> tuple[str, ...]:
+    if item.get("is_external_support"):
+        sid = str(item.get("staff_id") or "")
+        if sid:
+            return ("ext_id", sid)
+        return ("ext_wc", str(item.get("home_ward_id") or ""), str(item["staff"]))
+    return ("local", str(item["staff"]))
+
+
 def has_non_primary_or_multi(assignments: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether any assignment uses a non-primary slot or shares (staff, date) with another."""
-    seen: set[tuple[str, str]] = set()
+    """Whether any assignment uses a non-primary slot or shares (person, date) with another."""
+    seen: set[tuple[tuple[str, ...], str]] = set()
     for item in assignments:
         if item.get("slot") != "primary":
             return True
-        key = (str(item["staff"]), str(item["date"]))
+        key = (_assignment_staff_key(item), str(item["date"]))
         if key in seen:
             return True
         seen.add(key)
@@ -196,6 +205,11 @@ def assignments_from_cells(
                         else []
                     ),
                     "paid_minutes": int(shift.get("paid_minutes", 0)) if shift else 0,
+                    "is_night": (
+                        bool(shift.get("is_night") or "night" in (shift.get("tags") or ()))
+                        if shift
+                        else False
+                    ),
                     "source": source,
                 }
             )
@@ -243,8 +257,8 @@ def resolve_assignments(
     allowed_dates = {d.isoformat() for d in dates}
     ward_scope = {"level": "ward", "id": str(ward_id)}
     reused = _parent_index(parent_assignments)
-    trusted_float_out: set[tuple[str, str, str, str, str, str]] = set()
-    trusted_ext_support: set[tuple[str, str, str, str, str]] = set()
+    trusted_float_out: dict[tuple[str, str, str, str, str, str], Mapping[str, Any]] = {}
+    trusted_ext_support: dict[tuple[str, str, str, str, str], Mapping[str, Any]] = {}
     for pitem in parent_assignments or ():
         if pitem.get("source") != "joint_solve":
             continue
@@ -253,13 +267,13 @@ def resolve_assignments(
         p_slot = str(pitem["slot"])
         p_code = str(pitem["shift_code"])
         if pitem.get("is_external_support"):
-            trusted_ext_support.add(
+            trusted_ext_support[
                 (p_staff, p_date, p_slot, p_code, str(pitem.get("home_ward_id") or ""))
-            )
+            ] = pitem
         else:
             p_scope = pitem.get("service_scope")
             if isinstance(p_scope, Mapping):
-                trusted_float_out.add(
+                trusted_float_out[
                     (
                         p_staff,
                         p_date,
@@ -268,9 +282,9 @@ def resolve_assignments(
                         str(p_scope.get("level") or ""),
                         str(p_scope.get("id") or ""),
                     )
-                )
-    seen_primary: set[tuple[str, str]] = set()
-    seen_slot_code: set[tuple[str, str, str, str]] = set()
+                ] = pitem
+    seen_primary: set[tuple[tuple[str, ...], str]] = set()
+    seen_slot_code: set[tuple[tuple[str, ...], str, str, str]] = set()
     errors: list[dict[str, str]] = []
     resolved: list[Assignment] = []
 
@@ -282,18 +296,17 @@ def resolve_assignments(
         code = str(raw["shift_code"])
         is_ext = bool(raw.get("is_external_support"))
         home_ward_id_raw = raw.get("home_ward_id")
-        matched_joint_parent = False
-
+        parent_joint_item: Mapping[str, Any] | None = None
         if is_ext:
             ext_key = (staff, day_iso, slot, code, str(home_ward_id_raw or ""))
-            if ext_key not in trusted_ext_support:
+            parent_joint_item = trusted_ext_support.get(ext_key)
+            if parent_joint_item is None:
                 raise ApiError(
                     403,
                     "FORBIDDEN_EXTERNAL_SUPPORT",
                     "不允许手工伪造跨区支援记录",
                     "跨区支援记录仅可由大科联合排班生成并在原版本基础上沿用",
                 )
-            matched_joint_parent = True
 
         scope_in = raw.get("service_scope")
         if scope_in is None:
@@ -307,14 +320,35 @@ def resolve_assignments(
             scope_out = dict(ward_scope)
         elif (
             not is_ext
-            and str(scope_in.get("level") or "") == "ward"
-            and str(scope_in.get("id") or "") != str(ward_id)
-            and (staff, day_iso, slot, code, "ward", str(scope_in.get("id") or ""))
+            and (
+                str(scope_in.get("level") or "") != "ward"
+                or str(scope_in.get("id") or "") != str(ward_id)
+            )
+            and (
+                staff,
+                day_iso,
+                slot,
+                code,
+                str(scope_in.get("level") or ""),
+                str(scope_in.get("id") or ""),
+            )
             in trusted_float_out
         ):
-            # Trusted joint-solve float-out record carried forward verbatim from parent version.
-            scope_out = {"level": "ward", "id": str(scope_in.get("id"))}
-            matched_joint_parent = True
+            # Trusted joint-solve float-out or department-scoped oncall carried forward verbatim.
+            scope_out = {
+                "level": str(scope_in.get("level")),
+                "id": str(scope_in.get("id")),
+            }
+            parent_joint_item = trusted_float_out[
+                (
+                    staff,
+                    day_iso,
+                    slot,
+                    code,
+                    str(scope_in.get("level") or ""),
+                    str(scope_in.get("id") or ""),
+                )
+            ]
         else:
             level = str(scope_in.get("level") or "")
             raw_scope_id = str(scope_in.get("id") or "")
@@ -394,12 +428,17 @@ def resolve_assignments(
             )
             continue
         shift = shift_by_code.get(code)
-        if shift is None:
+        if shift is None and parent_joint_item is None:
             errors.append({"path": f"assignments[{idx}].shift_code", "message": f"未知班种 {code}"})
             continue
 
+        person_key = (
+            _assignment_staff_key(parent_joint_item)
+            if parent_joint_item is not None
+            else ("local", staff)
+        )
         if slot == "primary":
-            if (staff, day_iso) in seen_primary:
+            if (person_key, day_iso) in seen_primary:
                 errors.append(
                     {
                         "path": f"assignments[{idx}]",
@@ -407,8 +446,8 @@ def resolve_assignments(
                     }
                 )
                 continue
-            seen_primary.add((staff, day_iso))
-        dup_key = (staff, day_iso, slot, code)
+            seen_primary.add((person_key, day_iso))
+        dup_key = (person_key, day_iso, slot, code)
         if dup_key in seen_slot_code:
             errors.append(
                 {
@@ -419,19 +458,38 @@ def resolve_assignments(
             continue
         seen_slot_code.add(dup_key)
 
-        aid = raw.get("assignment_id") or reused.get(dup_key) or str(uuid7())
-        entry_out: Assignment = {
-            "assignment_id": str(aid),
-            "staff": staff,
-            "date": day_iso,
-            "slot": slot,
-            "shift_code": code,
-            "shift_version": shift.get("version"),
-            "service_scope": scope_out,
-            "segments": _normalize_segments(effective_shift_segments(shift, effective_date)),
-            "paid_minutes": int(shift.get("paid_minutes", 0)),
-            "source": "joint_solve" if matched_joint_parent else source,
-        }
+        aid = raw.get("assignment_id") or reused.get((staff, day_iso, slot, code)) or str(uuid7())
+        if parent_joint_item is not None:
+            entry_out: Assignment = {
+                "assignment_id": str(parent_joint_item.get("assignment_id") or aid),
+                "staff": staff,
+                "date": day_iso,
+                "slot": slot,
+                "shift_code": code,
+                "shift_version": parent_joint_item.get("shift_version"),
+                "service_scope": scope_out,
+                "segments": _normalize_segments(parent_joint_item.get("segments")),
+                "paid_minutes": int(parent_joint_item.get("paid_minutes", 0)),
+                "is_night": bool(parent_joint_item.get("is_night", False)),
+                "source": "joint_solve",
+            }
+            if parent_joint_item.get("staff_id") is not None:
+                entry_out["staff_id"] = str(parent_joint_item["staff_id"])
+        else:
+            assert shift is not None
+            entry_out = {
+                "assignment_id": str(aid),
+                "staff": staff,
+                "date": day_iso,
+                "slot": slot,
+                "shift_code": code,
+                "shift_version": shift.get("version"),
+                "service_scope": scope_out,
+                "segments": _normalize_segments(effective_shift_segments(shift, effective_date)),
+                "paid_minutes": int(shift.get("paid_minutes", 0)),
+                "is_night": bool(shift.get("is_night") or "night" in (shift.get("tags") or ())),
+                "source": source,
+            }
         if is_ext:
             entry_out["is_external_support"] = True
             if home_ward_id_raw is not None:
@@ -515,8 +573,13 @@ def check_legacy_cells_write_lossless(
         cur_segs = _normalize_segments(effective_shift_segments(current, effective_date))
         frozen_paid = int(item.get("paid_minutes", 0))
         cur_paid = int(current.get("paid_minutes", 0))
-        if (frozen_ver is not None and frozen_ver != cur_ver) or (
-            frozen_segs != cur_segs or frozen_paid != cur_paid
+        frozen_night = item.get("is_night")
+        cur_night = bool(current.get("is_night") or "night" in (current.get("tags") or ()))
+        if (
+            (frozen_ver is not None and frozen_ver != cur_ver)
+            or frozen_segs != cur_segs
+            or frozen_paid != cur_paid
+            or (isinstance(frozen_night, bool) and frozen_night != cur_night)
         ):
             raise ApiError(
                 409,

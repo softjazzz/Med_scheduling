@@ -27,7 +27,7 @@ from datetime import date, datetime, timedelta
 from ortools.sat.python import cp_model
 
 from nsched_engine.index import ProblemIndex, matches_external_night, shift_bounds
-from nsched_engine.problem.models import DateSelector, RuleInstance, StaffSelector
+from nsched_engine.problem.models import DateSelector, RuleInstance, Segment, StaffSelector
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
@@ -152,6 +152,7 @@ class ModelBuilder:
             self.problem.model.enforce_segment_overlap
             or self.oncall_codes
             or self.index.oncall_only_codes
+            or self.problem.model.history.oncall_tail
         ):
             self._timeline_overlap_constraints()
         if self.collect_model_stats:
@@ -251,10 +252,20 @@ class ModelBuilder:
         fixed = {(f.staff_id, f.date): f.shift_code for f in self.problem.fixed}
         denied = self._filtered_cells() if not self.diagnostic else set()
         for staff_id in self.staff_ids:
+            allowed_w = set(self.allowed_wards.get(staff_id, ()))
+            home_w = self.index.staff[staff_id].home_ward_id
             for i, day in enumerate(self.index.dates):
                 must_rest = self.index.must_rest(staff_id, day)
                 for code in self.codes:
-                    if must_rest and self.index.shifts[code].state == "work":
+                    shift = self.index.shifts[code]
+                    if must_rest and shift.state == "work":
+                        continue
+                    if (
+                        self.is_multi_ward
+                        and shift.ward_id is not None
+                        and shift.state == "work"
+                        and shift.ward_id not in allowed_w
+                    ):
                         continue
                     if (staff_id, day) in fixed and fixed[(staff_id, day)] != code:
                         continue
@@ -264,7 +275,10 @@ class ModelBuilder:
                         f"x[{staff_id},{day.isoformat()},{code}]"
                     )
                 for code in self.oncall_codes:
+                    shift = self.index.shifts[code]
                     if must_rest:
+                        continue
+                    if self.is_multi_ward and shift.ward_id is not None and shift.ward_id != home_w:
                         continue
                     if (staff_id, i, code) in denied:
                         continue
@@ -292,11 +306,18 @@ class ModelBuilder:
                     x_var = self.var(staff_id, i, code)
                     if x_var is None:
                         continue
-                    if len(allowed) == 1:
-                        self.xw[(staff_id, i, allowed[0], code)] = x_var
+                    shift_ward = self.index.shifts[code].ward_id
+                    if shift_ward is not None:
+                        eff_allowed = (shift_ward,) if shift_ward in allowed else ()
+                    else:
+                        eff_allowed = allowed
+                    if not eff_allowed:
+                        self.model.add(x_var == 0)
+                    elif len(eff_allowed) == 1:
+                        self.xw[(staff_id, i, eff_allowed[0], code)] = x_var
                     else:
                         w_vars: list[cp_model.IntVar] = []
-                        for ward_id in allowed:
+                        for ward_id in eff_allowed:
                             w_var = self.model.new_bool_var(
                                 f"xw[{staff_id},{day.isoformat()},{ward_id},{code}]"
                             )
@@ -360,6 +381,8 @@ class ModelBuilder:
                     for staff_id in staff:
                         for code in work:
                             yield staff_id, i, code
+                        for code in self.oncall_codes:
+                            yield staff_id, i, code
 
     def _daily_state(self) -> None:
         for staff_id in self.staff_ids:
@@ -370,19 +393,27 @@ class ModelBuilder:
                 else:
                     self.model.add_bool_or([])  # no allowed state: infeasible
 
-    def _shifts_overlap(self, code_a: str, code_b: str, day_delta: int = 0) -> bool:
-        sa = self.index.shifts[code_a]
-        sb = self.index.shifts[code_b]
+    def _segments_overlap(
+        self,
+        segs_a: Sequence[Segment],
+        segs_b: Sequence[Segment],
+        day_delta: int = 0,
+    ) -> bool:
         shift_offset = day_delta * MINUTES_PER_DAY
-        for seg_a in sa.segments:
+        for seg_a in segs_a:
             ba, ea = seg_a.absolute_minutes()
-            for seg_b in sb.segments:
+            for seg_b in segs_b:
                 bb, eb = seg_b.absolute_minutes()
                 bb += shift_offset
                 eb += shift_offset
                 if ba < eb and bb < ea:
                     return True
         return False
+
+    def _shifts_overlap(self, code_a: str, code_b: str, day_delta: int = 0) -> bool:
+        sa = self.index.shifts[code_a]
+        sb = self.index.shifts[code_b]
+        return self._segments_overlap(sa.segments, sb.segments, day_delta)
 
     def _route_a_constraints(self) -> None:
         """Route A structural rules: ONCALL_ONLY biconditional and daily whitelist."""
@@ -502,22 +533,27 @@ class ModelBuilder:
             start_day = self.problem.horizon.start
             for hist_offset in (1, 2):
                 hist_day = start_day - timedelta(days=hist_offset)
-                hist_codes: list[str] = []
+                hist_seg_lists: list[Sequence[Segment]] = []
                 tail_code = self.index.tail_code(staff_id, hist_day)
                 if tail_code is not None and self.index.shifts[tail_code].state == "work":
-                    hist_codes.append(tail_code)
+                    t_segs = self.index.shifts[tail_code].segments
+                    if t_segs:
+                        hist_seg_lists.append(t_segs)
                 for oc in self.index.oncall_tail_for(staff_id, hist_day):
-                    if oc.shift_code in self.index.shifts:
-                        hist_codes.append(oc.shift_code)
-                if not hist_codes:
+                    oc_segs: Sequence[Segment] = oc.segments
+                    if not oc_segs and oc.shift_code in self.index.shifts:
+                        oc_segs = self.index.shifts[oc.shift_code].segments
+                    if oc_segs:
+                        hist_seg_lists.append(oc_segs)
+                if not hist_seg_lists:
                     continue
                 for i in range(min(2, self.n)):
                     delta = (self.index.dates[i] - hist_day).days
                     if delta < 1 or delta > 2:
                         continue
-                    for hcode in hist_codes:
+                    for hsegs in hist_seg_lists:
                         for c2, p2 in timeline_shifts:
-                            if self._shifts_overlap(hcode, c2, delta):
+                            if self._segments_overlap(hsegs, self.index.shifts[c2].segments, delta):
                                 v2 = _get_var(staff_id, i, c2, p2)
                                 if v2 is not None:
                                     self.model.add(v2 == 0)

@@ -26,7 +26,7 @@ from nsched_api.privacy_maintenance import (
 from nsched_api.settings import parse_privacy_keys
 
 SCHEMA = "nsched-upgrade-preflight/v1"
-HEAD_REVISION = "0022"
+HEAD_REVISION = "0023"
 REVISIONS = frozenset(
     {
         "0007",
@@ -44,6 +44,7 @@ REVISIONS = frozenset(
         "0019",
         "0020",
         "0021",
+        "0022",
         HEAD_REVISION,
     }
 )

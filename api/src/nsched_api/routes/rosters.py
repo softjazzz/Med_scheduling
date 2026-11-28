@@ -90,6 +90,7 @@ class AssignmentInput(BaseModel):
 
     assignment_id: str | None = Field(default=None, max_length=64)
     staff: str = Field(min_length=1, max_length=64)
+    staff_id: str | None = Field(default=None, max_length=64)
     date: date
     slot: Literal["primary", "standby", "oncall_tier2", "oncall_tier3"] = "primary"
     shift_code: str = Field(min_length=1, max_length=32)
@@ -97,6 +98,7 @@ class AssignmentInput(BaseModel):
     service_scope: ServiceScopeInput | None = None
     segments: list[dict[str, Any]] | None = None
     paid_minutes: int | None = None
+    is_night: bool | None = None
     source: str | None = Field(default=None, max_length=32)
     is_external_support: bool = False
     home_ward_id: str | None = Field(default=None, max_length=64)
@@ -375,6 +377,7 @@ def revalidate_dependency(
             cells_to_roster(head["cells"], period["start_date"]),
             assignments=head["assignments"],
             ward_id=scope.ward_id,
+            conn=conn,
         )
         dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
         version = insert_version(
@@ -598,12 +601,13 @@ def validate_cells(
             _check_cells(body.cells, len(dates))
             cells = body.cells
         problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
-    return validation(
-        problem,
-        cells_to_roster(cells, period["start_date"]),
-        assignments=resolved,
-        ward_id=scope.ward_id,
-    )
+        return validation(
+            problem,
+            cells_to_roster(cells, period["start_date"]),
+            assignments=resolved,
+            ward_id=scope.ward_id,
+            conn=conn,
+        )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/rosters/cell-candidates")
@@ -808,6 +812,7 @@ def save_manual_version(
             cells_to_roster(cells, period["start_date"]),
             assignments=assignments,
             ward_id=scope.ward_id,
+            conn=conn,
         )
         if unlocked or unlocked_assign:
             audit.record(
@@ -1157,6 +1162,7 @@ def batch_edit_roster(
             cells_to_roster(res.cells, period["start_date"]),
             assignments=res.assignments,
             ward_id=scope.ward_id,
+            conn=conn,
         )
         sources = cell_sources(
             res.cells,
@@ -1421,6 +1427,7 @@ def copy_from_week_roster(
             cells_to_roster(res.cells, period["start_date"]),
             assignments=res.assignments,
             ward_id=scope.ward_id,
+            conn=conn,
         )
         sources = cell_sources(
             res.cells,

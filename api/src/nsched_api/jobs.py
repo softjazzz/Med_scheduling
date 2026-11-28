@@ -13,12 +13,21 @@ from psycopg.types.json import Jsonb
 
 from nsched_api.db import Conn
 from nsched_api.domain.approvals import invalidate_active_approvals
-from nsched_api.domain.config import load_shift_types, load_staff
+from nsched_api.domain.config import effective_shift_segments, load_shift_types, load_staff
 from nsched_api.domain.diagnosis import diagnosis_out
 from nsched_api.domain.issue_text import translate
-from nsched_api.domain.rosters import insert_version, move_head, period_dates, roster_to_cells
+from nsched_api.domain.rosters import (
+    _normalize_segments,
+    cells_to_roster,
+    has_non_primary_or_multi,
+    insert_version,
+    move_head,
+    period_dates,
+    roster_to_cells,
+)
 from nsched_api.domain.snapshot import Snapshot, build
 from nsched_api.domain.week_dependency import WeekDependencySnapshot, resolve_prev_week_dependency
+from nsched_api.domain.workbench import ONCALL_ONLY_CODE, validation
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 from nsched_api.routes.periods import ensure_planned
@@ -134,30 +143,132 @@ def store_input(
 
 
 def locked_cells(conn: Conn, period: dict[str, Any]) -> list[dict[str, Any]]:
-    """Locks of the current roster version become fixed cells (S08-Q4)."""
+    """Primary-slot locks of the current roster version become fixed cells (S08-Q4)."""
     if period["roster_version"] == 0:
         return []
     head = conn.execute(
-        "SELECT cells, locks FROM roster_version WHERE period_id = %s AND version = %s",
+        """
+        SELECT cells, locks, assignments
+          FROM roster_version
+         WHERE period_id = %s AND version = %s
+        """,
         (period["id"], period["roster_version"]),
     ).fetchone()
     if head is None:
         return []
     start = period["start_date"]
-    fixed = []
+    assignments = head.get("assignments") or []
+    by_aid = {
+        str(a["assignment_id"]): a
+        for a in assignments
+        if isinstance(a, dict) and a.get("assignment_id")
+    }
+    seen: set[tuple[str, str]] = set()
+    fixed: list[dict[str, Any]] = []
     for lock in head["locks"]:
+        lock_slot = lock.get("slot")
+        lock_aid = lock.get("assignment_id")
+        if lock_aid:
+            matched = by_aid.get(str(lock_aid))
+            if (
+                matched is not None
+                and matched.get("slot") == "primary"
+                and not matched.get("is_external_support")
+            ):
+                key = (str(matched["staff"]), str(matched["date"]))
+                if key not in seen and matched.get("shift_code"):
+                    seen.add(key)
+                    fixed.append(
+                        {
+                            "staff_id": key[0],
+                            "date": key[1],
+                            "shift_code": str(matched["shift_code"]),
+                            "reason": "locked",
+                        }
+                    )
+            continue
+        if lock_slot is not None and lock_slot != "primary":
+            continue
         row = head["cells"].get(lock["staff"])
         index = (date.fromisoformat(lock["date"]) - start).days
         if row is not None and 0 <= index < len(row) and row[index]:
-            fixed.append(
-                {
-                    "staff_id": lock["staff"],
-                    "date": lock["date"],
-                    "shift_code": row[index],
-                    "reason": "locked",
-                }
-            )
+            key = (str(lock["staff"]), str(lock["date"]))
+            if key not in seen:
+                seen.add(key)
+                fixed.append(
+                    {
+                        "staff_id": key[0],
+                        "date": key[1],
+                        "shift_code": row[index],
+                        "reason": "locked",
+                    }
+                )
     return fixed
+
+
+def locked_oncall_cells(conn: Conn, period: dict[str, Any]) -> list[dict[str, Any]]:
+    """On-call locks (explicit slot/assignment_id or cell-level locks) become oncall_fixed."""
+    if period["roster_version"] == 0:
+        return []
+    head = conn.execute(
+        "SELECT locks, assignments FROM roster_version WHERE period_id = %s AND version = %s",
+        (period["id"], period["roster_version"]),
+    ).fetchone()
+    if head is None or not head.get("assignments"):
+        return []
+    assignments = [a for a in head["assignments"] if isinstance(a, dict)]
+    by_aid = {str(a["assignment_id"]): a for a in assignments if a.get("assignment_id")}
+    by_cell_slot: dict[tuple[str, str, str], dict[str, Any]] = {}
+    by_cell_oncall: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for a in assignments:
+        slot = str(a.get("slot") or "primary")
+        if slot not in ("standby", "oncall_tier2", "oncall_tier3"):
+            continue
+        if a.get("is_external_support"):
+            continue
+        st = str(a["staff"])
+        d = str(a["date"])
+        by_cell_slot[(st, d, slot)] = a
+        by_cell_oncall.setdefault((st, d), []).append(a)
+
+    seen: set[tuple[str, str, str]] = set()
+    out: list[dict[str, Any]] = []
+
+    def _add(item: dict[str, Any]) -> None:
+        key = (str(item["staff"]), str(item["date"]), str(item["slot"]))
+        if key in seen or not item.get("shift_code"):
+            return
+        seen.add(key)
+        out.append(
+            {
+                "staff_id": key[0],
+                "date": key[1],
+                "shift_code": str(item["shift_code"]),
+                "slot": key[2],
+                "reason": "locked",
+            }
+        )
+
+    for lock in head["locks"]:
+        lock_aid = lock.get("assignment_id")
+        lock_slot = lock.get("slot")
+        if lock_aid:
+            matched = by_aid.get(str(lock_aid))
+            if (
+                matched is not None
+                and str(matched.get("slot") or "primary")
+                in ("standby", "oncall_tier2", "oncall_tier3")
+                and not matched.get("is_external_support")
+            ):
+                _add(matched)
+        elif lock_slot in ("standby", "oncall_tier2", "oncall_tier3"):
+            matched = by_cell_slot.get((str(lock["staff"]), str(lock["date"]), str(lock_slot)))
+            if matched is not None:
+                _add(matched)
+        elif lock_slot is None:
+            for item in by_cell_oncall.get((str(lock["staff"]), str(lock["date"])), ()):
+                _add(item)
+    return out
 
 
 def rotation_matrix_rules(
@@ -228,6 +339,7 @@ def create_job(
     requested_time_limit: int | None,
     kind: str = "generate",
     fixed: list[dict[str, Any]] | None = None,
+    oncall_fixed: list[dict[str, Any]] | None = None,
     baseline: list[dict[str, Any]] | None = None,
     extra_rules: list[dict[str, Any]] | None = None,
     repair: dict[str, Any] | None = None,
@@ -253,6 +365,8 @@ def create_job(
         raise ApiError(409, "JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务")
     if fixed is None:
         fixed = locked_cells(conn, period)
+    if oncall_fixed is None:
+        oncall_fixed = locked_oncall_cells(conn, period)
     combined_extra = list(extra_rules or []) + rotation_matrix_rules(conn, ward_id, rotation_matrix)
     snap = build(
         conn,
@@ -261,6 +375,7 @@ def create_job(
         fixed,
         baseline=baseline,
         extra_rules=combined_extra or None,
+        oncall_fixed=oncall_fixed or None,
     )
     input_row = store_input(
         conn,
@@ -350,15 +465,103 @@ def write_result(
     is_repair = job.get("kind") == "repair"
     if result.roster is not None and result.status in {"optimal", "feasible", "time_limit"}:
         # Global ascending lock order: ward -> schedule_period -> solve_period_lock
-        conn.execute("SELECT id FROM ward WHERE id = %s FOR UPDATE", (ward_id,))
+        conn.execute("SELECT id FROM ward WHERE id = %s FOR UPDATE", (ward_id,)).fetchone()
         period = conn.execute(
             "SELECT start_date, end_date FROM schedule_period WHERE id = %s FOR UPDATE",
             (job["period_id"],),
         ).fetchone()
         assert period is not None
-        cells = roster_to_cells(
-            result.roster, period_dates(period["start_date"], period["end_date"])
+        dates = period_dates(period["start_date"], period["end_date"])
+        cleaned_roster = {k: ("" if v == ONCALL_ONLY_CODE else v) for k, v in result.roster.items()}
+        cells = roster_to_cells(cleaned_roster, dates)
+        shift_by_code = {s["code"]: s for s in load_shift_types(conn, ward_id)}
+        staff_id_by_code = {str(s["code"]): str(s["id"]) for s in load_staff(conn, ward_id)}
+        ward_scope = {"level": "ward", "id": str(ward_id)}
+        assign_source = "repair" if is_repair else "auto"
+
+        full_assignments: list[dict[str, Any]] = []
+        for (staff_code, day), code in sorted(cleaned_roster.items()):
+            if not code:
+                continue
+            shift_meta = shift_by_code.get(code)
+            entry: dict[str, Any] = {
+                "assignment_id": str(uuid7()),
+                "staff": staff_code,
+                "date": day.isoformat(),
+                "slot": "primary",
+                "shift_code": code,
+                "shift_version": shift_meta.get("version") if shift_meta else None,
+                "service_scope": ward_scope,
+                "segments": (
+                    _normalize_segments(effective_shift_segments(shift_meta, day))
+                    if shift_meta
+                    else []
+                ),
+                "paid_minutes": int(shift_meta.get("paid_minutes", 0)) if shift_meta else 0,
+                "is_night": (
+                    bool(shift_meta.get("is_night") or "night" in (shift_meta.get("tags") or ()))
+                    if shift_meta
+                    else False
+                ),
+                "source": assign_source,
+            }
+            if staff_code in staff_id_by_code:
+                entry["staff_id"] = staff_id_by_code[staff_code]
+            full_assignments.append(entry)
+
+        for oc in result.oncall_assignments:
+            shift_meta = shift_by_code.get(oc.shift_code)
+            oc_scope = ward_scope
+            oc_entry: dict[str, Any] = {
+                "assignment_id": str(uuid7()),
+                "staff": oc.staff_id,
+                "date": oc.date.isoformat(),
+                "slot": oc.slot,
+                "shift_code": oc.shift_code,
+                "shift_version": shift_meta.get("version") if shift_meta else None,
+                "service_scope": oc_scope,
+                "segments": (
+                    _normalize_segments(effective_shift_segments(shift_meta, oc.date))
+                    if shift_meta
+                    else []
+                ),
+                "paid_minutes": int(shift_meta.get("paid_minutes", 0)) if shift_meta else 0,
+                "is_night": (
+                    bool(shift_meta.get("is_night") or "night" in (shift_meta.get("tags") or ()))
+                    if shift_meta
+                    else False
+                ),
+                "source": assign_source,
+            }
+            if oc.staff_id in staff_id_by_code:
+                oc_entry["staff_id"] = staff_id_by_code[oc.staff_id]
+            full_assignments.append(oc_entry)
+
+        has_multi = has_non_primary_or_multi(full_assignments)
+        val_res = validation(
+            problem,
+            cells_to_roster(cells, period["start_date"]),
+            assignments=full_assignments,
+            ward_id=ward_id,
+            conn=conn,
         )
+        hard_viol = int(val_res["hard_violations"])
+
+        preserved_locks: list[dict[str, Any]] = [
+            {"staff": f.staff_id, "date": f.date.isoformat()}
+            for f in problem.fixed
+            if f.reason == "locked"
+        ]
+        for oc_f in problem.model.oncall_fixed:
+            if oc_f.reason == "locked":
+                preserved_locks.append(
+                    {
+                        "staff": oc_f.staff_id,
+                        "date": oc_f.date.isoformat(),
+                        "slot": oc_f.slot,
+                    }
+                )
+
         dep = WeekDependencySnapshot.from_dict((job.get("options") or {}).get("week1_dependency"))
         version = insert_version(
             conn,
@@ -368,14 +571,12 @@ def write_result(
             source="repair" if is_repair else "solve",
             cells=cells,
             input_row=input_row,
-            hard_violations=len(result.violations),
+            hard_violations=hard_viol,
             job_id=job["id"],
             cell_sources=repair_sources(conn, job, cells, period),
-            locks=[
-                {"staff": f.staff_id, "date": f.date.isoformat()}
-                for f in problem.fixed
-                if f.reason == "locked"
-            ],
+            locks=preserved_locks,
+            assignments=full_assignments,
+            has_multi_assignments=has_multi,
             depends_on_period_id=dep.period_id if dep is not None else None,
             depends_on_version=dep.version if dep is not None else None,
             depends_on_published_version=dep.published_version if dep is not None else None,

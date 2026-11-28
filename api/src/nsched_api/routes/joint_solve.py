@@ -31,6 +31,7 @@ from nsched_api.domain.preflight import (
     run_joint_preflight,
     run_single_preflight,
 )
+from nsched_api.domain.wards import bump_config_version
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.ids import uuid7
@@ -194,6 +195,8 @@ def grant_support_ward(
             ),
         ).fetchone()
         assert row is not None
+        for wid in sorted({body.home_ward_id, body.support_ward_id}):
+            bump_config_version(conn, wid)
         anchor = WardScope(scope.principal, body.home_ward_id)
         audit.record(
             conn,
@@ -235,6 +238,8 @@ def revoke_support_ward(
         ).fetchone()
         if row is None:
             raise ApiError(404, "SUPPORT_WARD_NOT_FOUND", "没有找到有效的跨区支援授权")
+        for wid in sorted({row["home_ward_id"], row["support_ward_id"]}):
+            bump_config_version(conn, wid)
         anchor = WardScope(scope.principal, row["home_ward_id"])
         audit.record(
             conn,

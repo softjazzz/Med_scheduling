@@ -15,7 +15,9 @@ from psycopg.types.json import Jsonb
 from nsched_api import audit
 from nsched_api.auth import Principal, TenantScope, WardScope
 from nsched_api.db import Conn, trusted
+from nsched_api.domain.config import NON_INDEPENDENT_LABELS
 from nsched_api.domain.notifications import dispatch_oncall_bcc
+from nsched_api.domain.rule_governance import resolve_effective_governance
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 
@@ -761,6 +763,78 @@ def list_schedules(
     return [_schedule_entry_out(r, scope_names) for r in rows]
 
 
+def _validate_oncall_entry_eligibility(
+    conn: Conn,
+    principal: Principal,
+    *,
+    defn: Mapping[str, Any],
+    staff_id: uuid.UUID,
+    duty_date: date,
+    allowed_wards: set[uuid.UUID],
+    on_publish: bool = False,
+) -> dict[str, Any]:
+    """P0-03 unified server-side eligibility & restriction check for manual add and publish."""
+    err_status = 409 if on_publish else 422
+    if not defn.get("active"):
+        raise ApiError(err_status, "ONCALL_DEFINITION_INACTIVE", "该听班定义已停用，无法安排或发布")
+
+    st = conn.execute(
+        "SELECT id, ward_id, code, name, labels, archived_at "
+        "FROM staff WHERE tenant_id = %s AND id = %s",
+        (principal.tenant_id, staff_id),
+    ).fetchone()
+    if st is None or st["archived_at"] is not None or st["ward_id"] not in allowed_wards:
+        raise ApiError(
+            err_status,
+            "ONCALL_STAFF_INELIGIBLE",
+            "所选人员已归档或不在该组织范围的在册名单内",
+        )
+
+    gov = resolve_effective_governance(conn, principal.tenant_id, st["ward_id"])
+    gov_eff = {k: item["value"] for k, item in gov["effective"].items()}
+
+    if bool(gov_eff.get("independent_duty_check_enabled", True)):
+        labels = set(st.get("labels") or ())
+        if labels & NON_INDEPENDENT_LABELS:
+            raise ApiError(
+                err_status,
+                "ONCALL_STAFF_NOT_QUALIFIED",
+                f"人员 {st['code']} 不具备独立听班值班资质",
+            )
+
+    rot_rows = conn.execute(
+        "SELECT staff_id, qualified, active FROM oncall_rotation_member "
+        "WHERE tenant_id = %s AND definition_id = %s",
+        (principal.tenant_id, defn["id"]),
+    ).fetchall()
+    if rot_rows:
+        rot_by_staff = {r["staff_id"]: r for r in rot_rows}
+        member_row = rot_by_staff.get(staff_id)
+        if member_row is None or not member_row["active"] or not member_row["qualified"]:
+            raise ApiError(
+                err_status,
+                "ONCALL_STAFF_NOT_QUALIFIED",
+                f"人员 {st['code']} 未在启用且合格的听班轮转名单内",
+            )
+
+    if bool(gov_eff.get("pregnancy_prohibition_enabled", True)):
+        restricted = conn.execute(
+            "SELECT staff_code FROM effective_ward_restriction_windows(%s, %s, %s) "
+            "WHERE staff_code = %s LIMIT 1",
+            (st["ward_id"], duty_date, duty_date, st["code"]),
+        ).fetchone()
+        if restricted is not None:
+            # Always desensitize restriction reason for roles without pregnancy privacy view
+            # (and never leak sensitive pregnancy/lactation details or dates in API errors).
+            raise ApiError(
+                409 if on_publish else 422,
+                "ONCALL_STAFF_RESTRICTED",
+                f"人员 {st['code']} 在 {duty_date.isoformat()} 存在受限班次禁排，不可安排该听班",
+            )
+
+    return dict(st)
+
+
 def generate_schedules(
     conn: Conn,
     request: Request,
@@ -787,20 +861,27 @@ def generate_schedules(
     if not defn["active"]:
         raise ApiError(422, "VALIDATION_FAILED", "该听班定义已停用")
 
+    allowed_wards = resolve_scope_ward_ids(
+        conn, principal.tenant_id, defn["scope_level"], defn["scope_id"]
+    )
     m_clauses = [
-        "tenant_id = %s",
-        "definition_id = %s",
-        "active = true",
-        "qualified = true",
+        "m.tenant_id = %s",
+        "m.definition_id = %s",
+        "m.active = true",
+        "m.qualified = true",
+        "s.archived_at IS NULL",
     ]
     m_params: list[Any] = [principal.tenant_id, definition_id]
     if group_name:
-        m_clauses.append("group_name = %s")
+        m_clauses.append("m.group_name = %s")
         m_params.append(group_name.strip())
     members = conn.execute(
         trusted(
-            f"SELECT * FROM oncall_rotation_member WHERE {' AND '.join(m_clauses)} "
-            "ORDER BY sort_order ASC, id ASC"
+            f"SELECT m.* FROM oncall_rotation_member m "
+            f"JOIN staff s ON s.id = m.staff_id AND s.tenant_id = m.tenant_id "
+            f"AND s.ward_id = m.staff_ward_id "
+            f"WHERE {' AND '.join(m_clauses)} "
+            "ORDER BY m.sort_order ASC, m.id ASC"
         ),
         tuple(m_params),
     ).fetchall()
@@ -825,7 +906,30 @@ def generate_schedules(
     day_count = (date_to - date_from).days + 1
     for idx in range(day_count):
         duty_d = date_from + timedelta(days=idx)
-        member = members[idx % len(members)]
+        chosen_member: dict[str, Any] | None = None
+        for offset in range(len(members)):
+            cand = members[(idx + offset) % len(members)]
+            try:
+                _validate_oncall_entry_eligibility(
+                    conn,
+                    principal,
+                    defn=defn,
+                    staff_id=cand["staff_id"],
+                    duty_date=duty_d,
+                    allowed_wards=allowed_wards,
+                    on_publish=False,
+                )
+            except ApiError:
+                continue
+            chosen_member = cand
+            break
+        if chosen_member is None:
+            raise ApiError(
+                422,
+                "ONCALL_NO_ELIGIBLE_STAFF",
+                f"{duty_d.isoformat()} 无符合值班资质且未受限的轮转人员",
+            )
+        member = chosen_member
         exists = conn.execute(
             """
             SELECT id FROM oncall_schedule_entry
@@ -920,13 +1024,15 @@ def upsert_schedule_entry(
     allowed_wards = resolve_scope_ward_ids(
         conn, principal.tenant_id, defn["scope_level"], defn["scope_id"]
     )
-    st = conn.execute(
-        "SELECT id, ward_id, code, name FROM staff "
-        "WHERE tenant_id = %s AND id = %s AND archived_at IS NULL",
-        (principal.tenant_id, staff_id),
-    ).fetchone()
-    if st is None or st["ward_id"] not in allowed_wards:
-        raise ApiError(422, "VALIDATION_FAILED", "所选人员不在该组织范围的在册名单内")
+    st = _validate_oncall_entry_eligibility(
+        conn,
+        principal,
+        defn=defn,
+        staff_id=staff_id,
+        duty_date=duty_date,
+        allowed_wards=allowed_wards,
+        on_publish=False,
+    )
 
     eff_code = (shift_code or defn["shift_code"]).strip()
     eff_segs = normalize_segments(segments if segments is not None else defn["default_segments"])
@@ -1074,6 +1180,28 @@ def publish_schedules(
     ).fetchall()
     if not drafts:
         raise ApiError(409, "ONCALL_NOT_FOUND", "选定日期范围内没有可发布的听班草案")
+
+    # P0-03: Revalidate every draft entry before publish (archive/scope/qual/restriction)
+    allowed_wards = resolve_scope_ward_ids(conn, principal.tenant_id, scope_level, scope_id)
+    def_ids = sorted({d["definition_id"] for d in drafts})
+    def_rows = conn.execute(
+        "SELECT * FROM oncall_definition WHERE tenant_id = %s AND id = ANY(%s)",
+        (principal.tenant_id, def_ids),
+    ).fetchall()
+    def_by_id = {r["id"]: r for r in def_rows}
+    for draft in drafts:
+        defn = def_by_id.get(draft["definition_id"])
+        if defn is None:
+            raise ApiError(409, "ONCALL_DEFINITION_INACTIVE", "听班定义不存在或无权访问")
+        _validate_oncall_entry_eligibility(
+            conn,
+            principal,
+            defn=defn,
+            staff_id=draft["staff_id"],
+            duty_date=draft["duty_date"],
+            allowed_wards=allowed_wards,
+            on_publish=True,
+        )
 
     ver_row = conn.execute(
         """

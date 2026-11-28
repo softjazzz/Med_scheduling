@@ -36,6 +36,8 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
         dumped = shift.model_dump(mode="json")
         if dumped.get("slot") == "primary":
             dumped.pop("slot", None)
+        if dumped.get("ward_id") is None:
+            dumped.pop("ward_id", None)
         dumped["segments"] = sorted(dumped["segments"], key=lambda s: (s["day_offset"], s["start"]))
         shift_types.append(dumped)
     staff = []
@@ -90,10 +92,20 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
         "ledgers": model.history.ledgers,
     }
     if model.history.oncall_tail:
-        history_out["oncall_tail"] = sorted(
-            (c.model_dump(mode="json") for c in model.history.oncall_tail),
-            key=lambda c: (c["staff_id"], c["date"], c["slot"], c["shift_code"]),
-        )
+        oc_tail = []
+        for c in sorted(
+            model.history.oncall_tail,
+            key=lambda item: (item.staff_id, item.date, item.slot, item.shift_code),
+        ):
+            oc_dumped = c.model_dump(mode="json")
+            if oc_dumped.get("segments"):
+                oc_dumped["segments"] = sorted(
+                    oc_dumped["segments"], key=lambda s: (s["day_offset"], s["start"])
+                )
+            else:
+                oc_dumped.pop("segments", None)
+            oc_tail.append(oc_dumped)
+        history_out["oncall_tail"] = oc_tail
     if model.history.external_published_nights:
         ext_nights = []
         for rec in sorted(

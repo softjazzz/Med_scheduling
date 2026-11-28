@@ -36,10 +36,14 @@ def matches_external_night(
     selected_codes: AbstractSet[str],
     index: ProblemIndex,
 ) -> bool:
-    """Unified matching predicate for external published nights (including cross-ward codes)."""
-    return (rec.shift_code in selected_codes) or (
-        rec.shift_code not in index.shifts and bool(rec.segments)
-    )
+    """Unified matching predicate for external published nights (including cross-ward codes
+    and frozen historical night records whose shift code was later mutated to non-night)."""
+    if rec.shift_code in selected_codes:
+        return True
+    if not rec.segments:
+        return False
+    cur = index.shifts.get(rec.shift_code)
+    return cur is None or "night" not in cur.tags
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,7 @@ class ProblemIndex:
             ext_by_staff_list.setdefault(rec.staff_id, []).append(rec)
         ext_by_staff = {k: tuple(v) for k, v in ext_by_staff_list.items()}
         start = problem.horizon.start
-        earliest = min((d for _, d in tail), default=start)
+        earliest = min((*(d for _, d in tail), *(d for _, d in oncall_tail)), default=start)
         history = tuple(earliest + timedelta(days=i) for i in range((start - earliest).days))
         wards = {w.id: w for w in problem.model.wards}
         ward_ids = tuple(w.id for w in problem.model.wards)

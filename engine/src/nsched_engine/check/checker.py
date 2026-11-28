@@ -24,6 +24,7 @@ from nsched_engine.problem.models import (
     DateSelector,
     OncallAssignment,
     RuleInstance,
+    Segment,
     ShiftType,
     StaffSelector,
 )
@@ -104,6 +105,7 @@ def evaluate_schedule(
         or oncall_assignments
         or ctx.index.oncall_codes
         or ctx.index.oncall_only_codes
+        or ctx.index.oncall_tail
     ):
         violations.extend(_timeline_overlap(ctx))
     measures: dict[str, int] = {}
@@ -275,6 +277,15 @@ def _multi_ward(ctx: _Context) -> Iterator[Violation]:
                         (shift.code,),
                         f"staff {staff_id} is not authorized for ward {assigned_ward}",
                     )
+                elif shift.ward_id is not None and assigned_ward != shift.ward_id:
+                    yield Violation(
+                        "multi_ward.shift_ward_mismatch",
+                        "structural",
+                        staff_id,
+                        (day,),
+                        (shift.code,),
+                        f"shift {shift.code} belongs to ward {shift.ward_id}, not {assigned_ward}",
+                    )
             elif assigned_ward is not None and assigned_ward not in allowed:
                 yield Violation(
                     "multi_ward.unauthorized_ward",
@@ -284,6 +295,25 @@ def _multi_ward(ctx: _Context) -> Iterator[Violation]:
                     (shift.code if shift is not None else "",),
                     f"staff {staff_id} is not authorized for ward {assigned_ward}",
                 )
+            home_w = ctx.index.staff[staff_id].home_ward_id
+            for oc in ctx.oncall_by_cell.get((staff_id, day), ()):
+                oc_shift = ctx.index.shifts.get(oc.shift_code)
+                if (
+                    oc_shift is not None
+                    and oc_shift.ward_id is not None
+                    and oc_shift.ward_id != home_w
+                ):
+                    yield Violation(
+                        "multi_ward.shift_ward_mismatch",
+                        "structural",
+                        staff_id,
+                        (day,),
+                        (oc_shift.code,),
+                        (
+                            f"on-call shift {oc_shift.code} belongs to ward"
+                            f" {oc_shift.ward_id}, not {home_w}"
+                        ),
+                    )
 
 
 def _fixed(ctx: _Context) -> Iterator[Violation]:
@@ -496,10 +526,20 @@ def _timeline_overlap(ctx: _Context) -> Iterator[Violation]:
                 if tshift is not None and tshift.slot == "primary" and tshift.state == "work":
                     items.append((hday, tcode, True, False, list(_segment_bounds(tshift, hday))))
             for oc in ctx.index.oncall_tail_for(staff_id, hday):
-                oshift = ctx.index.shifts.get(oc.shift_code)
-                if oshift is not None and oshift.slot == oc.slot and oshift.segments:
+                oc_segs: Sequence[Segment] = oc.segments
+                if not oc_segs:
+                    oshift = ctx.index.shifts.get(oc.shift_code)
+                    if oshift is not None and oshift.slot == oc.slot:
+                        oc_segs = oshift.segments
+                if oc_segs:
                     items.append(
-                        (hday, oc.shift_code, False, False, list(_segment_bounds(oshift, hday)))
+                        (
+                            hday,
+                            oc.shift_code,
+                            False,
+                            False,
+                            list(_segments_bounds(oc_segs, hday)),
+                        )
                     )
         # Horizon
         for day in ctx.dates:
@@ -628,13 +668,23 @@ def _availability(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Itera
     assert isinstance(p, AvailabilityParams)
     for staff_id in sorted(resolve_staff(p.staff, ctx.problem)):
         for day in ctx.dates:
-            if ctx.is_work(staff_id, day) and any(r.contains(day) for r in p.ranges):
+            if not any(r.contains(day) for r in p.ranges):
+                continue
+            if ctx.is_work(staff_id, day):
                 yield _v(
                     rule,
                     staff_id,
                     (day,),
                     (ctx.code(staff_id, day) or "",),
                     f"works during {p.kind}",
+                )
+            for oc in ctx.oncall_by_cell.get((staff_id, day), ()):
+                yield _v(
+                    rule,
+                    staff_id,
+                    (day,),
+                    (oc.shift_code,),
+                    f"works on-call during {p.kind}",
                 )
 
 
@@ -786,14 +836,18 @@ def _transition_min_shift_interval(
                     yield viol
 
 
-def _segment_bounds(shift: ShiftType, day: date) -> Iterator[tuple[datetime, datetime]]:
-    for seg in shift.segments:
+def _segments_bounds(segments: Sequence[Segment], day: date) -> Iterator[tuple[datetime, datetime]]:
+    for seg in segments:
         base = day + timedelta(days=seg.day_offset)
         start = datetime.combine(base, seg.start)
         end = datetime.combine(base, seg.end)
         if end <= start:
             end += timedelta(days=1)
         yield start, end
+
+
+def _segment_bounds(shift: ShiftType, day: date) -> Iterator[tuple[datetime, datetime]]:
+    yield from _segments_bounds(shift.segments, day)
 
 
 def _latest_end(shift: ShiftType, day: date) -> datetime:

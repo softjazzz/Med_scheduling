@@ -123,6 +123,121 @@ def unlocked_assignments(
     return [c for c in changes_between_assignments(published, candidate) if c["before"] is not None]
 
 
+def check_support_authorizations(
+    conn: Conn,
+    ward_id: uuid.UUID,
+    row: Mapping[str, Any],
+) -> None:
+    """P1-09: Verify every cross-ward external support or float-out assignment still holds an
+    active, unrevoked staff_support_ward grant at publish time."""
+    assignments = row.get("assignments") or ()
+    if not assignments:
+        return
+    ward_str = str(ward_id)
+    ext_items: list[Mapping[str, Any]] = []
+    float_out_items: list[tuple[str, str, str, str | None]] = []
+    for item in assignments:
+        if not isinstance(item, Mapping):
+            continue
+        if item.get("is_external_support"):
+            ext_items.append(item)
+        elif item.get("slot") == "primary":
+            scope = item.get("service_scope")
+            if (
+                isinstance(scope, Mapping)
+                and scope.get("level") == "ward"
+                and str(scope.get("id") or "")
+                and str(scope.get("id")) != ward_str
+            ):
+                float_out_items.append(
+                    (
+                        str(item["staff"]),
+                        str(item["date"]),
+                        str(scope["id"]),
+                        str(item["staff_id"]) if item.get("staff_id") else None,
+                    )
+                )
+
+    if ext_items:
+        rows = conn.execute(
+            "SELECT staff_id, home_ward_id, staff_code, has_active_grant "
+            "FROM external_support_staff_profiles(%s)",
+            (ward_id,),
+        ).fetchall()
+        by_id = {str(r["staff_id"]): bool(r["has_active_grant"]) for r in rows}
+        by_wc = {
+            (str(r["home_ward_id"]), str(r["staff_code"])): bool(r["has_active_grant"])
+            for r in rows
+        }
+        revoked_errors: list[dict[str, Any]] = []
+        for item in ext_items:
+            sid = str(item.get("staff_id") or "")
+            hwid = str(item.get("home_ward_id") or "")
+            scode = str(item.get("staff") or "")
+            active = by_id.get(sid) if sid else by_wc.get((hwid, scode))
+            if not active:
+                revoked_errors.append(
+                    {
+                        "staff": scode,
+                        "date": str(item.get("date") or ""),
+                        "home_ward_id": hwid or None,
+                        "message": (
+                            f"外援人员 {scode} 在 {item.get('date')} 的跨区支援授权已撤销或失效"
+                        ),
+                    }
+                )
+        if revoked_errors:
+            raise ApiError(
+                409,
+                "SUPPORT_AUTHORIZATION_REVOKED",
+                "跨区支援授权已撤销，不能发布包含失效外援安排的班表",
+                "请重新生成或调整班表后再发布",
+                revoked_errors[:100],
+            )
+
+    if float_out_items:
+        rows = conn.execute(
+            """
+            SELECT s.id AS staff_id, s.code AS staff_code, sw.support_ward_id
+              FROM staff_support_ward sw
+              JOIN staff s
+                ON s.id = sw.staff_id
+               AND s.tenant_id = sw.tenant_id
+               AND s.ward_id = sw.home_ward_id
+             WHERE sw.home_ward_id = %s
+               AND sw.revoked_at IS NULL
+               AND s.archived_at IS NULL
+            """,
+            (ward_id,),
+        ).fetchall()
+        active_by_id = {(str(r["staff_id"]), str(r["support_ward_id"])) for r in rows}
+        active_by_code = {(str(r["staff_code"]), str(r["support_ward_id"])) for r in rows}
+        revoked_float: list[dict[str, Any]] = []
+        for scode, day_iso, target_wid, sid in float_out_items:
+            ok = (
+                (sid, target_wid) in active_by_id
+                if sid is not None
+                else (scode, target_wid) in active_by_code
+            )
+            if not ok:
+                revoked_float.append(
+                    {
+                        "staff": scode,
+                        "date": day_iso,
+                        "support_ward_id": target_wid,
+                        "message": f"人员 {scode} 在 {day_iso} 支援目标病区的授权已撤销或失效",
+                    }
+                )
+        if revoked_float:
+            raise ApiError(
+                409,
+                "SUPPORT_AUTHORIZATION_REVOKED",
+                "跨区支援授权已撤销，不能发布包含失效外派安排的班表",
+                "请重新生成或调整班表后再发布",
+                revoked_float[:100],
+            )
+
+
 def check_publishable(
     conn: Conn,
     ward_id: uuid.UUID,
@@ -146,6 +261,7 @@ def check_publishable(
         cells_to_roster(cells, period["start_date"]),
         assignments=assignments,
         ward_id=ward_id,
+        conn=conn,
     )
     if checked["hard_violations"]:
         raise ApiError(
@@ -271,10 +387,12 @@ def publish(
             changes = changes_between(period["start_date"], prev_row["cells"], row["cells"])
         check_change_authorization(conn, period, row, changes)
 
-    # Strict unified order (S33-Q2):
+    # Strict unified order (S33-Q2 + P1-09):
+    # 0. active support authorization check (409 SUPPORT_AUTHORIZATION_REVOKED)
     # 1. hard-rule check (422 PUBLISH_BLOCKED)
     # 2. week1 dependency stale (409 WEEK1_DEPENDENCY_STALE, above approval/drift gates)
     # 3. multi-assignment / approval / input-drift gates
+    check_support_authorizations(conn, scope.ward_id, row)
     check_publishable(conn, scope.ward_id, period, row)
     raise_if_week1_dependency_stale(conn, scope.ward_id, row, approved_record or latest_for_version)
 

@@ -19,11 +19,18 @@ from nsched_api.domain.issue_text import translate
 from nsched_api.domain.joint_snapshot import (
     build_fortnight_joint_snapshot,
     build_joint_snapshot,
+    compute_support_auth_fingerprint,
 )
-from nsched_api.domain.rosters import cells_to_roster, insert_version, move_head, period_dates
+from nsched_api.domain.rosters import (
+    cells_to_roster,
+    has_non_primary_or_multi,
+    insert_version,
+    move_head,
+    period_dates,
+)
 from nsched_api.domain.snapshot import build as build_single_snapshot
 from nsched_api.domain.week_dependency import roster_content_fingerprint
-from nsched_api.domain.workbench import validation
+from nsched_api.domain.workbench import ONCALL_ONLY_CODE, validation
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 from nsched_api.jobs import store_input, time_budget
@@ -197,9 +204,15 @@ def create_joint_job(
     options["department_load_balance_enabled"] = department_load_balance_enabled
     options["max_spread"] = max_spread
     options["staff_origin"] = {
-        jid: [str(wid), wcode, orig] for jid, (wid, wcode, orig) in snap.staff_origin.items()
+        jid: [str(wid), wcode, orig, str(staff_uuid)]
+        for jid, (wid, wcode, orig, staff_uuid) in snap.staff_origin.items()
     }
     options["ward_code_by_id"] = {str(w.ward_id): w.ward_code for w in snap.wards}
+    options["shift_catalog"] = snap.shift_catalog
+    options["support_auth_fingerprint"] = snap.support_auth_fingerprint
+    options["ward_support_fingerprints"] = {
+        str(k): v for k, v in snap.ward_support_fingerprints.items()
+    }
 
     job_row = conn.execute(
         f"""
@@ -315,9 +328,15 @@ def create_fortnight_joint_job(
     options["department_load_balance_enabled"] = department_load_balance_enabled
     options["max_spread"] = max_spread
     options["staff_origin"] = {
-        jid: [str(wid), wcode, orig] for jid, (wid, wcode, orig) in snap.staff_origin.items()
+        jid: [str(wid), wcode, orig, str(staff_uuid)]
+        for jid, (wid, wcode, orig, staff_uuid) in snap.staff_origin.items()
     }
     options["ward_code_by_id"] = {str(w.ward_id): w.ward_code for w in snap.wards}
+    options["shift_catalog"] = snap.shift_catalog
+    options["support_auth_fingerprint"] = snap.support_auth_fingerprint
+    options["ward_support_fingerprints"] = {
+        str(k): v for k, v in snap.ward_support_fingerprints.items()
+    }
 
     job_row = conn.execute(
         f"""
@@ -441,6 +460,8 @@ def write_joint_result(
     options = job.get("options") or {}
     staff_origin_raw: dict[str, list[str]] = options.get("staff_origin") or {}
     ward_code_by_id: dict[str, str] = options.get("ward_code_by_id") or {}
+    shift_catalog: dict[str, dict[str, Any]] = options.get("shift_catalog") or {}
+    saved_ward_support_fps: dict[str, str] = options.get("ward_support_fingerprints") or {}
     ward_id_by_code: dict[str, uuid.UUID] = {
         code: uuid.UUID(wid) for wid, code in ward_code_by_id.items()
     }
@@ -481,19 +502,54 @@ def write_joint_result(
         shifts_by_ward: dict[uuid.UUID, dict[str, dict[str, Any]]] = {
             wid: {s["code"]: s for s in load_shift_types(conn, wid)} for wid in distinct_ward_ids
         }
-        home_staff_by_ward: dict[uuid.UUID, list[tuple[str, str]]] = {
+        home_staff_by_ward: dict[uuid.UUID, list[tuple[str, str, str | None]]] = {
             wid: [] for wid in distinct_ward_ids
         }
+        origin_parsed: dict[str, tuple[uuid.UUID, str, str, str | None]] = {}
         for jid, info in sorted(staff_origin_raw.items()):
             hwid = uuid.UUID(info[0])
+            hwcode = info[1]
             orig_code = info[2]
+            staff_uuid_str = info[3] if len(info) >= 4 else None
+            origin_parsed[jid] = (hwid, hwcode, orig_code, staff_uuid_str)
             if hwid in home_staff_by_ward:
-                home_staff_by_ward[hwid].append((jid, orig_code))
+                home_staff_by_ward[hwid].append((jid, orig_code, staff_uuid_str))
 
         is_fortnight = job.get("split_mode") == "fortnight_split"
         slice_specs: list[tuple[int, list[date]]] = (
             [(1, all_dates[:7]), (2, all_dates[7:])] if is_fortnight else [(1, all_dates)]
         )
+        slice_by_date: dict[date, int] = {d: w_idx for w_idx, sdates in slice_specs for d in sdates}
+
+        def _resolve_shift_fields(
+            engine_code: str,
+            service_wid: uuid.UUID,
+            home_wid: uuid.UUID,
+            on_day: date,
+        ) -> tuple[str, int | None, list[dict[str, Any]], int, bool]:
+            cat = shift_catalog.get(engine_code)
+            if cat is not None:
+                orig_sc = str(cat.get("orig_code") or engine_code)
+                segs = _normalize_segments(cat.get("segments"))
+                paid_min = int(cat.get("paid_minutes") or 0)
+                is_night = bool(cat.get("is_night", False))
+                sver = cat.get("shift_version")
+                # When shared across wards, prefer service ward's own shift_version if present
+                if cat.get("ward_id") is None:
+                    sw_meta = shifts_by_ward.get(service_wid, {}).get(orig_sc)
+                    if sw_meta is not None:
+                        sver = sw_meta.get("version")
+                return orig_sc, sver, segs, paid_min, is_night
+            meta = shifts_by_ward.get(service_wid, {}).get(engine_code) or shifts_by_ward.get(
+                home_wid, {}
+            ).get(engine_code)
+            if meta is None:
+                return engine_code, None, [], 0, False
+            segs = _normalize_segments(effective_shift_segments(meta, on_day))
+            paid_min = int(meta.get("paid_minutes", 0))
+            sver = meta.get("version")
+            is_night = bool(meta.get("is_night") or "night" in (meta.get("tags") or ()))
+            return engine_code, sver, segs, paid_min, is_night
 
         # Build per-(week_index, ward_id) cells, cell_sources, and assignments
         per_slice_cells: dict[tuple[int, uuid.UUID], dict[str, list[str]]] = {}
@@ -501,106 +557,169 @@ def write_joint_result(
         per_slice_assignments: dict[tuple[int, uuid.UUID], list[dict[str, Any]]] = {
             (w_idx, wid): [] for w_idx, _d in slice_specs for wid in distinct_ward_ids
         }
+        per_slice_locks: dict[tuple[int, uuid.UUID], list[dict[str, Any]]] = {
+            (w_idx, wid): [] for w_idx, _d in slice_specs for wid in distinct_ward_ids
+        }
+        for fx in problem.fixed:
+            if fx.reason != "locked":
+                continue
+            ori = origin_parsed.get(fx.staff_id)
+            w_idx_fx = slice_by_date.get(fx.date)
+            if ori is not None and w_idx_fx is not None:
+                per_slice_locks[(w_idx_fx, ori[0])].append(
+                    {"staff": ori[2], "date": fx.date.isoformat()}
+                )
+        for ocfx in problem.model.oncall_fixed:
+            if ocfx.reason != "locked":
+                continue
+            ori = origin_parsed.get(ocfx.staff_id)
+            w_idx_fx = slice_by_date.get(ocfx.date)
+            if ori is not None and w_idx_fx is not None:
+                per_slice_locks[(w_idx_fx, ori[0])].append(
+                    {"staff": ori[2], "date": ocfx.date.isoformat(), "slot": ocfx.slot}
+                )
 
         for w_idx, slice_dates in slice_specs:
-            slice_start = slice_dates[0]
             for wid in distinct_ward_ids:
                 wcode = ward_state[wid]["code"]
                 cells: dict[str, list[str]] = {}
                 csources: dict[str, dict[str, str]] = {}
-                shift_map = shifts_by_ward[wid]
 
-                for jid, orig_code in home_staff_by_ward[wid]:
+                for jid, orig_code, staff_uuid_str in home_staff_by_ward[wid]:
                     row_codes: list[str] = []
                     for day in slice_dates:
-                        shift_code = result.roster.get((jid, day), "")
-                        row_codes.append(shift_code)
-                        if not shift_code:
+                        raw_shift_code = result.roster.get((jid, day), "")
+                        if not raw_shift_code or raw_shift_code == ONCALL_ONLY_CODE:
+                            row_codes.append("")
                             continue
                         day_iso = day.isoformat()
                         service_wcode = result.ward_assignments.get((jid, day)) or wcode
                         service_wid: uuid.UUID = ward_id_by_code.get(service_wcode) or wid
-                        shift_meta = shift_map.get(shift_code)
-                        segs = (
-                            _normalize_segments(effective_shift_segments(shift_meta, slice_start))
-                            if shift_meta
-                            else []
+                        orig_shift_code, sver, segs, paid_min, is_night = _resolve_shift_fields(
+                            raw_shift_code, service_wid, wid, day
                         )
-                        paid_min = int(shift_meta.get("paid_minutes", 0)) if shift_meta else 0
-                        sver = shift_meta.get("version") if shift_meta else None
+                        row_codes.append(orig_shift_code)
 
                         if service_wid != wid:
                             csources.setdefault(orig_code, {})[day_iso] = "joint_float_out"
-                            per_slice_assignments[(w_idx, wid)].append(
-                                {
-                                    "assignment_id": str(uuid7()),
-                                    "staff": orig_code,
-                                    "date": day_iso,
-                                    "slot": "primary",
-                                    "shift_code": shift_code,
-                                    "shift_version": sver,
-                                    "service_scope": {"level": "ward", "id": str(service_wid)},
-                                    "segments": segs,
-                                    "paid_minutes": paid_min,
-                                    "source": "joint_solve",
-                                }
-                            )
+                            home_entry: dict[str, Any] = {
+                                "assignment_id": str(uuid7()),
+                                "staff": orig_code,
+                                "date": day_iso,
+                                "slot": "primary",
+                                "shift_code": orig_shift_code,
+                                "shift_version": sver,
+                                "service_scope": {"level": "ward", "id": str(service_wid)},
+                                "segments": segs,
+                                "paid_minutes": paid_min,
+                                "is_night": is_night,
+                                "source": "joint_solve",
+                            }
+                            if staff_uuid_str is not None:
+                                home_entry["staff_id"] = staff_uuid_str
+                            per_slice_assignments[(w_idx, wid)].append(home_entry)
                             if (w_idx, service_wid) in per_slice_assignments:
-                                target_shift = (
-                                    shifts_by_ward[service_wid].get(shift_code) or shift_meta
-                                )
-                                target_segs = (
-                                    _normalize_segments(
-                                        effective_shift_segments(target_shift, slice_start)
-                                    )
-                                    if target_shift
-                                    else segs
-                                )
-                                per_slice_assignments[(w_idx, service_wid)].append(
-                                    {
-                                        "assignment_id": str(uuid7()),
-                                        "staff": orig_code,
-                                        "date": day_iso,
-                                        "slot": "primary",
-                                        "shift_code": shift_code,
-                                        "shift_version": (
-                                            target_shift.get("version") if target_shift else sver
-                                        ),
-                                        "service_scope": {
-                                            "level": "ward",
-                                            "id": str(service_wid),
-                                        },
-                                        "segments": target_segs,
-                                        "paid_minutes": (
-                                            int(target_shift.get("paid_minutes", 0))
-                                            if target_shift
-                                            else paid_min
-                                        ),
-                                        "source": "joint_solve",
-                                        "is_external_support": True,
-                                        "home_ward_id": str(wid),
-                                    }
-                                )
-                        else:
-                            per_slice_assignments[(w_idx, wid)].append(
-                                {
+                                ext_entry: dict[str, Any] = {
                                     "assignment_id": str(uuid7()),
                                     "staff": orig_code,
                                     "date": day_iso,
                                     "slot": "primary",
-                                    "shift_code": shift_code,
+                                    "shift_code": orig_shift_code,
                                     "shift_version": sver,
-                                    "service_scope": {"level": "ward", "id": str(wid)},
+                                    "service_scope": {
+                                        "level": "ward",
+                                        "id": str(service_wid),
+                                    },
                                     "segments": segs,
                                     "paid_minutes": paid_min,
+                                    "is_night": is_night,
                                     "source": "joint_solve",
+                                    "is_external_support": True,
+                                    "home_ward_id": str(wid),
                                 }
-                            )
+                                if staff_uuid_str is not None:
+                                    ext_entry["staff_id"] = staff_uuid_str
+                                per_slice_assignments[(w_idx, service_wid)].append(ext_entry)
+                        else:
+                            local_entry: dict[str, Any] = {
+                                "assignment_id": str(uuid7()),
+                                "staff": orig_code,
+                                "date": day_iso,
+                                "slot": "primary",
+                                "shift_code": orig_shift_code,
+                                "shift_version": sver,
+                                "service_scope": {"level": "ward", "id": str(wid)},
+                                "segments": segs,
+                                "paid_minutes": paid_min,
+                                "is_night": is_night,
+                                "source": "joint_solve",
+                            }
+                            if staff_uuid_str is not None:
+                                local_entry["staff_id"] = staff_uuid_str
+                            per_slice_assignments[(w_idx, wid)].append(local_entry)
                     cells[orig_code] = row_codes
                 per_slice_cells[(w_idx, wid)] = cells
                 per_slice_sources[(w_idx, wid)] = csources
 
-        # Persist per-(ward, week_index) roster_version + 5-item drift check + invalidate approvals
+        # P0-02: Preserve ALL engine on-call assignments (standby / oncall_tier2 / oncall_tier3)
+        for oc in result.oncall_assignments:
+            ori = origin_parsed.get(oc.staff_id)
+            w_idx_oc = slice_by_date.get(oc.date)
+            if ori is None or w_idx_oc is None:
+                continue
+            home_wid, _home_wcode, orig_code, staff_uuid_str = ori
+            if (w_idx_oc, home_wid) not in per_slice_assignments:
+                continue
+            orig_shift_code, sver, segs, paid_min, is_night = _resolve_shift_fields(
+                oc.shift_code, home_wid, home_wid, oc.date
+            )
+            if oc.slot == "oncall_tier2":
+                oc_scope = {"level": "department", "id": str(job["department_id"])}
+            else:
+                oc_scope = {"level": "ward", "id": str(home_wid)}
+            oc_entry: dict[str, Any] = {
+                "assignment_id": str(uuid7()),
+                "staff": orig_code,
+                "date": oc.date.isoformat(),
+                "slot": oc.slot,
+                "shift_code": orig_shift_code,
+                "shift_version": sver,
+                "service_scope": oc_scope,
+                "segments": segs,
+                "paid_minutes": paid_min,
+                "is_night": is_night,
+                "source": "joint_solve",
+            }
+            if staff_uuid_str is not None:
+                oc_entry["staff_id"] = staff_uuid_str
+            per_slice_assignments[(w_idx_oc, home_wid)].append(oc_entry)
+
+        # P1-09: Read current active support authorizations to detect post-enqueue revocation drift
+        cur_support_rows = conn.execute(
+            """
+            SELECT id, staff_id, home_ward_id, support_ward_id
+              FROM staff_support_ward
+             WHERE tenant_id = %s
+               AND department_id = %s
+               AND revoked_at IS NULL
+               AND home_ward_id = ANY(%s)
+               AND support_ward_id = ANY(%s)
+             ORDER BY id
+            """,
+            (tenant_id, job["department_id"], distinct_ward_ids, distinct_ward_ids),
+        ).fetchall()
+        cur_ward_support_fps: dict[uuid.UUID, str] = {
+            wid: compute_support_auth_fingerprint(
+                [
+                    r
+                    for r in cur_support_rows
+                    if r["home_ward_id"] == wid or r["support_ward_id"] == wid
+                ]
+            )
+            for wid in distinct_ward_ids
+        }
+
+        # Persist per-(ward, week_index) roster_version + drift check + invalidate approvals
         # Ordered by (ward_id, week_index), so week1 is persisted and adopted before week2!
         w1_result_meta: dict[uuid.UUID, tuple[uuid.UUID, int, str]] = {}
         for jw in ordered_wards:
@@ -612,6 +731,8 @@ def write_joint_result(
             w_cells = per_slice_cells[(w_idx, wid)]
             w_sources = per_slice_sources[(w_idx, wid)]
             w_assignments = per_slice_assignments[(w_idx, wid)]
+            w_locks = per_slice_locks[(w_idx, wid)]
+            w_has_multi = has_non_primary_or_multi(w_assignments)
 
             single_snap = build_single_snapshot(conn, wid, p_cur)
             input_row = store_input(
@@ -622,17 +743,19 @@ def write_joint_result(
                 snap=single_snap,
                 detail="联合求解结果落库快照",
             )
+
+            # P0-02: Independently validate every split (ward, week) on its full assignments
             hard_viol = len(result.violations)
-            if is_fortnight:
-                parsed_w = parse_problem(single_snap.problem)
-                if parsed_w.problem is not None:
-                    val_w = validation(
-                        parsed_w.problem,
-                        cells_to_roster(w_cells, p_cur["start_date"]),
-                        assignments=w_assignments,
-                        ward_id=wid,
-                    )
-                    hard_viol = int(val_w["hard_violations"])
+            parsed_w = parse_problem(single_snap.problem)
+            if parsed_w.problem is not None:
+                val_w = validation(
+                    parsed_w.problem,
+                    cells_to_roster(w_cells, p_cur["start_date"]),
+                    assignments=w_assignments,
+                    ward_id=wid,
+                    conn=conn,
+                )
+                hard_viol = int(val_w["hard_violations"])
 
             dep_pid: uuid.UUID | None = None
             dep_ver: int | None = None
@@ -651,20 +774,25 @@ def write_joint_result(
                 hard_violations=hard_viol,
                 joint_job_id=job_id,
                 cell_sources=w_sources,
+                locks=w_locks,
                 assignments=w_assignments,
-                has_multi_assignments=False,
+                has_multi_assignments=w_has_multi,
                 depends_on_period_id=dep_pid,
                 depends_on_version=dep_ver,
                 depends_on_published_version=None,
                 depends_on_fingerprint=dep_fp,
             )
 
+            support_fp_ok = not saved_ward_support_fps or cur_ward_support_fps.get(
+                wid
+            ) == saved_ward_support_fps.get(str(wid))
             no_drift = (
                 p_cur["published_version"] is None
                 and p_cur["roster_version"] == jw["base_roster_version"]
                 and w_cur["rule_set_version"] == jw["rule_set_version"]
                 and w_cur["config_version"] == jw["config_version"]
                 and p_cur["requests_version"] == jw["requests_version"]
+                and support_fp_ok
             )
             adopted = False
             stale_rejected = not no_drift

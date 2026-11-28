@@ -324,7 +324,12 @@ def execute_swap(
         sources = {s: dict(d) for s, d in base["cell_sources"].items()}
         for s in (body.staff_a, body.staff_b):
             sources.setdefault(s, {})[body.date.isoformat()] = "swap"
-        checked = validation(problem, cells_to_roster(cells, period["start_date"]))
+        checked = validation(
+            problem,
+            cells_to_roster(cells, period["start_date"]),
+            ward_id=scope.ward_id,
+            conn=conn,
+        )
         dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
         version = insert_version(
             conn,

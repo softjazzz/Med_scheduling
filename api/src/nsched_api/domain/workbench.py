@@ -18,8 +18,11 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from nsched_api.db import Conn
+from nsched_api.domain.config import NON_COVERAGE_LABELS, load_staff
 from nsched_api.domain.diagnosis import STRUCTURAL_REASONS
 from nsched_api.domain.quality import staff_stats, violation_out
+from nsched_api.domain.rule_governance import resolve_effective_governance
 
 MAX_VIOLATIONS = 500
 WEEKDAYS = "一二三四五六日"
@@ -224,8 +227,11 @@ def _evaluate_with_cross_ward_support(
     assignments: Sequence[Mapping[str, Any]],
     ward_id: Any,
     oncall: list[OncallAssignment],
+    *,
+    conn: Conn | None = None,
 ) -> Any:
-    """S32-Q4 single-ward revalidation: exclude float-out coverage, include external support."""
+    """S32-Q4 & P0-06/P1-09 single-ward revalidation: exclude float-out coverage, include
+    external support using trusted DB staff attributes and active support grants."""
     from nsched_engine.problem.models import StaffSelector
     from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
 
@@ -236,9 +242,188 @@ def _evaluate_with_cross_ward_support(
         {"id": "EXT_OUT", "display_name": "外区支援"},
     ]
     local_ids = sorted(str(s["id"]) for s in payload["staff"])
+    existing_shifts_by_code = {str(s["code"]): s for s in payload["shift_types"]}
+    existing_shift_codes = set(existing_shifts_by_code)
+
+    # Collect float-outs & external support keyed by stable identity (never merge same-code!)
+    float_out_keys: dict[tuple[str, date], str] = {}
+    float_out_shift_override: dict[tuple[str, date], str] = {}
+    float_out_variant_cache: dict[tuple[Any, ...], str] = {}
+    ext_primary: dict[tuple[str, ...], dict[date, str]] = {}
+    ext_meta: dict[tuple[str, ...], dict[str, Any]] = {}
+
+    for item in assignments:
+        if item.get("slot") != "primary":
+            continue
+        raw_day = item["date"]
+        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+        staff_code = str(item["staff"])
+        shift_code = str(item["shift_code"])
+        if item.get("is_external_support"):
+            if item.get("staff_id"):
+                ext_key: tuple[str, ...] = ("id", str(item["staff_id"]))
+            elif item.get("home_ward_id"):
+                ext_key = ("ward_code", str(item["home_ward_id"]), staff_code)
+            else:
+                ext_key = ("code", staff_code)
+            ext_primary.setdefault(ext_key, {})[day] = shift_code
+            ext_meta.setdefault(
+                ext_key,
+                {
+                    "staff_code": staff_code,
+                    "staff_id": str(item["staff_id"]) if item.get("staff_id") else None,
+                    "home_ward_id": str(item["home_ward_id"]) if item.get("home_ward_id") else None,
+                },
+            )
+        else:
+            scope = item.get("service_scope")
+            if (
+                ward_str
+                and isinstance(scope, Mapping)
+                and scope.get("level") == "ward"
+                and str(scope.get("id") or "") != ward_str
+            ):
+                float_out_keys[(staff_code, day)] = str(scope.get("id"))
+                # P1-07 / P1-C: Preserve frozen segments & is_night for float-out shifts even
+                # when the home ward has a different shift definition under the same shift_code.
+                segs = [
+                    {
+                        "start": str(seg["start"]),
+                        "end": str(seg["end"]),
+                        "day_offset": int(seg.get("day_offset") or 0),
+                    }
+                    for seg in (item.get("segments") or ())
+                    if isinstance(seg, Mapping) and seg.get("start") and seg.get("end")
+                ]
+                item_is_night = item.get("is_night")
+                if shift_code not in existing_shift_codes:
+                    eff_segs = segs or [{"start": "08:00", "end": "16:00", "day_offset": 0}]
+                    new_st = {
+                        "code": shift_code,
+                        "display_name": shift_code,
+                        "state": "work",
+                        "segments": eff_segs,
+                        "paid_minutes": int(item.get("paid_minutes") or 0),
+                        "tags": ["night"] if item_is_night else [],
+                    }
+                    payload["shift_types"].append(new_st)
+                    existing_shift_codes.add(shift_code)
+                    existing_shifts_by_code[shift_code] = new_st
+                else:
+                    existing = existing_shifts_by_code[shift_code]
+                    ex_segs = [
+                        (
+                            str(sg["start"])[:5],
+                            str(sg["end"])[:5],
+                            int(sg.get("day_offset") or 0),
+                        )
+                        for sg in (existing.get("segments") or ())
+                        if isinstance(sg, Mapping) and sg.get("start") and sg.get("end")
+                    ]
+                    it_segs = [(sg["start"][:5], sg["end"][:5], sg["day_offset"]) for sg in segs]
+                    ex_tags = [str(t) for t in (existing.get("tags") or ())]
+                    ex_is_night = "night" in ex_tags
+                    eff_is_night = (
+                        bool(item_is_night) if isinstance(item_is_night, bool) else ex_is_night
+                    )
+                    segs_diff = bool(it_segs) and it_segs != ex_segs
+                    night_diff = isinstance(item_is_night, bool) and eff_is_night != ex_is_night
+                    if segs_diff or night_diff:
+                        raw_pm = item.get("paid_minutes")
+                        paid_min = (
+                            int(raw_pm)
+                            if raw_pm is not None
+                            else int(existing.get("paid_minutes") or 0)
+                        )
+                        vkey = (shift_code, tuple(it_segs), eff_is_night, paid_min)
+                        temp_code = float_out_variant_cache.get(vkey)
+                        if temp_code is None:
+                            seq = 1
+                            while True:
+                                cand = f"FO{seq}.{shift_code}"[:16]
+                                if cand not in existing_shift_codes:
+                                    temp_code = cand
+                                    break
+                                seq += 1
+                            new_tags = [t for t in ex_tags if t != "night"]
+                            if eff_is_night:
+                                new_tags.append("night")
+                            eff_segs = segs or list(existing.get("segments") or [])
+                            new_st = {
+                                "code": temp_code,
+                                "display_name": f"{shift_code}(外派)",
+                                "state": "work",
+                                "segments": eff_segs,
+                                "paid_minutes": paid_min,
+                                "tags": sorted(set(new_tags)),
+                            }
+                            payload["shift_types"].append(new_st)
+                            existing_shift_codes.add(temp_code)
+                            existing_shifts_by_code[temp_code] = new_st
+                            float_out_variant_cache[vkey] = temp_code
+                        float_out_shift_override[(staff_code, day)] = temp_code
+
+    # Load trusted external staff attributes & active support grants from DB when conn is available
+    ext_profile_by_id: dict[str, dict[str, Any]] = {}
+    ext_profile_by_ward_code: dict[tuple[str, str], dict[str, Any]] = {}
+    active_float_out_grants: dict[str, set[str]] = {}
+    local_mentor_codes: list[str] = []
+    mentor_cap = 1
+    if conn is not None and ward_id is not None:
+        for r in conn.execute(
+            "SELECT staff_id, home_ward_id, staff_code, labels, pools, "
+            "mentor_qualified, archived_at, has_active_grant "
+            "FROM external_support_staff_profiles(%s)",
+            (ward_id,),
+        ).fetchall():
+            d = dict(r)
+            ext_profile_by_id[str(d["staff_id"])] = d
+            ext_profile_by_ward_code[(str(d["home_ward_id"]), str(d["staff_code"]))] = d
+
+        if float_out_keys:
+            for r in conn.execute(
+                """
+                SELECT s.code AS staff_code, sw.support_ward_id
+                  FROM staff_support_ward sw
+                  JOIN staff s
+                    ON s.id = sw.staff_id
+                   AND s.tenant_id = sw.tenant_id
+                   AND s.ward_id = sw.home_ward_id
+                 WHERE sw.home_ward_id = %s
+                   AND sw.revoked_at IS NULL
+                   AND s.archived_at IS NULL
+                """,
+                (ward_id,),
+            ).fetchall():
+                active_float_out_grants.setdefault(str(r["staff_code"]), set()).add(
+                    str(r["support_ward_id"])
+                )
+
+        local_staff_rows = load_staff(conn, ward_id)
+        local_mentor_codes = sorted(
+            str(s["code"])
+            for s in local_staff_rows
+            if s.get("mentor_qualified") and not (set(s.get("labels") or ()) & NON_COVERAGE_LABELS)
+        )
+        wrow = conn.execute("SELECT tenant_id FROM ward WHERE id = %s", (ward_id,)).fetchone()
+        if wrow is not None:
+            gov = resolve_effective_governance(conn, wrow["tenant_id"], ward_id)
+            mentor_cap = int(gov["effective"]["mentor_capacity"]["value"])
+
+    # Local staff support_ward_ids: grant EXT_OUT only if all float-out targets are authorized
+    float_targets_by_staff: dict[str, set[str]] = {}
+    for (scode, _day), target_wid in float_out_keys.items():
+        float_targets_by_staff.setdefault(scode, set()).add(target_wid)
+
     for s in payload["staff"]:
+        scode = str(s["id"])
         s["home_ward_id"] = "CURRENT"
-        s["support_ward_ids"] = ["EXT_OUT"]
+        targets = float_targets_by_staff.get(scode)
+        if not targets or conn is None:
+            s["support_ward_ids"] = ["EXT_OUT"]
+        else:
+            granted = active_float_out_grants.get(scode, set())
+            s["support_ward_ids"] = ["EXT_OUT"] if targets.issubset(granted) else []
 
     work_codes = {s["code"] for s in payload["shift_types"] if s.get("state") == "work"}
     rest_code = next(
@@ -259,47 +444,73 @@ def _evaluate_with_cross_ward_support(
         )
 
     eval_roster = dict(roster)
+    for (s, d), override_code in float_out_shift_override.items():
+        eval_roster[(s, d)] = override_code
+    if float_out_shift_override and payload.get("fixed"):
+        for fx in payload["fixed"]:
+            fx_day = date.fromisoformat(str(fx["date"]))
+            ov = float_out_shift_override.get((str(fx["staff_id"]), fx_day))
+            if ov is not None:
+                fx["shift_code"] = ov
     ward_assignments: dict[tuple[str, date], str] = {}
-
-    float_out_keys: set[tuple[str, date]] = set()
-    ext_primary: dict[str, dict[date, str]] = {}
-    for item in assignments:
-        if item.get("slot") != "primary":
-            continue
-        raw_day = item["date"]
-        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
-        staff_code = str(item["staff"])
-        if item.get("is_external_support"):
-            ext_primary.setdefault(staff_code, {})[day] = str(item["shift_code"])
-        else:
-            scope = item.get("service_scope")
-            if (
-                ward_str
-                and isinstance(scope, Mapping)
-                and scope.get("level") == "ward"
-                and str(scope.get("id") or "") != ward_str
-            ):
-                float_out_keys.add((staff_code, day))
-
     for (s, d), code in eval_roster.items():
         if code in work_codes:
             ward_assignments[(s, d)] = "EXT_OUT" if (s, d) in float_out_keys else "CURRENT"
 
     all_days = horizon_dates(problem.horizon)
     local_set = set(local_ids)
-    for raw_ext_staff, day_map in sorted(ext_primary.items()):
-        ext_id = f"EXT_{raw_ext_staff}"[:64]
+    ext_intern_ids: list[str] = []
+    ext_mentor_ids: list[str] = []
+
+    for ext_idx, (ext_key, day_map) in enumerate(sorted(ext_primary.items())):
+        meta = ext_meta[ext_key]
+        raw_code = str(meta["staff_code"])
+        ext_id = f"EXT_{ext_idx}_{raw_code}"[:64]
         while ext_id in local_set:
             ext_id = f"X{ext_id}"[:64]
         local_set.add(ext_id)
-        payload["staff"].append(
-            {
-                "id": ext_id,
-                "home_ward_id": "EXT_OUT",
-                "support_ward_ids": ["CURRENT"],
-                "counts_for_coverage": True,
-            }
-        )
+
+        labels: list[str] = []
+        pools: list[str] = []
+        if conn is not None and ward_id is not None:
+            profile = (ext_profile_by_id.get(meta["staff_id"]) if meta["staff_id"] else None) or (
+                ext_profile_by_ward_code.get((meta["home_ward_id"], raw_code))
+                if meta["home_ward_id"]
+                else None
+            )
+            if profile is not None:
+                labels = sorted(str(x) for x in (profile.get("labels") or ()))
+                pools = sorted(str(x) for x in (profile.get("pools") or ()))
+                is_intern = bool(set(labels) & NON_COVERAGE_LABELS)
+                counts_cov = not is_intern
+                is_mentor = bool(profile.get("mentor_qualified")) and not is_intern
+                has_grant = bool(profile.get("has_active_grant"))
+            else:
+                # Fail closed when DB is available and external supporter cannot be verified
+                is_intern = False
+                counts_cov = False
+                is_mentor = False
+                has_grant = False
+        else:
+            is_intern = False
+            counts_cov = True
+            is_mentor = False
+            has_grant = True
+
+        if is_intern:
+            ext_intern_ids.append(ext_id)
+        if is_mentor:
+            ext_mentor_ids.append(ext_id)
+
+        staff_entry: dict[str, Any] = {
+            "id": ext_id,
+            "home_ward_id": "EXT_OUT",
+            "support_ward_ids": ["CURRENT"] if has_grant else [],
+            "labels": labels,
+            "pools": pools,
+            "counts_for_coverage": counts_cov,
+        }
+        payload["staff"].append(staff_entry)
         for day in all_days:
             code = day_map.get(day)
             if code is not None:
@@ -309,6 +520,7 @@ def _evaluate_with_cross_ward_support(
             else:
                 eval_roster[(ext_id, day)] = rest_code
 
+    has_mentor_rule = False
     for rule in payload.get("rules", []):
         tmpl = rule.get("template")
         params = rule.get("params") or {}
@@ -323,6 +535,38 @@ def _evaluate_with_cross_ward_support(
                     params[field_name] = {"ids": local_ids}
                 elif not sel.get("ids"):
                     sel["ids"] = local_ids
+            if tmpl == "T08" and params.get("mode") == "mentor":
+                has_mentor_rule = True
+                if ext_intern_ids and isinstance(params.get("staff_a"), dict):
+                    a_ids = list(params["staff_a"].get("ids") or [])
+                    for eid in ext_intern_ids:
+                        if eid not in a_ids:
+                            a_ids.append(eid)
+                    params["staff_a"]["ids"] = a_ids
+                if ext_mentor_ids and isinstance(params.get("staff_b"), dict):
+                    b_ids = list(params["staff_b"].get("ids") or [])
+                    for eid in ext_mentor_ids:
+                        if eid not in b_ids:
+                            b_ids.append(eid)
+                    params["staff_b"]["ids"] = b_ids
+
+    if ext_intern_ids and not has_mentor_rule and work_codes:
+        payload.setdefault("rules", []).append(
+            {
+                "id": "gov-mentor-capacity-ext",
+                "template": "T08",
+                "priority": "hard",
+                "business_label": f"带教容量（1师最多带{mentor_cap}名实习生）",
+                "allow_empty": True,
+                "params": {
+                    "staff_a": {"ids": sorted(ext_intern_ids)},
+                    "staff_b": {"ids": sorted(set(local_mentor_codes) | set(ext_mentor_ids))},
+                    "shifts": {"codes": sorted(work_codes)},
+                    "mode": "mentor",
+                    "max_mentees_per_mentor": mentor_cap,
+                },
+            }
+        )
 
     parsed = parse_problem(payload)
     assert parsed.problem is not None, parsed.issues
@@ -340,6 +584,7 @@ def validation(
     assignments: Sequence[Mapping[str, Any]] | None = None,
     *,
     ward_id: Any = None,
+    conn: Conn | None = None,
 ) -> dict:
     """Hard violations with per-cell and per-day marks; soft measures (S08 AC-01, S28-Q4).
 
@@ -377,7 +622,7 @@ def validation(
                 eval_roster[(staff_id, day)] = ONCALL_ONLY_CODE
         if cross_ward and assignments is not None:
             evaluation = _evaluate_with_cross_ward_support(
-                eval_problem, eval_roster, assignments, ward_id, oncall
+                eval_problem, eval_roster, assignments, ward_id, oncall, conn=conn
             )
         else:
             evaluation = evaluate_schedule(

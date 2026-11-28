@@ -220,6 +220,19 @@ class _SemanticChecker:
                     base,
                     "non-work shifts must have no segments and no paid minutes",
                 )
+            if shift.ward_id is not None:
+                if not self.model.wards:
+                    self.add(
+                        IssueCode.UNKNOWN_WARD,
+                        f"{base}.ward_id",
+                        "ward_id requires wards to be declared",
+                    )
+                elif shift.ward_id not in self.ward_ids:
+                    self.add(
+                        IssueCode.UNKNOWN_WARD,
+                        f"{base}.ward_id",
+                        f"unknown ward {shift.ward_id}",
+                    )
             self._check_segments(shift.segments, base)
 
     def _check_segments(self, segments: Sequence[Segment], base: str) -> None:
@@ -635,7 +648,15 @@ class _SemanticChecker:
             if item.staff_id not in self.staff_ids:
                 self.add(IssueCode.UNKNOWN_STAFF, f"{base}.staff_id", f"unknown {item.staff_id}")
             shift = self.shifts_by_code.get(item.shift_code)
-            if shift is None:
+            if item.segments:
+                self._check_segments(item.segments, base)
+                if shift is not None and shift.slot != item.slot:
+                    self.add(
+                        IssueCode.SHIFT_STATE_MISMATCH,
+                        f"{base}.slot",
+                        f"shift {item.shift_code} has slot {shift.slot}, expected {item.slot}",
+                    )
+            elif shift is None:
                 self.add(
                     IssueCode.UNKNOWN_SHIFT, f"{base}.shift_code", f"unknown {item.shift_code}"
                 )

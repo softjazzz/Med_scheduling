@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0022", version == [{"version_num": "0022"}])
+        self.check("upgraded_to_0023", version == [{"version_num": "0023"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0022"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0023"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -438,24 +438,39 @@ class Rehearsal:
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
 
+        db = "rehearsal_down_0023"
+        self.restore(maintained, db)
+        down_0023_ok = (
+            self.downgrade(db, "0022")
+            and self.rows(db, "SELECT version_num FROM alembic_version")
+            == [{"version_num": "0022"}]
+            and not self.rows(
+                db,
+                "SELECT proname FROM pg_proc WHERE proname IN "
+                "('transfer_staff_continuations', 'external_support_staff_profiles')",
+            )
+        )
+        self.check("downgrade_0023_to_0022_lossless", down_0023_ok)
+
         db = "rehearsal_down_0022"
         self.restore(maintained, db)
-        batch_id_s38 = uuid.uuid4()
-        with self.connect(db) as conn:
-            conn.execute(
-                "INSERT INTO integration_delivery_batch "
-                "(id, tenant_id, interface_kind, direction, delivery_id, payload_sha256, "
-                "scope_level, scope_id, ward_id, status, created_by) "
-                "VALUES (%s, %s, 'excel_temp_supplement', 'manual_excel', 'rehearsal-s38', "
-                "%s, 'ward', %s, %s, 'completed', %s)",
-                (batch_id_s38, t, hashlib.sha256(b"rehearsal-s38").hexdigest(), w, w, head),
+        if self.downgrade(db, "0022"):
+            batch_id_s38 = uuid.uuid4()
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO integration_delivery_batch "
+                    "(id, tenant_id, interface_kind, direction, delivery_id, payload_sha256, "
+                    "scope_level, scope_id, ward_id, status, created_by) "
+                    "VALUES (%s, %s, 'excel_temp_supplement', 'manual_excel', 'rehearsal-s38', "
+                    "%s, 'ward', %s, %s, 'completed', %s)",
+                    (batch_id_s38, t, hashlib.sha256(b"rehearsal-s38").hexdigest(), w, w, head),
+                )
+            self.refused(
+                db,
+                "0022->0021",
+                "0021",
+                "SELECT id, interface_kind FROM integration_delivery_batch",
             )
-        self.refused(
-            db,
-            "0022->0021",
-            "0021",
-            "SELECT id, interface_kind FROM integration_delivery_batch",
-        )
 
         db = "rehearsal_down_0021"
         self.restore(maintained, db)

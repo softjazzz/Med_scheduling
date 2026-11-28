@@ -223,6 +223,15 @@ def sync_published_period_hours(
     shift_by_code: dict[str, dict[str, Any]] = {str(s["code"]): s for s in shift_rows}
     staff_rows = load_staff(conn, ward_id, include_archived=True)
     staff_by_code: dict[str, dict[str, Any]] = {str(s["code"]): s for s in staff_rows}
+    staff_by_id: dict[str, dict[str, Any]] = {str(s["id"]): s for s in staff_rows}
+    ext_rows = conn.execute(
+        "SELECT staff_id, home_ward_id, staff_code FROM external_support_staff_profiles(%s)",
+        (ward_id,),
+    ).fetchall()
+    ext_by_id: dict[str, dict[str, Any]] = {str(r["staff_id"]): dict(r) for r in ext_rows}
+    ext_by_ward_code: dict[tuple[str, str], dict[str, Any]] = {
+        (str(r["home_ward_id"]), str(r["staff_code"])): dict(r) for r in ext_rows
+    }
 
     dates = period_dates(period["start_date"], period["end_date"])
     assignments = version_assignments(rv, dates, ward_id, shift_by_code)
@@ -262,9 +271,23 @@ def sync_published_period_hours(
 
     for item in assignments:
         staff_code = str(item.get("staff") or "")
-        staff_row = staff_by_code.get(staff_code)
-        if staff_row is None:
-            continue
+        item_staff_id = str(item.get("staff_id") or "")
+        if item.get("is_external_support"):
+            ext_profile = ext_by_id.get(item_staff_id) if item_staff_id else None
+            if ext_profile is None and item.get("home_ward_id"):
+                ext_profile = ext_by_ward_code.get((str(item["home_ward_id"]), staff_code))
+            if ext_profile is None:
+                continue
+            target_staff_id: uuid.UUID = ext_profile["staff_id"]
+            target_staff_ward_id: uuid.UUID = ext_profile["home_ward_id"]
+        else:
+            staff_row = (
+                staff_by_id.get(item_staff_id) if item_staff_id else None
+            ) or staff_by_code.get(staff_code)
+            if staff_row is None:
+                continue
+            target_staff_id = staff_row["id"]
+            target_staff_ward_id = ward_id
         duty_date = date.fromisoformat(str(item["date"]))
         slot = str(item.get("slot") or "primary")
         shift_code = str(item.get("shift_code") or "")
@@ -276,23 +299,33 @@ def sync_published_period_hours(
             or (st_row.get("state") if st_row else "work")
         )
         perf_eligible = bool(st_row["perf_eligible"]) if st_row is not None else True
-        is_night = bool(st_row["is_night"]) if st_row is not None else False
+        if isinstance(item.get("is_night"), bool):
+            is_night = bool(item["is_night"])
+        else:
+            is_night = bool(st_row["is_night"]) if st_row is not None else False
         night_eligible = bool(st_row["night_allowance_eligible"]) if st_row is not None else False
         overtime_eligible = bool(st_row["overtime_eligible"]) if st_row is not None else False
         template_id = st_row.get("template_id") if st_row is not None else None
         template_version = st_row.get("template_version") if st_row is not None else None
 
-        # Determine segments with winter/summer toggle
-        if st_row is not None:
-            segs = (
-                effective_shift_segments(st_row, duty_date)
-                if winter_summer_enabled
-                else list(st_row.get("segments") or [])
-            )
+        scope = item.get("service_scope")
+        is_foreign_scope = (
+            isinstance(scope, Mapping)
+            and scope.get("level") == "ward"
+            and str(scope.get("id") or "") not in ("", str(ward_id))
+        )
+        # P2-A: Prefer frozen item segments for cross-ward assignments or when winter/summer
+        # dynamic scheduling is active; respect winter_summer_enabled=False for local shifts.
+        if (bool(item.get("is_external_support")) or is_foreign_scope) and item.get("segments"):
+            segs = list(item["segments"])
+        elif st_row is not None and not winter_summer_enabled:
+            segs = list(st_row.get("segments") or [])
             if not segs and item.get("segments"):
                 segs = list(item["segments"])
         elif item.get("segments"):
             segs = list(item["segments"])
+        elif st_row is not None:
+            segs = effective_shift_segments(st_row, duty_date)
         elif si_shift and si_shift.get("segments"):
             segs = list(si_shift["segments"])
         else:
@@ -350,8 +383,8 @@ def sync_published_period_hours(
                 uuid7(),
                 tenant_id,
                 ward_id,
-                staff_row["id"],
-                ward_id,
+                target_staff_id,
+                target_staff_ward_id,
                 duty_date,
                 s_month,
                 str(period_id),

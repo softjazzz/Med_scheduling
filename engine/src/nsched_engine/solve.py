@@ -714,14 +714,22 @@ def _apply_roster_hint(builder: ModelBuilder, roster: Mapping[tuple[str, date], 
 
 
 def _apply_values_hint(builder: ModelBuilder, values: _Values) -> None:
+    hinted: set[int] = set()
     for key, variable in builder.x.items():
         builder.model.add_hint(variable, values.cells[key])
+        hinted.add(variable.index)
     for key, variable in builder.oncall_x.items():
-        if key in values.oncall_cells:
+        if key in values.oncall_cells and variable.index not in hinted:
             builder.model.add_hint(variable, values.oncall_cells[key])
+            hinted.add(variable.index)
     for key, variable in builder.xw.items():
-        if len(builder.allowed_wards[key[0]]) >= 2 and key in values.ward_cells:
+        if (
+            len(builder.allowed_wards[key[0]]) >= 2
+            and key in values.ward_cells
+            and variable.index not in hinted
+        ):
             builder.model.add_hint(variable, values.ward_cells[key])
+            hinted.add(variable.index)
 
 
 def _apply_full_solution_hint(builder: ModelBuilder, values: tuple[int, ...] | None) -> None:
