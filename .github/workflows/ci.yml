@@ -60,8 +60,6 @@ jobs:
     name: API (lint, typecheck, pytest + PostgreSQL)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv-api
     steps:
       - uses: actions/checkout@v4
 
@@ -74,6 +72,7 @@ jobs:
           sudo chmod 1777 /var/run/postgresql
           PG_BIN="$(dirname "$(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -n 1)")"
           echo "NSCHED_PG_BIN=${PG_BIN}" >> "$GITHUB_ENV"
+          echo "UV_PROJECT_ENVIRONMENT=${RUNNER_TEMP}/venv-api" >> "$GITHUB_ENV"
           echo "Using PostgreSQL binaries at ${PG_BIN}"
 
       - name: Install uv
@@ -109,8 +108,6 @@ jobs:
     name: Web (typecheck, vitest, build, Chrome E2E)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv-api
     steps:
       - uses: actions/checkout@v4
 
@@ -132,6 +129,7 @@ jobs:
           CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
           echo "NSCHED_PG_BIN=${PG_BIN}" >> "$GITHUB_ENV"
           echo "CHROME_PATH=${CHROME_BIN}" >> "$GITHUB_ENV"
+          echo "UV_PROJECT_ENVIRONMENT=${RUNNER_TEMP}/venv-api" >> "$GITHUB_ENV"
           echo "Using PG=${PG_BIN}, Chrome=${CHROME_BIN}"
 
       - name: Install uv
