@@ -32,6 +32,7 @@ import { verifyS35RequestsMobileH5 } from "./s35-requests-mobile-h5.mjs";
 import { verifyS36TieredOncallLedger } from "./s36-tiered-oncall-ledger.mjs";
 import { verifyS37HoursCompNightAllowance } from "./s37-hours-comp-night-allowance.mjs";
 import { verifyS38OrgReportsHospitalInterfaces } from "./s38-org-reports-hospital-interfaces.mjs";
+import { verifyS39ProcurementAcceptanceEvidence } from "./s39-procurement-acceptance-evidence.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -1141,6 +1142,20 @@ async function main() {
       baseUrl,
       wardId: info.ward,
       token: info.head_nurse_token,
+      s38: info.s38,
+    })) {
+      check(true, description);
+    }
+
+    step = "s39-procurement-acceptance-evidence";
+    for (const description of await verifyS39ProcurementAcceptanceEvidence({
+      page,
+      baseUrl,
+      wardId: info.ward,
+      token: info.head_nurse_token,
+      nurseToken: info.nurse_token,
+      nursingDeptToken: info.nursing_dept_token,
+      s35: info.s35,
       s38: info.s38,
     })) {
       check(true, description);
