@@ -1,0 +1,250 @@
+{
+  "schema_version": "s39-surgical80-4wards-observation/v1",
+  "generated_at": "2026-11-27T12:59:24+00:00",
+  "source": "synthetic_dev_benchmark",
+  "source_kind": "dev_synthetic_assumption",
+  "synthetic_dev_fixture": true,
+  "hospital_formal_acceptance": false,
+  "wall_clock_budget_s": 120.0,
+  "within_120s_budget": true,
+  "data_source_note": "合成研发基准（synthetic_dev_benchmark / dev_synthetic_assumption），复用 S28 外科 80 人 4 病区（SURG-1..4）× 14 天拓扑，仅用于阶段五专项性能与约束验证，非 PRD §17.9 院方追加正式输入或合同签字数据。",
+  "timing_boundary_note": "7 点计时起止边界：parse_and_validate_s 起于 parse_problem(payload)，依次记录模型编译 model_compile_s、首可行解 first_feasible_wall_s、求解器墙钟 solver_wall_s、诊断 diagnose_wall_s、独立校验 independent_check_s，至独立校验结束的总墙钟 end_to_end_wall_s（预算 <= 120.0s）；院方正式合同计时起止点仍以 PRD §17.9 确认口径为准。",
+  "scenario_id": "surgical80_4wards_14d_s39_joint",
+  "title": "80-nurse (4x20) x 14-day surgical department multi-ward joint solve synthetic dev benchmark (S39)",
+  "dependencies": {
+    "ortools": "9.15.6755",
+    "pydantic": "2.13.5",
+    "python": "3.12.15"
+  },
+  "machine": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel"
+  },
+  "solver_options": {
+    "workers": 8,
+    "seed": 0,
+    "time_limit_s": 120.0
+  },
+  "scenario_sha256": "sha256:66af8e95147525313f00fc57985dcae429ab8bb9d345ee67fe31a0dd20dfa58c",
+  "problem_fingerprint": "sha256:8cbfb908b53116580152e43243695eb20ae2608bdab3972c26ed9f77e4449afb",
+  "staff_count": 80,
+  "horizon_days": 14,
+  "wards": [
+    {
+      "id": "SURG-1",
+      "display_name": "外科大科1病区"
+    },
+    {
+      "id": "SURG-2",
+      "display_name": "外科大科2病区"
+    },
+    {
+      "id": "SURG-3",
+      "display_name": "外科大科3病区"
+    },
+    {
+      "id": "SURG-4",
+      "display_name": "外科大科4病区"
+    }
+  ],
+  "department_total_floor": 38,
+  "min_department_daily_coverage": 38,
+  "pregnancy_restricted_night_or_t2_count": 0,
+  "verified_shared_constraints": {
+    "night_interval_48h": true,
+    "monthly_night_cap_8_with_external_dedup": true,
+    "daily_work_minutes_cap_720": true,
+    "dept_min_headcount_floor": true,
+    "mentor_1_to_2_and_intern_excluded": true,
+    "pregnancy_restriction_window": true
+  },
+  "timing_points_s": {
+    "parse_and_validate_s": 0.001755,
+    "model_compile_s": 0.484,
+    "first_feasible_wall_s": 4.703199,
+    "solver_wall_s": 13.740674,
+    "diagnose_wall_s": 0.0,
+    "independent_check_s": 0.068783,
+    "end_to_end_wall_s": 15.802405
+  },
+  "model_size": {
+    "assignment_variables": 7616,
+    "oncall_variables": 1456,
+    "model_variables_total": 12933,
+    "model_boolean_variables": 12768,
+    "model_integer_variables": 165,
+    "model_constraints_total": 23822,
+    "template_deltas": [
+      {
+        "template": "T02",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 364
+      },
+      {
+        "template": "T03",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 0
+      },
+      {
+        "template": "T05",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 10333
+      },
+      {
+        "template": "T06",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 1424
+      },
+      {
+        "template": "T08",
+        "model_variables_total": 0,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 0,
+        "model_constraints_total": 112
+      },
+      {
+        "template": "T10",
+        "model_variables_total": 67,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 67,
+        "model_constraints_total": 67
+      },
+      {
+        "template": "T14",
+        "model_variables_total": 98,
+        "model_boolean_variables": 0,
+        "model_integer_variables": 98,
+        "model_constraints_total": 98
+      }
+    ]
+  },
+  "status": "optimal",
+  "publishable": true,
+  "independent_hard_violations": 0,
+  "coverage_aggregate_consistent": true,
+  "cross_ward_support_shifts": 111,
+  "dept_balance_measure": 0,
+  "dept_balance_breach_count": 0,
+  "stages": [
+    {
+      "tier": "dept_balance",
+      "objective": 0,
+      "bound": 0,
+      "optimal": true,
+      "seconds": 2.356893
+    },
+    {
+      "tier": "normal",
+      "objective": 0,
+      "bound": 0,
+      "optimal": true,
+      "seconds": 7.29131
+    }
+  ],
+  "ward_coverage_summary": {
+    "SURG-1": {
+      "display_name": "外科大科1病区",
+      "min_daily_coverage": 9,
+      "max_daily_coverage": 11,
+      "total_coverage_shifts": 134,
+      "float_in_count": 26,
+      "float_out_count": 25,
+      "daily_coverage": {
+        "2026-11-02": 10,
+        "2026-11-03": 9,
+        "2026-11-04": 10,
+        "2026-11-05": 10,
+        "2026-11-06": 10,
+        "2026-11-07": 10,
+        "2026-11-08": 9,
+        "2026-11-09": 9,
+        "2026-11-10": 9,
+        "2026-11-11": 10,
+        "2026-11-12": 9,
+        "2026-11-13": 9,
+        "2026-11-14": 9,
+        "2026-11-15": 11
+      }
+    },
+    "SURG-2": {
+      "display_name": "外科大科2病区",
+      "min_daily_coverage": 9,
+      "max_daily_coverage": 10,
+      "total_coverage_shifts": 132,
+      "float_in_count": 25,
+      "float_out_count": 31,
+      "daily_coverage": {
+        "2026-11-02": 10,
+        "2026-11-03": 10,
+        "2026-11-04": 9,
+        "2026-11-05": 9,
+        "2026-11-06": 9,
+        "2026-11-07": 9,
+        "2026-11-08": 9,
+        "2026-11-09": 9,
+        "2026-11-10": 10,
+        "2026-11-11": 9,
+        "2026-11-12": 10,
+        "2026-11-13": 10,
+        "2026-11-14": 9,
+        "2026-11-15": 10
+      }
+    },
+    "SURG-3": {
+      "display_name": "外科大科3病区",
+      "min_daily_coverage": 9,
+      "max_daily_coverage": 10,
+      "total_coverage_shifts": 135,
+      "float_in_count": 31,
+      "float_out_count": 29,
+      "daily_coverage": {
+        "2026-11-02": 9,
+        "2026-11-03": 10,
+        "2026-11-04": 10,
+        "2026-11-05": 9,
+        "2026-11-06": 10,
+        "2026-11-07": 10,
+        "2026-11-08": 10,
+        "2026-11-09": 10,
+        "2026-11-10": 9,
+        "2026-11-11": 9,
+        "2026-11-12": 10,
+        "2026-11-13": 9,
+        "2026-11-14": 10,
+        "2026-11-15": 10
+      }
+    },
+    "SURG-4": {
+      "display_name": "外科大科4病区",
+      "min_daily_coverage": 9,
+      "max_daily_coverage": 11,
+      "total_coverage_shifts": 136,
+      "float_in_count": 29,
+      "float_out_count": 26,
+      "daily_coverage": {
+        "2026-11-02": 9,
+        "2026-11-03": 10,
+        "2026-11-04": 9,
+        "2026-11-05": 10,
+        "2026-11-06": 9,
+        "2026-11-07": 9,
+        "2026-11-08": 10,
+        "2026-11-09": 10,
+        "2026-11-10": 10,
+        "2026-11-11": 10,
+        "2026-11-12": 9,
+        "2026-11-13": 10,
+        "2026-11-14": 10,
+        "2026-11-15": 11
+      }
+    }
+  }
+}
