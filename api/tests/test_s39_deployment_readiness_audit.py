@@ -48,17 +48,17 @@ EXPECTED_HEAD_NURSE_SIDEBAR_KEYS = [
 
 
 def test_s39_zero_new_migration_and_alembic_head_0022(owner: psycopg.Connection) -> None:
-    """Alembic head and upgrade_preflight stay in lockstep at 0023 (Batch 1A functions-only)."""
+    """Alembic head and upgrade_preflight stay in lockstep at 0024 (Batch 1B auth/privacy)."""
     cfg = migrate.config("postgresql+psycopg://localhost/unused")
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0023"], f"Expected single Alembic head '0023', got {heads}"
+    assert heads == ["0024"], f"Expected single Alembic head '0024', got {heads}"
 
     row = owner.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert row == [("0023",)], f"Isolated test DB expected 0023, got {row}"
+    assert row == [("0024",)], f"Isolated test DB expected 0024, got {row}"
 
-    assert upgrade_preflight.HEAD_REVISION == "0023"
-    expected_revs = {f"{n:04d}" for n in range(7, 24)}
+    assert upgrade_preflight.HEAD_REVISION == "0024"
+    expected_revs = {f"{n:04d}" for n in range(7, 25)}
     assert expected_revs.issubset(upgrade_preflight.REVISIONS)
 
 

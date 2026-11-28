@@ -529,7 +529,25 @@ def create_request(
         )
         return 201, request_out(row)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    def _auth_create_req(_conn: Conn) -> None:
+        if scope.principal.is_nurse:
+            if scope.principal.staff_id is None:
+                raise ApiError(
+                    403,
+                    "STAFF_BINDING_REQUIRED",
+                    "请先完成本人实名绑定后再提交排班意愿",
+                )
+        elif not scope.principal.can_write_ward(scope.ward_id):
+            raise ApiError(403, "ROLE_FORBIDDEN", "当前角色只能查看，不能修改")
+
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_auth_create_req,
+    )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/requests/{request_id}/withdraw")
@@ -608,4 +626,22 @@ def withdraw_request(
         audit.record(conn, request, scope, "request.withdraw", "period_request", str(request_id))
         return 200, request_out(row)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    def _auth_withdraw_req(_conn: Conn) -> None:
+        if scope.principal.is_nurse:
+            if scope.principal.staff_id is None:
+                raise ApiError(
+                    403,
+                    "STAFF_BINDING_REQUIRED",
+                    "请先完成本人实名绑定后再操作排班意愿",
+                )
+        elif not scope.principal.can_write_ward(scope.ward_id):
+            raise ApiError(403, "ROLE_FORBIDDEN", "当前角色只能查看，不能修改")
+
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_auth_withdraw_req,
+    )

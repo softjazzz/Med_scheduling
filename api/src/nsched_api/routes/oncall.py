@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from nsched_api.auth import CurrentTenantScope, database, require_pc_channel
+from nsched_api.auth import CurrentTenantScope, Principal, database, require_pc_channel
 from nsched_api.db import Conn, Database
 from nsched_api.domain.oncall import (
     arrive_event,
@@ -25,13 +25,91 @@ from nsched_api.domain.oncall import (
     list_schedules,
     publish_schedules,
     replace_rotation_members,
+    require_oncall_manage,
     update_definition,
     upsert_schedule_entry,
 )
 from nsched_api.domain.oncall_export import export_oncall_events_xlsx
+from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 
 router = APIRouter(prefix="/oncall", tags=["oncall"])
+
+
+def _has_cached_idem(conn: Conn, user_id: uuid.UUID, key: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM idempotency_record WHERE user_id = %s AND key = %s",
+            (user_id, key),
+        ).fetchone()
+        is not None
+    )
+
+
+def _authorize_definition_manage(
+    conn: Conn, principal: Principal, definition_id: uuid.UUID, key: str
+) -> None:
+    if principal.is_nurse:
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权维护听班定义或排班")
+    row = conn.execute(
+        "SELECT tier, scope_level, scope_id FROM oncall_definition "
+        "WHERE id = %s AND tenant_id = %s",
+        (definition_id, principal.tenant_id),
+    ).fetchone()
+    if row is None:
+        if _has_cached_idem(conn, principal.user_id, key):
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "已失去目标听班定义的写权限")
+        return
+    require_oncall_manage(principal, str(row["tier"]), str(row["scope_level"]), row["scope_id"])
+
+
+def _authorize_event_create(
+    conn: Conn, principal: Principal, body: EventCreateIn, key: str
+) -> None:
+    if principal.is_nurse:
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权发起听班呼叫")
+    if body.source_kind == "ward_roster_assignment":
+        if body.source_ward_id is not None:
+            require_oncall_manage(principal, "standby", "ward", body.source_ward_id)
+        return
+    if body.source_schedule_entry_id is not None:
+        row = conn.execute(
+            "SELECT tier, scope_level, scope_id FROM oncall_schedule_entry "
+            "WHERE id = %s AND tenant_id = %s",
+            (body.source_schedule_entry_id, principal.tenant_id),
+        ).fetchone()
+        if row is None:
+            if _has_cached_idem(conn, principal.user_id, key):
+                raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "已失去目标听班排班的写权限")
+            return
+        require_oncall_manage(principal, str(row["tier"]), str(row["scope_level"]), row["scope_id"])
+
+
+def _authorize_event_action(
+    conn: Conn,
+    principal: Principal,
+    event_id: uuid.UUID,
+    key: str,
+    *,
+    allow_nurse_self: bool,
+) -> None:
+    if principal.is_nurse and not allow_nurse_self:
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权取消听班事件")
+    row = conn.execute(
+        "SELECT tier, scope_level, scope_id, staff_id FROM oncall_event "
+        "WHERE id = %s AND tenant_id = %s",
+        (event_id, principal.tenant_id),
+    ).fetchone()
+    if row is None:
+        if _has_cached_idem(conn, principal.user_id, key):
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "已失去目标听班事件的访问权限")
+        return
+    if principal.is_nurse:
+        if principal.staff_id is None or principal.staff_id != row["staff_id"]:
+            raise ApiError(403, "ROLE_FORBIDDEN", "护士仅可操作本人的听班实到或交接")
+        return
+    require_oncall_manage(principal, str(row["tier"]), str(row["scope_level"]), row["scope_id"])
+
 
 TierLiteral = Literal["standby", "oncall_tier2", "oncall_tier3"]
 ScopeLevelLiteral = Literal["ward", "department", "campus"]
@@ -206,7 +284,16 @@ def post_definition(
             rotation_enabled=body.rotation_enabled,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: require_oncall_manage(
+            scope.principal, body.tier, body.scope_level, body.scope_id
+        ),
+    )
 
 
 @router.patch("/definitions/{definition_id}")
@@ -228,7 +315,16 @@ def patch_definition(
             updates=updates,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda conn: _authorize_definition_manage(
+            conn, scope.principal, definition_id, key
+        ),
+    )
 
 
 @router.put("/definitions/{definition_id}/rotation")
@@ -249,7 +345,16 @@ def put_definition_rotation(
             members=[m.model_dump() for m in body.members],
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda conn: _authorize_definition_manage(
+            conn, scope.principal, definition_id, key
+        ),
+    )
 
 
 @router.get("/schedules")
@@ -295,7 +400,16 @@ def post_schedules_generate(
             overwrite_drafts=body.overwrite_drafts,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda conn: _authorize_definition_manage(
+            conn, scope.principal, body.definition_id, key
+        ),
+    )
 
 
 @router.post("/schedules")
@@ -322,7 +436,16 @@ def post_schedule_entry(
             expected_version=body.expected_version,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda conn: _authorize_definition_manage(
+            conn, scope.principal, body.definition_id, key
+        ),
+    )
 
 
 @router.post("/schedules/publish")
@@ -347,7 +470,16 @@ def post_schedules_publish(
             definition_id=body.definition_id,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: require_oncall_manage(
+            scope.principal, body.tier, body.scope_level, body.scope_id
+        ),
+    )
 
 
 @router.get("/events")
@@ -441,7 +573,14 @@ def post_oncall_event(
             source_assignment_id=body.source_assignment_id,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda conn: _authorize_event_create(conn, scope.principal, body, key),
+    )
 
 
 @router.post("/events/{event_id}/arrive")
@@ -463,7 +602,16 @@ def post_oncall_event_arrive(
             expected_version=body.expected_version,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda conn: _authorize_event_action(
+            conn, scope.principal, event_id, key, allow_nurse_self=True
+        ),
+    )
 
 
 @router.post("/events/{event_id}/handover")
@@ -485,7 +633,16 @@ def post_oncall_event_handover(
             expected_version=body.expected_version,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda conn: _authorize_event_action(
+            conn, scope.principal, event_id, key, allow_nurse_self=True
+        ),
+    )
 
 
 @router.post("/events/{event_id}/cancel")
@@ -506,4 +663,13 @@ def post_oncall_event_cancel(
             expected_version=body.expected_version,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda conn: _authorize_event_action(
+            conn, scope.principal, event_id, key, allow_nurse_self=False
+        ),
+    )

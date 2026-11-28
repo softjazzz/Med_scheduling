@@ -22,6 +22,7 @@ from nsched_api.db import Conn, Database
 from nsched_api.domain.org import verify_scope_in_tenant
 from nsched_api.domain.rule_governance import (
     ScopeLevel,
+    authorize_scope_governance_write,
     can_edit_ward_governance,
     resolve_effective_governance,
     resolve_scope_governance,
@@ -51,7 +52,7 @@ class RuleGovernanceUpsert(BaseModel):
 
 
 def _can_read_scope(principal: Principal, scope_level: ScopeLevel, scope_id: uuid.UUID) -> bool:
-    if principal.role == "nursing_dept":
+    if principal.role == "nursing_dept" and principal.has_tenant_read_scope:
         return True
     if scope_level == "tenant":
         return scope_id == principal.tenant_id
@@ -133,11 +134,27 @@ def put_scope_rule_governance(
             raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "无权修改该病区的规则治理配置")
         if "ward_overridable_keys" in body.model_fields_set:
             raise ApiError(403, "ROLE_FORBIDDEN", "护士长无权修改下放白名单")
+    elif principal.role == "nursing_dept" and not principal.has_tenant_read_scope:
+        if scope_level == "tenant":
+            raise ApiError(
+                403,
+                "ORG_SCOPE_FORBIDDEN",
+                "局部授权的护理部账号无权修改全院级规则治理配置",
+            )
+        if scope_level == "campus" and scope_id not in principal.write_campus_ids:
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "无权修改该院区的规则治理配置")
+        if scope_level == "department" and scope_id not in principal.write_department_ids:
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "无权修改该大科的规则治理配置")
+        if scope_level == "ward" and scope_id not in principal.write_ward_ids:
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "无权修改该病区的规则治理配置")
 
     write_scope: WardScope | TenantScope = (
         WardScope(principal, scope_id) if scope_level == "ward" else TenantScope(principal)
     )
     updates = body.model_dump(exclude={"expected_version"}, exclude_unset=True)
+
+    def _authorize(conn: Conn) -> None:
+        authorize_scope_governance_write(conn, principal, scope_level, scope_id, updates)
 
     def operation(conn: Conn) -> tuple[int, Any]:
         row, before, after = upsert_scope_governance(
@@ -165,4 +182,11 @@ def put_scope_rule_governance(
         )
         return 200, resolve_scope_governance(conn, principal.tenant_id, scope_level, scope_id)
 
-    return run_write(request, write_scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        write_scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_authorize,
+    )

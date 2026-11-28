@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
+from nsched_api.admin import hash_token
 from nsched_api.auth import CurrentPrincipal, WardScope, database
 from nsched_api.db import Database
 from nsched_api.domain.pregnancy import load_self_restrictions
@@ -25,6 +26,7 @@ class BindStaffRequest(BaseModel):
     ward_id: uuid.UUID
     employee_no: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=64)
+    binding_code: str | None = Field(default=None, min_length=4, max_length=128)
 
 
 @router.get("/me")
@@ -76,11 +78,12 @@ def bind_staff(
         raise ApiError(403, "WARD_FORBIDDEN", "没有这个科室的访问权限")
     if not principal.is_nurse or principal.staff_id is not None:
         raise ApiError(409, "STAFF_ALREADY_BOUND", "当前账号已绑定人员或不支持自助绑定")
+    code_hash = hash_token(body.binding_code.strip()) if body.binding_code else None
     with db.tx_for_principal(principal) as conn:
         try:
             row = conn.execute(
-                "SELECT bind_self_staff(%s, %s, %s) AS staff_id",
-                (body.ward_id, body.employee_no.strip(), body.name.strip()),
+                "SELECT bind_self_staff(%s, %s, %s, %s) AS staff_id",
+                (body.ward_id, body.employee_no.strip(), body.name.strip(), code_hash),
             ).fetchone()
         except psycopg.Error as exc:
             if exc.sqlstate == "P0002":
@@ -93,6 +96,12 @@ def bind_staff(
                     "请核对工号与姓名后重试",
                 ) from exc
             if exc.sqlstate == "42501":
+                if "STAFF_BINDING_UNVERIFIED" in str(exc):
+                    raise ApiError(
+                        403,
+                        "STAFF_BINDING_UNVERIFIED",
+                        "账号缺少院方预置工号或有效一次性绑定码，无法完成实名绑定",
+                    ) from exc
                 raise ApiError(403, "WARD_FORBIDDEN", "没有该科室的绑定权限") from exc
             raise
         assert row is not None and row["staff_id"] is not None

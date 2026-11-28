@@ -31,7 +31,9 @@ def _seed_s35_org(owner: psycopg.Connection) -> dict[str, uuid.UUID]:
     admin.grant_org_scope(owner, t1, spec1, "ward", w1, "write")
     nurse1 = admin.create_user(owner, t1, "护士1", "nurse", [w1])
     nurse2 = admin.create_user(owner, t1, "护士2", "nurse", [w1])
-    nurse_unbound = admin.create_user(owner, t1, "未绑定护士", "nurse", [w1])
+    nurse_unbound = admin.create_user(
+        owner, t1, "未绑定护士", "nurse", [w1], trusted_employee_no="E1003"
+    )
     head_t2 = admin.create_user(owner, t2, "他院护士长", "head_nurse", [w_t2])
 
     s1, s2, s3, s_w2 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -476,7 +478,7 @@ def test_0019_stateful_downgrade_guard_and_clean_downgrade(cluster: LocalCluster
 
 
 def test_s23_head_revision_and_s05_ac09_save_rule_set_boundary() -> None:
-    assert upgrade_preflight.HEAD_REVISION == "0019"
+    assert upgrade_preflight.HEAD_REVISION >= "0019"
     assert "0019" in upgrade_preflight.REVISIONS
 
     api_src = Path(__file__).resolve().parents[1] / "src" / "nsched_api"

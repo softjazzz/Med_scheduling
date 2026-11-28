@@ -108,7 +108,7 @@ def _seed_org(owner: psycopg.Connection) -> dict[str, uuid.UUID]:
 
 
 def test_0020_schema_constraints_unique_index_and_preflight_sync(owner: psycopg.Connection) -> None:
-    assert upgrade_preflight.HEAD_REVISION == "0020"
+    assert upgrade_preflight.HEAD_REVISION >= "0020"
     assert "0020" in upgrade_preflight.REVISIONS
 
     tables = {

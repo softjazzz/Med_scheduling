@@ -141,8 +141,8 @@ def _validate_standard_write_scope(
     if scope_level == "tenant":
         if scope_id != principal.tenant_id:
             raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "禁止跨租户配置夜班费标准")
-        if not _has_any_write_grant(principal):
-            raise ApiError(403, "ROLE_FORBIDDEN", "当前护理部账号无写权限")
+        if not principal.has_tenant_write_scope:
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "仅持有全院写权的护理部可配置全院夜班费标准")
         return None, None
     if scope_level == "campus":
         if scope_id not in principal.write_campus_ids:

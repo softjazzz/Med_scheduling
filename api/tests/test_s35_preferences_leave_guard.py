@@ -19,8 +19,8 @@ def _seed_pref_ward(owner: psycopg.Connection, client) -> dict:
     w2 = admin.create_ward(owner, t, "W2", "心内科二区")
 
     head_id = admin.create_user(owner, t, "护士长", "head_nurse", [w1])
-    nurse1_id = admin.create_user(owner, t, "护士一", "nurse", [w1])
-    nurse2_id = admin.create_user(owner, t, "护士二", "nurse", [w1])
+    nurse1_id = admin.create_user(owner, t, "护士一", "nurse", [w1], trusted_employee_no="E001")
+    nurse2_id = admin.create_user(owner, t, "护士二", "nurse", [w1], trusted_employee_no="E002")
 
     head_api = Api(client, admin.issue_token(owner, head_id))
     nurse1_api = Api(client, admin.issue_token(owner, nurse1_id))
@@ -118,7 +118,8 @@ def test_t2_nurse_bind_staff_self_wish_quota_and_thursday_deadline_lock(
     )
     assert_problem(r_mismatch, 422, "STAFF_IDENTITY_MISMATCH")
 
-    # 4. Bind-staff: nurse1 -> S01 succeeds; duplicate bind by nurse2 -> 409 STAFF_ALREADY_BOUND
+    # 4. Bind-staff: nurse1 -> S01 succeeds; cross-identity bind by nurse2 -> 403;
+    #    duplicate bind by same-emp account -> 409 STAFF_ALREADY_BOUND
     r_ok = nurse1_api.post(
         "/me/bind-staff",
         {"ward_id": str(env["ward_id"]), "employee_no": "E001", "name": "张一"},
@@ -126,7 +127,17 @@ def test_t2_nurse_bind_staff_self_wish_quota_and_thursday_deadline_lock(
     assert r_ok.status_code == 200, r_ok.text
     assert r_ok.json()["staff_id"] == s1
 
-    r_dup_staff = nurse2_api.post(
+    r_hijack_staff = nurse2_api.post(
+        "/me/bind-staff",
+        {"ward_id": str(env["ward_id"]), "employee_no": "E001", "name": "张一"},
+    )
+    assert_problem(r_hijack_staff, 403, "STAFF_BINDING_UNVERIFIED")
+
+    dup_uid = admin.create_user(
+        owner, env["tenant_id"], "重复账号", "nurse", [env["ward_id"]], trusted_employee_no="E001"
+    )
+    dup_api = Api(client, admin.issue_token(owner, dup_uid))
+    r_dup_staff = dup_api.post(
         "/me/bind-staff",
         {"ward_id": str(env["ward_id"]), "employee_no": "E001", "name": "张一"},
     )

@@ -47,6 +47,16 @@ class ApprovalReject(BaseModel):
     note: str = Field(min_length=1, max_length=200)
 
 
+def _require_approval_submit(scope: WriteScope) -> None:
+    if not scope.principal.can_submit_approval(scope.ward_id):
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权提交或撤回排班审批")
+
+
+def _require_approval_decide(scope: WriteScope) -> None:
+    if not scope.principal.can_decide_approval(scope.ward_id):
+        raise ApiError(403, "ROLE_FORBIDDEN", "仅大科护长或护理部可审批或驳回排班")
+
+
 @router.post("/wards/{ward_id}/periods/{period_id}/approvals/submit", status_code=201)
 def submit_period_approval(
     request: Request,
@@ -61,7 +71,14 @@ def submit_period_approval(
         ensure_planned(period)
         return 201, submit_approval(conn, request, scope, period, body.expected_version, body.note)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: _require_approval_submit(scope),
+    )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/approvals/{approval_id}/withdraw")
@@ -81,7 +98,14 @@ def withdraw_period_approval(
             conn, request, scope, period, approval_id, body.expected_version, body.note
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: _require_approval_submit(scope),
+    )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/approvals/{approval_id}/approve")
@@ -101,7 +125,14 @@ def approve_period_approval(
             conn, request, scope, period, approval_id, "approve", body.expected_version, body.note
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: _require_approval_decide(scope),
+    )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/approvals/{approval_id}/reject")
@@ -121,7 +152,14 @@ def reject_period_approval(
             conn, request, scope, period, approval_id, "reject", body.expected_version, body.note
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: _require_approval_decide(scope),
+    )
 
 
 @router.get("/wards/{ward_id}/periods/{period_id}/approvals")

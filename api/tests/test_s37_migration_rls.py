@@ -110,7 +110,7 @@ def _seed_org(owner: psycopg.Connection) -> dict[str, uuid.UUID]:
 def test_0021_schema_constraints_composite_fks_and_preflight_sync(
     owner: psycopg.Connection,
 ) -> None:
-    assert upgrade_preflight.HEAD_REVISION == "0021"
+    assert upgrade_preflight.HEAD_REVISION >= "0021"
     assert "0021" in upgrade_preflight.REVISIONS
 
     tables = {

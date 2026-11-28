@@ -165,6 +165,7 @@ def create_specialist_grants(
                     UPDATE user_org_scope
                        SET access_mode = %s,
                            allow_cross_ward_copy = %s,
+                           grant_kind = 'specialist_delegation',
                            granted_by = %s,
                            granted_at = now()
                      WHERE id = %s AND tenant_id = %s
@@ -184,8 +185,8 @@ def create_specialist_grants(
                     """
                     INSERT INTO user_org_scope
                         (id, tenant_id, user_id, scope_level, scope_id,
-                         access_mode, allow_cross_ward_copy, granted_by)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                         access_mode, allow_cross_ward_copy, grant_kind, granted_by)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'specialist_delegation', %s)
                     RETURNING id, user_id, scope_level, scope_id, access_mode,
                               allow_cross_ward_copy, granted_by, granted_at, revoked_at
                     """,

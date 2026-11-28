@@ -11,7 +11,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
-from nsched_api.auth import ManagerReadScope, ReadScope, WriteScope, database
+from nsched_api.auth import (
+    ManagerReadScope,
+    ReadScope,
+    WriteScope,
+    database,
+    require_pc_channel,
+)
 from nsched_api.db import Conn, Database
 from nsched_api.domain.changes import cover_candidates, swap_candidates, swap_problems
 from nsched_api.domain.publishing import publish
@@ -98,6 +104,12 @@ def _in_period(period: dict[str, Any], *days: date) -> None:
         raise ApiError(422, "DATE_OUT_OF_PERIOD", "日期不在这个排班周期内")
 
 
+def _require_publish_auth(request: Request, scope: WriteScope) -> None:
+    require_pc_channel(request)
+    if not scope.principal.can_publish_ward(scope.ward_id):
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权发布班表")
+
+
 @router.post("/wards/{ward_id}/periods/{period_id}/publish")
 def publish_version(
     request: Request, scope: WriteScope, key: IdempotencyKey, period_id: uuid.UUID, body: Publish
@@ -111,7 +123,14 @@ def publish_version(
             raise ApiError(409, "NO_ROSTER", "这个周期还没有班表")
         return 200, publish(conn, request, scope, period, version, body.expected_version, body.note)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: _require_publish_auth(request, scope),
+    )
 
 
 @router.get("/wards/{ward_id}/periods/{period_id}/publications")
@@ -361,4 +380,11 @@ def execute_swap(
         period = load_period(conn, scope.ward_id, period_id)
         return 200, publish(conn, request, scope, period, version, version, body.note)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: _require_publish_auth(request, scope),
+    )

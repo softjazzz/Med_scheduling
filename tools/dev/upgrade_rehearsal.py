@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0023", version == [{"version_num": "0023"}])
+        self.check("upgraded_to_0024", version == [{"version_num": "0024"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0023"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0024"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -437,6 +437,22 @@ class Rehearsal:
         maintained = self.root / "after-maintenance.dump"
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
+
+        db = "rehearsal_down_0024"
+        self.restore(maintained, db)
+        down_0024_ok = (
+            self.downgrade(db, "0023")
+            and self.rows(db, "SELECT version_num FROM alembic_version")
+            == [{"version_num": "0023"}]
+            and not self.rows(
+                db,
+                "SELECT proname FROM pg_proc WHERE proname IN "
+                "('app_pregnancy_read_ward_ids', 'app_pregnancy_write_ward_ids', "
+                "'app_has_tenant_read_scope', 'app_has_tenant_write_scope', "
+                "'guard_bcc_notification_immutable_columns')",
+            )
+        )
+        self.check("downgrade_0024_to_0023_lossless", down_0024_ok)
 
         db = "rehearsal_down_0023"
         self.restore(maintained, db)

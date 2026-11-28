@@ -327,6 +327,22 @@ def sync_shift_template(
 ) -> JSONResponse:
     payload = body or TemplateSyncBody()
 
+    def _authorize_sync(_conn: Conn) -> None:
+        if not scope.principal.has_tenant_read_scope:
+            if payload.ward_ids is not None:
+                if any(wid not in scope.principal.write_ward_ids for wid in payload.ward_ids):
+                    raise ApiError(
+                        403,
+                        "ORG_SCOPE_FORBIDDEN",
+                        "目标病区不属于当前医院或无同步权限",
+                    )
+            elif not scope.principal.write_ward_ids:
+                raise ApiError(
+                    403,
+                    "ORG_SCOPE_FORBIDDEN",
+                    "目标病区不属于当前医院或无同步权限",
+                )
+
     def operation(conn: Conn) -> tuple[int, Any]:
         tmpl = conn.execute(
             "SELECT id, code, archived_at FROM hospital_shift_template "
@@ -359,7 +375,14 @@ def sync_shift_template(
             "updated_count": updated_count,
         }
 
-    return run_write(request, scope, key, payload.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        payload.model_dump(mode="json"),
+        operation,
+        authorize=_authorize_sync,
+    )
 
 
 @router.post("/hospital-shift-templates/{template_id}/archive")

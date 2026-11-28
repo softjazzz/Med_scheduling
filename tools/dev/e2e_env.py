@@ -540,7 +540,7 @@ def seed_s37_hours_payroll(conn: Conn, tenant: UUID) -> dict[str, object]:
     head_token = admin.issue_token(conn, head_user)
 
     nursing_dept_writer = admin.create_user(conn, tenant, "S37验收护理部", "nursing_dept")
-    admin.grant_org_scope(conn, tenant, nursing_dept_writer, "campus", campus_id, "write")
+    admin.grant_org_scope(conn, tenant, nursing_dept_writer, "tenant", tenant, "write")
     nursing_dept_writer_token = admin.issue_token(conn, nursing_dept_writer)
 
     hp01_id = staff_rows[0]["id"]
@@ -685,7 +685,7 @@ def seed_s38_org_reports(conn: Conn, tenant: UUID, out: Path) -> dict[str, objec
     head_token = admin.issue_token(conn, head_user)
 
     nursing_dept_writer = admin.create_user(conn, tenant, "S38验收护理部", "nursing_dept")
-    admin.grant_org_scope(conn, tenant, nursing_dept_writer, "campus", campus_id, "write")
+    admin.grant_org_scope(conn, tenant, nursing_dept_writer, "tenant", tenant, "write")
     nursing_dept_writer_token = admin.issue_token(conn, nursing_dept_writer)
 
     or01_id = staff_rows[0]["id"]
@@ -919,7 +919,12 @@ def main() -> None:
             s37 = seed_s37_hours_payroll(conn, tenant)
             s38 = seed_s38_org_reports(conn, tenant, out)
             unbound_nurse_user = admin.create_user(
-                conn, tenant, "S35待绑定护士", "nurse", [demo_ward]
+                conn,
+                tenant,
+                "S35待绑定护士",
+                "nurse",
+                [demo_ward],
+                trusted_employee_no="D0004",
             )
             unbound_nurse_token = admin.issue_token(conn, unbound_nurse_user)
             staff_s005 = conn.execute(

@@ -205,10 +205,70 @@ def can_edit_ward_governance(
     principal: Principal, ward_id: uuid.UUID, ward_overridable_keys: Sequence[str]
 ) -> bool:
     if principal.role == "nursing_dept":
-        return True
+        return principal.has_tenant_read_scope or ward_id in principal.write_ward_ids
     if principal.role == "head_nurse":
         return ward_id in principal.write_ward_ids and bool(ward_overridable_keys)
     return False
+
+
+def authorize_scope_governance_write(
+    conn: Conn,
+    principal: Principal,
+    scope_level: ScopeLevel,
+    scope_id: uuid.UUID,
+    updates: Mapping[str, Any],
+) -> None:
+    """Enforce role, org-scope, and ward-whitelist authorization before idempotency replay."""
+    if principal.role == "nursing_dept":
+        if not principal.has_tenant_read_scope:
+            if scope_level == "tenant":
+                raise ApiError(
+                    403,
+                    "ORG_SCOPE_FORBIDDEN",
+                    "局部授权的护理部账号无权修改全院级规则治理配置",
+                )
+            if scope_level == "campus" and scope_id not in principal.write_campus_ids:
+                raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "无权修改该院区的规则治理配置")
+            if scope_level == "department" and scope_id not in principal.write_department_ids:
+                raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "无权修改该大科的规则治理配置")
+            if scope_level == "ward" and scope_id not in principal.write_ward_ids:
+                raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "无权修改该病区的规则治理配置")
+        if not verify_scope_in_tenant(conn, principal.tenant_id, scope_level, scope_id):
+            raise ApiError(
+                403,
+                "ORG_SCOPE_FORBIDDEN",
+                "组织范围不存在或不属于当前医院",
+            )
+        return
+
+    if principal.role == "head_nurse":
+        if scope_level != "ward":
+            raise ApiError(403, "ROLE_FORBIDDEN", "护士长仅可修改所属病区的规则治理配置")
+        if scope_id not in principal.write_ward_ids:
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "无权修改该病区的规则治理配置")
+        if "ward_overridable_keys" in updates:
+            raise ApiError(403, "ROLE_FORBIDDEN", "护士长无权修改下放白名单")
+        if not verify_scope_in_tenant(conn, principal.tenant_id, scope_level, scope_id):
+            raise ApiError(
+                403,
+                "ORG_SCOPE_FORBIDDEN",
+                "组织范围不存在或不属于当前医院",
+            )
+        resolved = resolve_effective_governance(conn, principal.tenant_id, scope_id)
+        allowed = set(resolved["ward_overridable_keys"])
+        submitted_keys = {k for k in ALL_GOVERNANCE_KEYS if k in updates}
+        locked = sorted(submitted_keys - allowed)
+        if locked:
+            raise ApiError(
+                403,
+                "GOVERNANCE_SWITCH_LOCKED",
+                "包含未授权病区修改的治理开关或参数",
+                "以下字段已由上级锁定，仅护理部可修改或下放权限",
+                errors=[{"path": k, "message": "该治理项未对病区开放修改"} for k in locked],
+            )
+        return
+
+    raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权修改规则治理配置")
 
 
 def resolve_effective_governance(
@@ -273,12 +333,7 @@ def upsert_scope_governance(
 
     Returns ``(saved_row, before_snapshot, after_snapshot)``.
     """
-    if not verify_scope_in_tenant(conn, principal.tenant_id, scope_level, scope_id):
-        raise ApiError(
-            403,
-            "ORG_SCOPE_FORBIDDEN",
-            "组织范围不存在或不属于当前医院",
-        )
+    authorize_scope_governance_write(conn, principal, scope_level, scope_id, updates)
 
     db_updates: dict[str, Any] = {}
     if principal.role == "nursing_dept":
@@ -296,20 +351,9 @@ def upsert_scope_governance(
             if k in updates:
                 db_updates[k] = updates[k]
     elif principal.role == "head_nurse":
-        resolved = resolve_effective_governance(conn, principal.tenant_id, scope_id)
-        allowed = set(resolved["ward_overridable_keys"])
-        submitted_keys = {k for k in ALL_GOVERNANCE_KEYS if k in updates}
-        locked = sorted(submitted_keys - allowed)
-        if locked:
-            raise ApiError(
-                403,
-                "GOVERNANCE_SWITCH_LOCKED",
-                "包含未授权病区修改的治理开关或参数",
-                "以下字段已由上级锁定，仅护理部可修改或下放权限",
-                errors=[{"path": k, "message": "该治理项未对病区开放修改"} for k in locked],
-            )
-        for k in submitted_keys:
-            db_updates[k] = updates[k]
+        for k in ALL_GOVERNANCE_KEYS:
+            if k in updates:
+                db_updates[k] = updates[k]
     else:
         raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权修改规则治理配置")
 

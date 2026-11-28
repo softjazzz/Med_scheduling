@@ -106,6 +106,29 @@ def create_open_shift_route(
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)
 
 
+def _require_bound_nurse_claim(scope: ReadScope) -> None:
+    if not scope.principal.is_nurse:
+        from nsched_api.errors import ApiError
+
+        raise ApiError(403, "ROLE_FORBIDDEN", "仅在册护士可自助认领开放班")
+    if scope.principal.staff_id is None:
+        from nsched_api.errors import ApiError
+
+        raise ApiError(403, "STAFF_BINDING_REQUIRED", "请先完成本人实名绑定")
+
+
+def _require_withdraw_open_shift_claim(scope: ReadScope) -> None:
+    if scope.principal.is_nurse:
+        if scope.principal.staff_id is None:
+            from nsched_api.errors import ApiError
+
+            raise ApiError(403, "STAFF_BINDING_REQUIRED", "请先完成本人实名绑定")
+    elif not scope.principal.can_write_ward(scope.ward_id):
+        from nsched_api.errors import ApiError
+
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权释放该开放班认领")
+
+
 @router.post("/wards/{ward_id}/periods/{period_id}/open-shifts/{open_shift_id}/claim")
 def claim_open_shift_route(
     request: Request,
@@ -125,7 +148,14 @@ def claim_open_shift_route(
             expected_version=body.expected_version,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: _require_bound_nurse_claim(scope),
+    )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/open-shifts/{open_shift_id}/withdraw-claim")
@@ -147,7 +177,14 @@ def withdraw_open_shift_claim_route(
             expected_version=body.expected_version,
         )
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=lambda _conn: _require_withdraw_open_shift_claim(scope),
+    )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/open-shifts/{open_shift_id}/approve")

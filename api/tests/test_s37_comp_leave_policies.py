@@ -27,7 +27,7 @@ def _seed_env(owner: psycopg.Connection) -> dict[str, str]:
     w = admin.create_ward(owner, t, "W1", "心内一区", [campus], department_id=dept)
 
     nd = admin.create_user(owner, t, "护理部", "nursing_dept")
-    admin.grant_org_scope(owner, t, nd, "campus", campus, "write")
+    admin.grant_org_scope(owner, t, nd, "tenant", t, "write")
     hn = admin.create_user(owner, t, "心内护长", "head_nurse", [w])
     spec = admin.create_user(owner, t, "心内排班专员", "scheduler_specialist", [w])
     admin.grant_org_scope(owner, t, spec, "ward", w, "write")

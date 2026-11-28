@@ -78,7 +78,7 @@ def test_legacy_storage_is_upgraded_then_maintained_before_authorized_reads(rehe
     checks = _checks(report)
     for name in (
         "legacy_seeded_0007",
-        "upgraded_to_0023",
+        "upgraded_to_0024",
         "reads_blocked_before_maintenance",
         "preflight_requires_maintenance",
         "maintenance_applied",
@@ -87,6 +87,7 @@ def test_legacy_storage_is_upgraded_then_maintained_before_authorized_reads(rehe
         "business_identity_unchanged",
         "legacy_session_send_refused",
         "preflight_ready_after_maintenance",
+        "downgrade_0024_to_0023_lossless",
         "downgrade_0023_to_0022_lossless",
         "downgrade_0015_to_0014_lossless",
     ):

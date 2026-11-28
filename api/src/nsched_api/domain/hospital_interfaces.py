@@ -130,8 +130,36 @@ def _require_nursing_dept_pc(request: Request, principal: Principal, action_labe
     require_pc_channel(request)
     if principal.role != "nursing_dept":
         raise ApiError(403, "ROLE_FORBIDDEN", f"仅护理部可执行{action_label}")
-    if not _has_any_write_grant(principal):
+    if not (principal.has_tenant_write_scope or _has_any_write_grant(principal)):
         raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "当前账号没有有效的组织写权限")
+
+
+def _resolve_inbound_batch_scope(
+    principal: Principal, forced_ward_id: uuid.UUID | None
+) -> tuple[str, uuid.UUID, uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]:
+    """Bind inbound HR/attendance batches to the caller's exact trusted authority scope (P1-06)."""
+    if forced_ward_id is not None:
+        return "ward", forced_ward_id, None, None, forced_ward_id
+    if principal.has_tenant_write_scope:
+        return "tenant", principal.tenant_id, None, None, None
+    if len(principal.write_campus_ids) == 1:
+        cid = next(iter(principal.write_campus_ids))
+        return "campus", cid, cid, None, None
+    if len(principal.write_department_ids) == 1 and not principal.write_campus_ids:
+        did = next(iter(principal.write_department_ids))
+        return "department", did, None, did, None
+    if (
+        len(principal.write_ward_ids) == 1
+        and not principal.write_campus_ids
+        and not principal.write_department_ids
+    ):
+        wid = next(iter(principal.write_ward_ids))
+        return "ward", wid, None, None, wid
+    raise ApiError(
+        403,
+        "ORG_SCOPE_FORBIDDEN",
+        "当前护理部账号缺少全院写权或单一院区/大科写权，无法发起批量接口同步",
+    )
 
 
 def _batch_out(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -430,14 +458,9 @@ def sync_hr_master(
         }
     )
 
-    if forced_ward_id is not None:
-        scope_level = "ward"
-        scope_id = forced_ward_id
-        batch_ward_id: uuid.UUID | None = forced_ward_id
-    else:
-        scope_level = "tenant"
-        scope_id = principal.tenant_id
-        batch_ward_id = None
+    scope_level, scope_id, batch_campus_id, batch_dept_id, batch_ward_id = (
+        _resolve_inbound_batch_scope(principal, forced_ward_id)
+    )
 
     # Check idempotency before mutation (when not dry_run)
     batch_row: dict[str, Any] | None = None
@@ -452,8 +475,8 @@ def sync_hr_master(
             payload_sha256=payload_sha,
             scope_level=scope_level,
             scope_id=scope_id,
-            campus_id=None,
-            department_id=None,
+            campus_id=batch_campus_id,
+            department_id=batch_dept_id,
             ward_id=batch_ward_id,
             status="completed",
             created_by=principal.user_id,
@@ -1165,14 +1188,9 @@ def ingest_attendance_punches(
         }
     )
 
-    if forced_ward_id is not None:
-        scope_level = "ward"
-        scope_id = forced_ward_id
-        batch_ward_id: uuid.UUID | None = forced_ward_id
-    else:
-        scope_level = "tenant"
-        scope_id = principal.tenant_id
-        batch_ward_id = None
+    scope_level, scope_id, batch_campus_id, batch_dept_id, batch_ward_id = (
+        _resolve_inbound_batch_scope(principal, forced_ward_id)
+    )
 
     batch_row: dict[str, Any] | None = None
     if not dry_run:
@@ -1186,8 +1204,8 @@ def ingest_attendance_punches(
             payload_sha256=batch_payload_sha,
             scope_level=scope_level,
             scope_id=scope_id,
-            campus_id=None,
-            department_id=None,
+            campus_id=batch_campus_id,
+            department_id=batch_dept_id,
             ward_id=batch_ward_id,
             status="completed",
             created_by=principal.user_id,
@@ -1920,14 +1938,28 @@ def _resolve_perf_scope_wards(
     if scope_level == "tenant":
         if scope_id != principal.tenant_id:
             raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "禁止跨租户推送绩效数据")
+        if not principal.has_tenant_write_scope:
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "仅持有全院写权的护理部可推送全院绩效数据")
         return sorted(principal.write_ward_ids), None, None, None
     if scope_level == "campus":
         if scope_id not in principal.write_campus_ids:
             raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "没有目标院区的写权限")
         rows = conn.execute(
-            "SELECT DISTINCT ws.ward_id FROM ward_site ws "
-            "WHERE ws.tenant_id = %s AND ws.site_id = %s",
-            (principal.tenant_id, scope_id),
+            """
+            SELECT DISTINCT wid AS ward_id
+              FROM (
+                  SELECT ws.ward_id AS wid
+                    FROM ward_site ws
+                   WHERE ws.tenant_id = %s AND ws.site_id = %s
+                  UNION
+                  SELECT w.id AS wid
+                    FROM ward w
+                    JOIN department d
+                      ON d.tenant_id = w.tenant_id AND d.id = w.department_id
+                   WHERE w.tenant_id = %s AND d.campus_id = %s
+              ) cw
+            """,
+            (principal.tenant_id, scope_id, principal.tenant_id, scope_id),
         ).fetchall()
         wards = sorted(w["ward_id"] for w in rows if w["ward_id"] in principal.write_ward_ids)
         return wards, scope_id, None, None
@@ -1945,6 +1977,26 @@ def _resolve_perf_scope_wards(
     return [scope_id], None, None, scope_id
 
 
+def _can_access_perf_batch(
+    principal: Principal, row: Mapping[str, Any], *, write: bool = False
+) -> bool:
+    if principal.role != "nursing_dept":
+        return False
+    if write:
+        if principal.has_tenant_write_scope:
+            return True
+        if str(row["scope_level"]) == "tenant":
+            return False
+        covered = set(row.get("covered_ward_ids") or ())
+        return bool(covered) and covered.issubset(principal.write_ward_ids)
+    if principal.has_tenant_read_scope:
+        return True
+    if str(row["scope_level"]) == "tenant":
+        return False
+    covered = set(row.get("covered_ward_ids") or ())
+    return bool(covered) and covered.issubset(principal.read_ward_ids)
+
+
 def _perf_batch_out(row: Mapping[str, Any], *, deduplicated: bool = False) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
@@ -1953,6 +2005,7 @@ def _perf_batch_out(row: Mapping[str, Any], *, deduplicated: bool = False) -> di
         "contract_mode": str(row["contract_mode"]),
         "scope_level": str(row["scope_level"]),
         "scope_id": str(row["scope_id"]),
+        "covered_ward_ids": [str(x) for x in (row.get("covered_ward_ids") or ())],
         "settlement_month": str(row["settlement_month"]).strip(),
         "caliber": str(row["caliber"]),
         "push_mode": str(row["push_mode"]),
@@ -2353,19 +2406,20 @@ def push_performance_batch(
         "empty_no_delta" if (push_mode == "incremental_delta" and not selected) else "pushed"
     )
 
+    covered_ward_ids = sorted(set(ward_ids) | {c["ward_id"] for c in selected})
     pb_id = uuid7()
     pb_row = conn.execute(
         """
         INSERT INTO performance_push_batch (
             id, tenant_id, delivery_batch_id, batch_key, contract_mode,
             scope_level, scope_id, campus_id, department_id, ward_id,
-            settlement_month, caliber, push_mode, status, item_count,
+            covered_ward_ids, settlement_month, caliber, push_mode, status, item_count,
             skipped_already_pushed_count, total_workload_minutes,
             total_performance_minutes, total_allowance_cents, total_delta_cents,
             payload_sha256, payload_json, created_by
         )
         VALUES (
-            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s, %s, %s, %s
         )
         RETURNING *
@@ -2381,6 +2435,7 @@ def push_performance_batch(
             campus_id,
             department_id,
             ward_id,
+            covered_ward_ids,
             month,
             caliber,
             push_mode,
@@ -2491,7 +2546,7 @@ def list_performance_batches(
         ),
         tuple(params),
     ).fetchall()
-    return [_perf_batch_out(r) for r in rows]
+    return [_perf_batch_out(r) for r in rows if _can_access_perf_batch(principal, r, write=False)]
 
 
 def get_performance_batch(conn: Conn, principal: Principal, batch_id: uuid.UUID) -> dict[str, Any]:
@@ -2503,6 +2558,8 @@ def get_performance_batch(conn: Conn, principal: Principal, batch_id: uuid.UUID)
     ).fetchone()
     if row is None:
         raise ApiError(404, "INTEGRATION_BATCH_NOT_FOUND", "未找到指定的绩效推送批次")
+    if not _can_access_perf_batch(principal, row, write=False):
+        raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "当前账号无权查看该范围的绩效推送批次")
     return _perf_batch_out(row)
 
 
@@ -2521,6 +2578,8 @@ def replay_performance_batch(
     ).fetchone()
     if orig is None:
         raise ApiError(404, "INTEGRATION_BATCH_NOT_FOUND", "未找到指定的绩效推送批次")
+    if not _can_access_perf_batch(principal, orig, write=True):
+        raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "当前账号无权重放该范围的绩效推送批次")
 
     next_count = int(orig["replay_count"]) + 1
     del_id = (replay_delivery_id or f"{orig['batch_key']}:replay:{next_count}").strip()

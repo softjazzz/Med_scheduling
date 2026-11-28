@@ -78,6 +78,10 @@ class Database:
         write_department_ids: Collection[uuid.UUID] = (),
         read_campus_ids: Collection[uuid.UUID] = (),
         write_campus_ids: Collection[uuid.UUID] = (),
+        pregnancy_read_ward_ids: Collection[uuid.UUID] = (),
+        pregnancy_write_ward_ids: Collection[uuid.UUID] = (),
+        has_tenant_read_scope: bool = False,
+        has_tenant_write_scope: bool = False,
         actor_role: str | None = None,
         actor_user_id: uuid.UUID | None = None,
         actor_staff_id: uuid.UUID | None = None,
@@ -93,6 +97,10 @@ class Database:
                 "set_config('app.write_department_ids', %s, true), "
                 "set_config('app.read_campus_ids', %s, true), "
                 "set_config('app.write_campus_ids', %s, true), "
+                "set_config('app.pregnancy_read_ward_ids', %s, true), "
+                "set_config('app.pregnancy_write_ward_ids', %s, true), "
+                "set_config('app.has_tenant_read_scope', %s, true), "
+                "set_config('app.has_tenant_write_scope', %s, true), "
                 "set_config('app.actor_role', %s, true), "
                 "set_config('app.actor_user_id', %s, true), "
                 "set_config('app.actor_staff_id', %s, true)",
@@ -104,6 +112,10 @@ class Database:
                     ",".join(str(x) for x in write_department_ids),
                     ",".join(str(x) for x in read_campus_ids),
                     ",".join(str(x) for x in write_campus_ids),
+                    ",".join(str(x) for x in pregnancy_read_ward_ids),
+                    ",".join(str(x) for x in pregnancy_write_ward_ids),
+                    "true" if has_tenant_read_scope else "false",
+                    "true" if has_tenant_write_scope else "false",
                     "" if actor_role is None else actor_role,
                     "" if actor_user_id is None else str(actor_user_id),
                     "" if actor_staff_id is None else str(actor_staff_id),
@@ -122,6 +134,10 @@ class Database:
         write_depts: Collection[uuid.UUID] = getattr(principal, "write_department_ids", ())
         read_campuses: Collection[uuid.UUID] = getattr(principal, "read_campus_ids", ())
         write_campuses: Collection[uuid.UUID] = getattr(principal, "write_campus_ids", ())
+        preg_read_wards: Collection[uuid.UUID] = getattr(principal, "pregnancy_read_ward_ids", ())
+        preg_write_wards: Collection[uuid.UUID] = getattr(principal, "pregnancy_write_ward_ids", ())
+        has_tenant_read: bool = bool(getattr(principal, "has_tenant_read_scope", False))
+        has_tenant_write: bool = bool(getattr(principal, "has_tenant_write_scope", False))
         staff_id: uuid.UUID | None = getattr(principal, "staff_id", None)
         return self.tx(
             principal.tenant_id,
@@ -131,6 +147,10 @@ class Database:
             write_department_ids=write_depts,
             read_campus_ids=read_campuses,
             write_campus_ids=write_campuses,
+            pregnancy_read_ward_ids=preg_read_wards,
+            pregnancy_write_ward_ids=preg_write_wards,
+            has_tenant_read_scope=has_tenant_read,
+            has_tenant_write_scope=has_tenant_write,
             actor_role=principal.role,
             actor_user_id=principal.user_id,
             actor_staff_id=staff_id,

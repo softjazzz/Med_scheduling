@@ -431,20 +431,14 @@ def get_hours_rules(
     }
 
 
-def _has_any_write_grant(principal: Principal) -> bool:
-    return bool(
-        principal.write_ward_ids or principal.write_department_ids or principal.write_campus_ids
-    )
-
-
 def _require_rule_write_access(
     conn: Conn, principal: Principal, scope_level: ScopeLevel, scope_id: uuid.UUID
 ) -> tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]:
     if principal.role in ("nurse", "scheduler_specialist"):
         raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权修改工时与调休规则配置")
     if scope_level == "tenant":
-        if principal.role != "nursing_dept" or not _has_any_write_grant(principal):
-            raise ApiError(403, "ROLE_FORBIDDEN", "仅持有写权的护理部可维护全院规则配置")
+        if principal.role != "nursing_dept" or not principal.has_tenant_write_scope:
+            raise ApiError(403, "ROLE_FORBIDDEN", "仅持有全院写权的护理部可维护全院规则配置")
         if scope_id != principal.tenant_id:
             raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "禁止跨租户修改规则配置")
         return None, None, None

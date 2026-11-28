@@ -45,6 +45,10 @@ class Principal:
     read_campus_ids: frozenset[uuid.UUID] = frozenset()
     write_campus_ids: frozenset[uuid.UUID] = frozenset()
     cross_ward_copy_ward_ids: frozenset[uuid.UUID] = frozenset()
+    pregnancy_read_ward_ids: frozenset[uuid.UUID] = frozenset()
+    pregnancy_write_ward_ids: frozenset[uuid.UUID] = frozenset()
+    has_tenant_read_scope: bool = False
+    has_tenant_write_scope: bool = False
 
     @property
     def ward_ids(self) -> frozenset[uuid.UUID]:
@@ -88,10 +92,10 @@ class Principal:
     def can_view_pregnancy(self, ward_id: uuid.UUID, target_staff_id: uuid.UUID) -> bool:
         if self.staff_id is not None and self.staff_id == target_staff_id:
             return True
-        return self.role in MANAGER_ROLES and ward_id in self.read_ward_ids
+        return self.role in MANAGER_ROLES and ward_id in self.pregnancy_read_ward_ids
 
     def can_manage_pregnancy(self, ward_id: uuid.UUID) -> bool:
-        return self.role == "head_nurse" and ward_id in self.write_ward_ids
+        return self.role == "head_nurse" and ward_id in self.pregnancy_write_ward_ids
 
     def can_use_service_scope(
         self,
@@ -212,7 +216,9 @@ def load_principal(conn: Conn, user_id: uuid.UUID) -> Principal | None:
         return None
     scopes = conn.execute(
         "SELECT read_ward_ids, write_ward_ids, read_department_ids, write_department_ids, "
-        "read_campus_ids, write_campus_ids, cross_ward_copy_ward_ids "
+        "read_campus_ids, write_campus_ids, cross_ward_copy_ward_ids, "
+        "pregnancy_read_ward_ids, pregnancy_write_ward_ids, "
+        "has_tenant_read_scope, has_tenant_write_scope "
         "FROM resolve_user_org_scopes(%s)",
         (user_id,),
     ).fetchone()
@@ -231,6 +237,10 @@ def load_principal(conn: Conn, user_id: uuid.UUID) -> Principal | None:
         read_campus_ids=frozenset(scopes["read_campus_ids"] or ()),
         write_campus_ids=frozenset(scopes["write_campus_ids"] or ()),
         cross_ward_copy_ward_ids=frozenset(scopes["cross_ward_copy_ward_ids"] or ()),
+        pregnancy_read_ward_ids=frozenset(scopes["pregnancy_read_ward_ids"] or ()),
+        pregnancy_write_ward_ids=frozenset(scopes["pregnancy_write_ward_ids"] or ()),
+        has_tenant_read_scope=bool(scopes["has_tenant_read_scope"]),
+        has_tenant_write_scope=bool(scopes["has_tenant_write_scope"]),
     )
 
 

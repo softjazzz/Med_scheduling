@@ -94,19 +94,48 @@ def create_user(
     staff_id: uuid.UUID | None = None,
     employee_no: str | None = None,
     job_title: str | None = None,
+    trusted_employee_no: str | None = None,
+    binding_code: str | None = None,
+    binding_code_expires_at: datetime | None = None,
 ) -> uuid.UUID:
     user_id = uuid7()
-    if staff_id is None and employee_no is None and job_title is None:
+    code_hash = hash_token(binding_code.strip()) if binding_code and binding_code.strip() else None
+    if (
+        staff_id is None
+        and employee_no is None
+        and job_title is None
+        and trusted_employee_no is None
+        and code_hash is None
+    ):
         conn.execute(
             "INSERT INTO app_user (id, tenant_id, display_name, role) VALUES (%s, %s, %s, %s)",
             (user_id, tenant_id, display_name, role),
         )
-    else:
+    elif trusted_employee_no is None and code_hash is None:
         conn.execute(
             "INSERT INTO app_user "
             "(id, tenant_id, display_name, role, staff_id, employee_no, job_title) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (user_id, tenant_id, display_name, role, staff_id, employee_no, job_title),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO app_user "
+            "(id, tenant_id, display_name, role, staff_id, employee_no, job_title, "
+            "trusted_employee_no, binding_code_hash, binding_code_expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                user_id,
+                tenant_id,
+                display_name,
+                role,
+                staff_id,
+                employee_no,
+                job_title,
+                trusted_employee_no.strip() if trusted_employee_no else None,
+                code_hash,
+                binding_code_expires_at,
+            ),
         )
     for ward_id in ward_ids:
         conn.execute(
@@ -114,6 +143,22 @@ def create_user(
             (tenant_id, user_id, ward_id),
         )
     return user_id
+
+
+def issue_binding_code(
+    conn: psycopg.Connection[Any],
+    user_id: uuid.UUID,
+    binding_code: str,
+    *,
+    expires_at: datetime | None = None,
+) -> None:
+    """Provision or rotate a single-use binding code hash for an active nurse account."""
+    conn.execute(
+        "UPDATE app_user "
+        "SET binding_code_hash = %s, binding_code_expires_at = %s, binding_code_used_at = NULL "
+        "WHERE id = %s",
+        (hash_token(binding_code.strip()), expires_at, user_id),
+    )
 
 
 def grant_org_scope(

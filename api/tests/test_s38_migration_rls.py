@@ -125,7 +125,7 @@ def _seed_org(owner: psycopg.Connection) -> dict[str, uuid.UUID]:
 def test_0022_schema_constraints_composite_fks_and_preflight_sync(
     owner: psycopg.Connection,
 ) -> None:
-    assert upgrade_preflight.HEAD_REVISION == "0022"
+    assert upgrade_preflight.HEAD_REVISION >= "0022"
     assert {"0021", "0022"} <= upgrade_preflight.REVISIONS
 
     tables = {
@@ -384,15 +384,16 @@ def test_0022_dual_layer_fail_closed_rls_and_nurse_zero_rows(
     owner.execute(
         "INSERT INTO performance_push_batch "
         "(id, tenant_id, delivery_batch_id, batch_key, scope_level, scope_id, campus_id, "
-        "settlement_month, caliber, payload_sha256, created_by) VALUES "
-        "(%s, %s, %s, 'pb-a', 'campus', %s, %s, '2026-11', 'actual_attendance', %s, %s), "
-        "(%s, %s, %s, 'pb-b', 'campus', %s, %s, '2026-11', 'actual_attendance', %s, %s)",
+        "covered_ward_ids, settlement_month, caliber, payload_sha256, created_by) VALUES "
+        "(%s, %s, %s, 'pb-a', 'campus', %s, %s, %s, '2026-11', 'actual_attendance', %s, %s), "
+        "(%s, %s, %s, 'pb-b', 'campus', %s, %s, %s, '2026-11', 'actual_attendance', %s, %s)",
         (
             pb_a,
             t,
             b_campus_a,
             campus_a,
             campus_a,
+            [w1],
             _sha256("pba"),
             nd_a,
             pb_b,
@@ -400,6 +401,7 @@ def test_0022_dual_layer_fail_closed_rls_and_nurse_zero_rows(
             b_campus_b,
             campus_b,
             campus_b,
+            [w2],
             _sha256("pbb"),
             nd_a,
         ),
@@ -465,7 +467,7 @@ def test_0022_dual_layer_fail_closed_rls_and_nurse_zero_rows(
                     (uuid.uuid4(), t, _sha256("x"), t, nd_none),
                 )
 
-        # 4. campus-A scoped nursing_dept sees campus_a / w1 / tenant, NOT campus_b / w2
+        # 4. campus-A scoped nursing_dept sees campus_a / w1 only, NOT tenant or campus_b / w2
         with app.transaction():
             _set_gucs(
                 app,
@@ -482,7 +484,8 @@ def test_0022_dual_layer_fail_closed_rls_and_nurse_zero_rows(
             seen_batches = {
                 r["id"] for r in app.execute("SELECT id FROM integration_delivery_batch").fetchall()
             }
-            assert {b_tenant, b_campus_a, b_ward_w1} == seen_batches
+            assert {b_campus_a, b_ward_w1} == seen_batches
+            assert b_tenant not in seen_batches
             assert b_campus_b not in seen_batches
 
             seen_perf = {

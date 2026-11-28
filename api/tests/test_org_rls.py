@@ -79,6 +79,8 @@ def _set_gucs(
     write_ward_ids: list[uuid.UUID] | None = None,
     read_department_ids: list[uuid.UUID] | None = None,
     read_campus_ids: list[uuid.UUID] | None = None,
+    pregnancy_read_ward_ids: list[uuid.UUID] | None = None,
+    pregnancy_write_ward_ids: list[uuid.UUID] | None = None,
     actor_role: str | None = None,
     actor_user_id: uuid.UUID | None = None,
     actor_staff_id: uuid.UUID | None = None,
@@ -101,6 +103,16 @@ def _set_gucs(
         conn.execute(
             "SELECT set_config('app.read_campus_ids', %s, true)",
             (_join(read_campus_ids),),
+        )
+    if pregnancy_read_ward_ids is not None:
+        conn.execute(
+            "SELECT set_config('app.pregnancy_read_ward_ids', %s, true)",
+            (_join(pregnancy_read_ward_ids),),
+        )
+    if pregnancy_write_ward_ids is not None:
+        conn.execute(
+            "SELECT set_config('app.pregnancy_write_ward_ids', %s, true)",
+            (_join(pregnancy_write_ward_ids),),
         )
     if actor_role is not None:
         conn.execute("SELECT set_config('app.actor_role', %s, true)", (actor_role,))
@@ -503,6 +515,7 @@ def test_rls_pregnancy_lactation_minimal_visibility_and_write_guard(
             conn,
             tenant_id=org.tenant_a,
             read_ward_ids=[org.ward_a1, org.ward_a2],
+            pregnancy_read_ward_ids=[org.ward_a1, org.ward_a2],
             actor_role="dept_head_nurse",
             actor_user_id=org.user_dept_icu,
         )
@@ -516,6 +529,7 @@ def test_rls_pregnancy_lactation_minimal_visibility_and_write_guard(
             conn,
             tenant_id=org.tenant_a,
             read_ward_ids=[org.ward_a1, org.ward_a2, org.ward_b1, org.ward_c1],
+            pregnancy_read_ward_ids=[org.ward_a1, org.ward_a2, org.ward_b1, org.ward_c1],
             actor_role="nursing_dept",
             actor_user_id=org.user_nursing_a,
         )

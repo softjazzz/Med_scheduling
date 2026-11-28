@@ -174,6 +174,7 @@ def staff_out(
     row: dict[str, Any],
     *,
     viewer: Principal | None = None,
+    ward_id: uuid.UUID | None = None,
     pregnancy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     is_self = viewer is not None and viewer.staff_id is not None and viewer.staff_id == row["id"]
@@ -207,8 +208,18 @@ def staff_out(
         "version": row["version"],
         "archived": row["archived_at"] is not None,
     }
+    can_see_pregnancy = (
+        viewer is None
+        or is_self
+        or (
+            viewer.can_view_pregnancy(ward_id, row["id"])
+            if ward_id is not None
+            else viewer.is_manager
+        )
+    )
     if viewer is None or viewer.is_manager or is_self:
         out["phone"] = row["phone"]
+    if can_see_pregnancy:
         out["pregnancy_lactation"] = pregnancy
     return out
 
@@ -295,12 +306,20 @@ def list_staff(
 ) -> list[dict[str, Any]]:
     with db.tx_for_scope(scope) as conn:
         rows = load_staff(conn, scope.ward_id, include_archived)
+        can_read_ward_preg = (
+            scope.principal.is_manager and scope.ward_id in scope.principal.pregnancy_read_ward_ids
+        )
         summaries = (
             active_summaries_by_staff(conn, scope.ward_id)
-            if scope.principal.is_manager or scope.principal.staff_id is not None
+            if can_read_ward_preg or scope.principal.staff_id is not None
             else {}
         )
-    return [staff_out(r, viewer=scope.principal, pregnancy=summaries.get(r["id"])) for r in rows]
+    return [
+        staff_out(
+            r, viewer=scope.principal, ward_id=scope.ward_id, pregnancy=summaries.get(r["id"])
+        )
+        for r in rows
+    ]
 
 
 @router.get("/wards/{ward_id}/staff/{staff_id}")
@@ -318,7 +337,7 @@ def get_staff(
         if scope.principal.can_view_pregnancy(scope.ward_id, staff_id):
             preg_rows, today = load_staff_pregnancy(conn, scope.ward_id, staff_id)
             summary = pregnancy_summary(preg_rows, today)
-    return staff_out(row, viewer=scope.principal, pregnancy=summary)
+    return staff_out(row, viewer=scope.principal, ward_id=scope.ward_id, pregnancy=summary)
 
 
 @router.post("/wards/{ward_id}/staff", status_code=201)
@@ -335,7 +354,7 @@ def create_staff(
         audit.record(
             conn, request, scope, "staff.create", "staff", str(row["id"]), {"code": row["code"]}
         )
-        return 201, staff_out(row, viewer=scope.principal)
+        return 201, staff_out(row, viewer=scope.principal, ward_id=scope.ward_id)
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)
 
@@ -376,7 +395,7 @@ def patch_staff(
         if scope.principal.can_view_pregnancy(scope.ward_id, staff_id):
             preg_rows, today = load_staff_pregnancy(conn, scope.ward_id, staff_id)
             summary = pregnancy_summary(preg_rows, today)
-        return 200, staff_out(row, viewer=scope.principal, pregnancy=summary)
+        return 200, staff_out(row, viewer=scope.principal, ward_id=scope.ward_id, pregnancy=summary)
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)
 
@@ -396,7 +415,7 @@ def archive_staff(
         ensure_rules_still_valid(conn, scope.ward_id)
         bump_config_version(conn, scope.ward_id)
         audit.record(conn, request, scope, "staff.archive", "staff", str(staff_id))
-        return 200, staff_out(row, viewer=scope.principal)
+        return 200, staff_out(row, viewer=scope.principal, ward_id=scope.ward_id)
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)
 

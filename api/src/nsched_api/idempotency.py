@@ -41,6 +41,7 @@ def require_key(idempotency_key: Annotated[str | None, Header()] = None) -> str:
 IdempotencyKey = Annotated[str, Depends(require_key)]
 
 Operation = Callable[[Conn], tuple[int, Any]]
+Authorizer = Callable[[Conn], None]
 
 
 def _key_reused() -> ApiError:
@@ -66,8 +67,14 @@ def run_write(
     operation: Operation,
     *,
     private_response: bool = False,
+    authorize: Authorizer | None = None,
 ) -> JSONResponse:
-    """Run ``operation`` once per (user, key) inside a tenant-scoped transaction."""
+    """Run ``operation`` once per (user, key) inside a tenant-scoped transaction.
+
+    ``authorize`` (when provided) runs inside the scoped transaction BEFORE any cached
+    idempotency record is queried or returned, ensuring revoked permissions are always
+    enforced even on Idempotency-Key replay (P1-03).
+    """
     db: Database = request.app.state.db
     digest = request_hash(request, payload)
     # Never leave an offline guessing oracle for a private body/query in the database.
@@ -87,6 +94,8 @@ def run_write(
         version=2,
     )
     with db.tx_for_scope(scope) as conn:
+        if authorize is not None:
+            authorize(conn)
         inserted = conn.execute(
             """
             INSERT INTO idempotency_record (tenant_id, user_id, key, request_hash)

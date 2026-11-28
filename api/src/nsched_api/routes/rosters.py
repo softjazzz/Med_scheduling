@@ -1267,14 +1267,7 @@ def copy_from_week_roster(
                 "当前专员账号未授权在源病区与目标病区之间跨区复制",
             )
 
-    def _run(conn: Conn, *, write: bool) -> tuple[int, dict[str, Any]]:
-        if body.source_period_id == period_id:
-            raise ApiError(
-                422,
-                "COPY_SAME_PERIOD",
-                "不能从当前周期复制到自身",
-                errors=[{"path": "source_period_id", "message": "请选择其他源周期"}],
-            )
+    def _authorize_copy(conn: Conn) -> None:
         if src_ward_id != scope.ward_id and scope.principal.role == "head_nurse":
             has_copy_grant = (
                 scope.ward_id in scope.principal.cross_ward_copy_ward_ids
@@ -1292,6 +1285,15 @@ def copy_from_week_roster(
                         "CROSS_WARD_COPY_FORBIDDEN",
                         "无权跨病区复制非同大科病区班表",
                     )
+
+    def _run(conn: Conn, *, write: bool) -> tuple[int, dict[str, Any]]:
+        if body.source_period_id == period_id:
+            raise ApiError(
+                422,
+                "COPY_SAME_PERIOD",
+                "不能从当前周期复制到自身",
+                errors=[{"path": "source_period_id", "message": "请选择其他源周期"}],
+            )
 
         if write:
             lock_config(conn, scope.ward_id)
@@ -1498,6 +1500,7 @@ def copy_from_week_roster(
 
     if body.dry_run:
         with db.tx_for_scope(scope) as conn:
+            _authorize_copy(conn)
             status, payload = _run(conn, write=False)
         return JSONResponse(payload, status_code=status)
 
@@ -1508,6 +1511,7 @@ def copy_from_week_roster(
         key,
         body.model_dump(mode="json"),
         lambda conn: _run(conn, write=True),
+        authorize=_authorize_copy,
     )
 
 

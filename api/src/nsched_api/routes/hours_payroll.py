@@ -11,19 +11,24 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from nsched_api.auth import CurrentTenantScope, database
+from nsched_api.auth import CurrentTenantScope, Principal, database, require_pc_channel
 from nsched_api.db import Conn, Database
 from nsched_api.domain.hours_payroll_export import export_deltas_xlsx
 from nsched_api.domain.hours_rules import (
     CompMode,
     RoundingMode,
     ScopeLevel,
+    _require_rule_write_access,
     compute_comp_leave,
     get_hours_rules,
     upsert_hours_rules,
 )
 from nsched_api.domain.night_allowance import (
+    CLAIM_WRITE_ROLES,
     StandardScopeLevel,
+    _require_claim_write,
+    _require_nursing_dept_review,
+    _validate_standard_write_scope,
     approve_night_claim,
     create_night_standard,
     create_settled_month_correction,
@@ -38,6 +43,7 @@ from nsched_api.domain.night_allowance import (
     update_night_standard,
 )
 from nsched_api.domain.work_hours import (
+    _require_ward_write,
     accrue_comp_leave,
     create_supplement_or_actual_entry,
     expire_comp_leave,
@@ -49,9 +55,79 @@ from nsched_api.domain.work_hours import (
     sync_published_period_hours,
     sync_ward_month_oncall_hours,
 )
+from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 
 router = APIRouter(prefix="/hours-payroll", tags=["hours-payroll"])
+
+
+def _has_cached_idempotency_key(conn: Conn, user_id: uuid.UUID, key: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM idempotency_record WHERE user_id = %s AND key = %s",
+            (user_id, key),
+        ).fetchone()
+        is not None
+    )
+
+
+def _authorize_night_standard_update(
+    conn: Conn,
+    request: Request,
+    principal: Principal,
+    standard_id: uuid.UUID,
+    key: str,
+) -> None:
+    require_pc_channel(request)
+    if principal.role != "nursing_dept":
+        raise ApiError(403, "ROLE_FORBIDDEN", "仅护理部可修改夜班费标准")
+    if not (
+        principal.has_tenant_write_scope
+        or principal.write_campus_ids
+        or principal.write_department_ids
+    ):
+        raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "当前护理部账号无夜班费标准写权限")
+    row = conn.execute(
+        "SELECT scope_level, scope_id FROM night_allowance_standard "
+        "WHERE id = %s AND tenant_id = %s",
+        (standard_id, principal.tenant_id),
+    ).fetchone()
+    if row is None:
+        if _has_cached_idempotency_key(conn, principal.user_id, key):
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "已失去目标夜班费标准的访问权限")
+        return
+    _validate_standard_write_scope(conn, principal, row["scope_level"], row["scope_id"])
+
+
+def _authorize_night_claim_action(
+    conn: Conn,
+    request: Request,
+    principal: Principal,
+    claim_id: uuid.UUID,
+    key: str,
+    *,
+    review: bool = False,
+) -> None:
+    if review:
+        require_pc_channel(request)
+        if principal.role != "nursing_dept":
+            raise ApiError(403, "ROLE_FORBIDDEN", "仅护理部可执行夜班费审核与月结冻结")
+    elif principal.role not in CLAIM_WRITE_ROLES:
+        raise ApiError(403, "ROLE_FORBIDDEN", "当前角色无权提交夜班费申报")
+    if not principal.write_ward_ids:
+        raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "当前账号没有病区写权限")
+    row = conn.execute(
+        "SELECT ward_id FROM night_allowance_claim WHERE id = %s AND tenant_id = %s",
+        (claim_id, principal.tenant_id),
+    ).fetchone()
+    if row is None:
+        if _has_cached_idempotency_key(conn, principal.user_id, key):
+            raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "已失去目标夜班费申报单的访问权限")
+        return
+    if review:
+        _require_nursing_dept_review(request, principal, row["ward_id"])
+    else:
+        _require_claim_write(principal, row["ward_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -273,7 +349,17 @@ def route_put_rules(
         )
         return 200, res
 
-    return run_write(request, scope, key, payload, _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        payload,
+        _op,
+        authorize=lambda conn: (
+            _require_rule_write_access(conn, scope.principal, body.scope_level, body.scope_id)
+            and None
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -313,8 +399,6 @@ def route_sync_published(
     scope: CurrentTenantScope,
     key: IdempotencyKey,
 ) -> JSONResponse:
-    from nsched_api.domain.work_hours import _require_ward_write
-
     def _op(conn: Conn) -> tuple[int, Any]:
         _require_ward_write(scope.principal, body.ward_id)
         res = sync_published_period_hours(
@@ -327,7 +411,14 @@ def route_sync_published(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda _conn: _require_ward_write(scope.principal, body.ward_id),
+    )
 
 
 @router.post("/entries/sync-oncall")
@@ -347,7 +438,14 @@ def route_sync_oncall(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda _conn: _require_ward_write(scope.principal, body.ward_id),
+    )
 
 
 @router.post("/entries/supplement")
@@ -381,7 +479,14 @@ def route_supplement_entry(
         )
         return (200 if res.get("deduplicated") else 201), res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda _conn: _require_ward_write(scope.principal, body.ward_id),
+    )
 
 
 @router.get("/reconcile")
@@ -448,7 +553,14 @@ def route_comp_accrue(
         )
         return (201 if res.get("accrued") and not res.get("deduplicated") else 200), res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda _conn: _require_ward_write(scope.principal, body.ward_id),
+    )
 
 
 @router.post("/comp-leave/redeem")
@@ -474,7 +586,14 @@ def route_comp_redeem(
         )
         return (200 if res.get("deduplicated") else 201), res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda _conn: _require_ward_write(scope.principal, body.ward_id),
+    )
 
 
 @router.post("/comp-leave/expire")
@@ -495,7 +614,14 @@ def route_comp_expire(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda _conn: _require_ward_write(scope.principal, body.ward_id),
+    )
 
 
 @router.get("/comp-leave/balances")
@@ -543,6 +669,10 @@ def route_create_night_standard(
     scope: CurrentTenantScope,
     key: IdempotencyKey,
 ) -> JSONResponse:
+    def _auth(conn: Conn) -> None:
+        require_pc_channel(request)
+        _validate_standard_write_scope(conn, scope.principal, body.scope_level, body.scope_id)
+
     def _op(conn: Conn) -> tuple[int, Any]:
         res = create_night_standard(
             conn,
@@ -560,7 +690,7 @@ def route_create_night_standard(
         )
         return 201, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(request, scope, key, body.model_dump(mode="json"), _op, authorize=_auth)
 
 
 @router.patch("/night-standards/{standard_id}")
@@ -586,7 +716,16 @@ def route_update_night_standard(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda conn: _authorize_night_standard_update(
+            conn, request, scope.principal, standard_id, key
+        ),
+    )
 
 
 @router.get("/night-claims")
@@ -636,7 +775,14 @@ def route_generate_night_claim(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda _conn: _require_claim_write(scope.principal, body.ward_id),
+    )
 
 
 @router.post("/night-claims/{claim_id}/submit")
@@ -653,7 +799,16 @@ def route_submit_night_claim(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda conn: _authorize_night_claim_action(
+            conn, request, scope.principal, claim_id, key, review=False
+        ),
+    )
 
 
 @router.post("/night-claims/{claim_id}/approve")
@@ -675,7 +830,16 @@ def route_approve_night_claim(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda conn: _authorize_night_claim_action(
+            conn, request, scope.principal, claim_id, key, review=True
+        ),
+    )
 
 
 @router.post("/night-claims/{claim_id}/reject")
@@ -697,7 +861,16 @@ def route_reject_night_claim(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda conn: _authorize_night_claim_action(
+            conn, request, scope.principal, claim_id, key, review=True
+        ),
+    )
 
 
 @router.post("/night-claims/{claim_id}/settle")
@@ -714,7 +887,16 @@ def route_settle_night_claim(
         )
         return 200, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda conn: _authorize_night_claim_action(
+            conn, request, scope.principal, claim_id, key, review=True
+        ),
+    )
 
 
 @router.post("/deltas/correction")
@@ -744,7 +926,14 @@ def route_delta_correction(
         )
         return status_code, res
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), _op)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        _op,
+        authorize=lambda _conn: _require_claim_write(scope.principal, body.ward_id),
+    )
 
 
 @router.get("/deltas")
