@@ -22,21 +22,29 @@ from nsched_api.auth import WardScope, require_pc_channel
 from nsched_api.db import Conn
 from nsched_api.domain.approvals import (
     has_input_drifted,
+    invalidate_active_approvals,
     invalidate_dependent_week_approvals,
     load_active_approval,
     load_latest_approval_for_version,
 )
 from nsched_api.domain.notifications import dispatch_roster_published_bcc
+from nsched_api.domain.org import ward_topology, writable_ward_departments
 from nsched_api.domain.rosters import (
     SLOT_ORDER,
     cells_to_roster,
     has_non_primary_or_multi,
+    insert_version,
     load_version,
     move_head,
     period_dates,
+    project_primary_cells,
+    resolve_assignments,
 )
 from nsched_api.domain.snapshot import build
-from nsched_api.domain.week_dependency import raise_if_week1_dependency_stale
+from nsched_api.domain.week_dependency import (
+    raise_if_week1_dependency_stale,
+    resolve_prev_week_dependency,
+)
 from nsched_api.domain.workbench import validation
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
@@ -430,6 +438,16 @@ def publish(
 
     if version != period["roster_version"]:
         assert move_head(conn, period["id"], period["roster_version"], version)
+    if active_approval is not None and active_approval["roster_version"] != version:
+        invalidate_active_approvals(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            period_id=period["id"],
+            reason="roster_published_other_version",
+            request=request,
+            scope=scope,
+        )
     if previous is None:
         notify = sorted(row["cells"])
         kind = "publish"
@@ -512,6 +530,202 @@ def publish(
         "changes": changes[:500],
         "approval_id": str(approval_id) if approval_id is not None else None,
     }
+
+
+def publish_roster_mutation(
+    conn: Conn,
+    request: Request,
+    scope: WardScope,
+    *,
+    period: dict[str, Any],
+    base_row: Mapping[str, Any],
+    base_assignments: Sequence[Mapping[str, Any]],
+    raw_next_assignments: Sequence[Mapping[str, Any]],
+    affected_slots: Sequence[Mapping[str, str]],
+    dates: list[date],
+    staff_codes: set[str],
+    shift_by_code: Mapping[str, Mapping[str, Any]],
+    version_source: str,
+    was_published: bool,
+    auth_version: int,
+    note: str | None,
+    rule_violation_code: str,
+    rule_violation_message: str,
+    invalidation_reason: str,
+) -> tuple[int, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Unified transactional path for deriving a new roster version (and publishing when live).
+
+    Used by change requests and open-shift approvals (P1-10):
+    (a) Preserves frozen attributes on unchanged parent assignments while resolving mutated slots
+        against current shift templates.
+    (b) Runs active support authorization, independent hard-rule validation, and week1 dependency
+        freshness checks.
+    (c) Invalidates any active pending/approved approvals on this period so old approvals never
+        block subsequent submissions.
+    (d) When mutating a published version, writes roster_publication, advances published_version,
+        invalidates dependent week2 approvals, and syncs plan work hours in the same transaction.
+    """
+    from nsched_api.domain.work_hours import sync_published_period_hours
+    from nsched_api.jobs import store_input, validated
+
+    period_id = period["id"]
+    mutated_slots = {
+        (str(a["staff"]), str(a["date"]), str(a.get("slot", "primary"))) for a in affected_slots
+    }
+    topology = ward_topology(conn, scope.ward_id)
+    ward_depts = writable_ward_departments(conn, scope.principal)
+    resolved_assignments = resolve_assignments(
+        raw_next_assignments,
+        ward_id=scope.ward_id,
+        dates=dates,
+        staff_codes=staff_codes,
+        shift_by_code=shift_by_code,
+        principal=scope.principal,
+        topology=topology,
+        ward_departments=ward_depts,
+        parent_assignments=base_assignments,
+        source=version_source,
+        period_start=period["start_date"],
+        preserve_unchanged_parent=True,
+        mutated_slots=mutated_slots,
+    )
+    candidate_cells = project_primary_cells(
+        resolved_assignments, dates, staff_codes=sorted(set(base_row["cells"]) | staff_codes)
+    )
+
+    if was_published:
+        check_support_authorizations(conn, scope.ward_id, {"assignments": resolved_assignments})
+
+    try:
+        check_publishable(
+            conn, scope.ward_id, period, candidate_cells, assignments=resolved_assignments
+        )
+    except ApiError as exc:
+        if exc.code == "PUBLISH_BLOCKED":
+            raise ApiError(
+                422,
+                rule_violation_code,
+                rule_violation_message,
+                exc.detail,
+                errors=exc.errors,
+            ) from exc
+        raise
+
+    raise_if_week1_dependency_stale(conn, scope.ward_id, base_row, None)
+
+    snap = build(conn, scope.ward_id, period)
+    problem = validated(snap, "请先修正配置")
+    input_row = store_input(
+        conn,
+        tenant_id=scope.tenant_id,
+        ward_id=scope.ward_id,
+        period_id=period_id,
+        snap=snap,
+        detail="请先修正配置",
+    )
+    checked = validation(
+        problem,
+        cells_to_roster(candidate_cells, period["start_date"]),
+        assignments=resolved_assignments,
+        ward_id=scope.ward_id,
+        conn=conn,
+    )
+    dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
+    sources = {s: dict(d) for s, d in (base_row.get("cell_sources") or {}).items()}
+    for aff in affected_slots:
+        if aff.get("slot", "primary") == "primary":
+            sources.setdefault(str(aff["staff"]), {})[str(aff["date"])] = version_source
+
+    new_version = insert_version(
+        conn,
+        tenant_id=scope.tenant_id,
+        ward_id=scope.ward_id,
+        period_id=period_id,
+        source=version_source,
+        cells=candidate_cells,
+        input_row=input_row,
+        hard_violations=checked["hard_violations"],
+        parent_version=auth_version,
+        cell_sources=sources,
+        locks=base_row["locks"],
+        created_by=scope.principal.user_id,
+        note=note,
+        change_authorization={
+            "base_version": auth_version,
+            "assignments": [dict(a) for a in affected_slots],
+        },
+        assignments=resolved_assignments,
+        has_multi_assignments=has_non_primary_or_multi(resolved_assignments),
+        depends_on_period_id=dep.period_id if dep is not None else None,
+        depends_on_version=dep.version if dep is not None else None,
+        depends_on_published_version=dep.published_version if dep is not None else None,
+        depends_on_fingerprint=dep.fingerprint if dep is not None else None,
+    )
+    assert move_head(conn, period_id, int(period["roster_version"]), new_version)
+
+    # Invalidate any active pending/approved approvals on this period (P1-10c)
+    invalidate_active_approvals(
+        conn,
+        tenant_id=scope.tenant_id,
+        ward_id=scope.ward_id,
+        period_id=period_id,
+        reason=invalidation_reason,
+        request=request,
+        scope=scope,
+    )
+
+    changes: list[dict[str, Any]] = []
+    if was_published:
+        if base_row.get("assignments") is not None:
+            changes = changes_between_assignments(base_assignments, resolved_assignments)
+        else:
+            changes = changes_between(period["start_date"], base_row["cells"], candidate_cells)
+        notify = sorted({c["staff"] for c in changes})
+        pub_kind = KIND_BY_SOURCE.get(version_source, "change")
+        conn.execute(
+            """
+            INSERT INTO roster_publication
+                (id, tenant_id, ward_id, period_id, version, kind, previous_version,
+                 changes, notify, note, published_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                uuid7(),
+                scope.tenant_id,
+                scope.ward_id,
+                period_id,
+                new_version,
+                pub_kind,
+                auth_version,
+                Jsonb(changes),
+                notify,
+                note,
+                scope.principal.user_id,
+            ),
+        )
+        conn.execute(
+            "UPDATE schedule_period SET published_version = %s WHERE id = %s",
+            (new_version, period_id),
+        )
+        invalidate_dependent_week_approvals(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            week1_period_id=period_id,
+            new_published_version=new_version,
+            request=request,
+            scope=scope,
+        )
+        sync_published_period_hours(
+            conn,
+            scope.tenant_id,
+            scope.ward_id,
+            period_id,
+            scope.principal.user_id,
+            respect_auto_switch=True,
+        )
+
+    return new_version, resolved_assignments, changes
 
 
 def _row_is_multi(row: Mapping[str, Any]) -> bool:

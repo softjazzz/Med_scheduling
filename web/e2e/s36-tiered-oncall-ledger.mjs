@@ -269,29 +269,67 @@ export async function verifyS36TieredOncallLedger(args) {
   // =========================================================================
   // 5. Mobile 390x844: Nurse #/mobile on-call check-in & handover + 0px overflow
   // =========================================================================
-  // Create a fresh call for OC01 on the 3rd published date (index 2, since OC01 is index 0, 2, 4...)
-  const pubSchedsRes = await apiCall(
-    "GET",
-    `/oncall/schedules?tier=oncall_tier2&scope_level=department&scope_id=${s36.department_id}&status=published`,
-    undefined,
+  // P1-11: Create a real current-time published Tier-2 shift & call (called_at = now - 2min)
+  // so mobile check-in/handover uses real server now() without any fabricated +15/+45min timestamps.
+  const nowUtc = new Date();
+  const calledShanghai = new Date(nowUtc.getTime() + 8 * 3600_000 - 2 * 60_000);
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const mobileDutyDate = `${calledShanghai.getUTCFullYear()}-${pad2(calledShanghai.getUTCMonth() + 1)}-${pad2(calledShanghai.getUTCDate())}`;
+  const calledAtIso = `${mobileDutyDate}T${pad2(calledShanghai.getUTCHours())}:${pad2(calledShanghai.getUTCMinutes())}:${pad2(calledShanghai.getUTCSeconds())}+08:00`;
+
+  const mobileDefRes = await apiCall(
+    "POST",
+    "/oncall/definitions",
+    {
+      tier: "oncall_tier2",
+      scope_level: "department",
+      scope_id: s36.department_id,
+      name: "S36移动端实时二值",
+      shift_code: "实二",
+      default_segments: [{ start: "00:00", end: "00:00", day_offset: 0 }],
+    },
     s36.dept_head_nurse_token,
   );
-  const oc01FutureSched = pubSchedsRes.data.find(
-    (s) => s.staff_id === s36.nurse_staff_id && s.duty_date !== firstDate,
+  assert.ok(mobileDefRes.ok, `create mobile realtime def: ${mobileDefRes.status}`);
+  const mobileSchedRes = await apiCall(
+    "POST",
+    "/oncall/schedules",
+    {
+      definition_id: mobileDefRes.data.id,
+      duty_date: mobileDutyDate,
+      staff_id: s36.nurse_staff_id,
+      segments: [{ start: "00:00", end: "00:00", day_offset: 0 }],
+    },
+    s36.dept_head_nurse_token,
   );
-  assert.ok(oc01FutureSched, "expected another published Tier-2 shift for OC01");
+  assert.ok(mobileSchedRes.ok, `create mobile realtime sched: ${mobileSchedRes.status}`);
+  const mobilePubRes = await apiCall(
+    "POST",
+    "/oncall/schedules/publish",
+    {
+      tier: "oncall_tier2",
+      scope_level: "department",
+      scope_id: s36.department_id,
+      date_from: mobileDutyDate,
+      date_to: mobileDutyDate,
+      definition_id: mobileDefRes.data.id,
+    },
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(mobilePubRes.ok, `publish mobile realtime sched: ${mobilePubRes.status}`);
   const mobileCallRes = await apiCall(
     "POST",
     "/oncall/events",
     {
       source_kind: "tiered_oncall_schedule",
-      source_schedule_entry_id: oc01FutureSched.id,
-      called_at: `${oc01FutureSched.duty_date}T20:00:00+08:00`,
+      source_schedule_entry_id: mobileSchedRes.data.id,
+      called_at: calledAtIso,
       call_reason: "移动端听班签到验收",
     },
     s36.dept_head_nurse_token,
   );
   assert.ok(mobileCallRes.ok, `create mobile call event: ${mobileCallRes.status}`);
+  const mobileEvId = mobileCallRes.data.id;
 
   await page.setViewportSize({ width: 390, height: 844 });
   await signInWithToken(page, s36.nurse_token, "#/mobile");
@@ -313,6 +351,19 @@ export async function verifyS36TieredOncallLedger(args) {
 
   await page.locator('[data-testid="mobile-oncall-handover-btn"]').first().click();
   await page.getByText(/交接完成，实到 \d+ 分钟/).waitFor({ timeout: 10000 });
+  const mobileEvAfter = await apiCall(
+    "GET",
+    `/oncall/events/${mobileEvId}`,
+    undefined,
+    s36.dept_head_nurse_token,
+  );
+  check(
+    mobileEvAfter.ok &&
+      mobileEvAfter.data.status === "handed_over" &&
+      mobileEvAfter.data.actual_on_duty_minutes >= 0 &&
+      mobileEvAfter.data.actual_on_duty_minutes <= 5,
+    `P1-11: mobile real-time handover records actual elapsed minutes (${mobileEvAfter.data?.actual_on_duty_minutes}), never fabricated 45 min`,
+  );
   const overflowAfter = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );

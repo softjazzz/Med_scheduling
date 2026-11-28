@@ -21,7 +21,11 @@ from nsched_api.auth import Principal, TenantScope, WardScope, require_pc_channe
 from nsched_api.db import Conn, trusted
 from nsched_api.domain.hours_rules import resolve_effective_hours_rules
 from nsched_api.domain.wards import bump_config_version
-from nsched_api.domain.work_hours import find_next_unsettled_month, is_month_settled
+from nsched_api.domain.work_hours import (
+    find_and_lock_next_unsettled_month,
+    is_month_settled,
+    lock_ward_settlement_month,
+)
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 
@@ -1507,6 +1511,26 @@ def ingest_attendance_punches(
     rejected = 0
     record_outputs: list[dict[str, Any]] = []
 
+    # P1-14: Pre-acquire ward+month advisory locks in strict global (ward_id, month) ascending
+    # order before the write loop to guarantee zero AB-BA deadlocks across multi-ward/out-of-order
+    # attendance batches and concurrent settlement or rollover transactions.
+    ward_months_to_lock: dict[uuid.UUID, set[str]] = {}
+    for item in planned:
+        if (
+            item["reject_code"] is None
+            and item["existing_punch"] is None
+            and item["punch"]["punch_type"] != "leave"
+            and item["staff"] is not None
+        ):
+            ward_months_to_lock.setdefault(item["staff"]["ward_id"], set()).add(
+                str(item["settlement_month"]).strip()
+            )
+    for lock_wid in sorted(ward_months_to_lock, key=str):
+        for lock_sm in sorted(ward_months_to_lock[lock_wid]):
+            lock_ward_settlement_month(conn, principal.tenant_id, lock_wid, lock_sm)
+            if is_month_settled(conn, principal.tenant_id, lock_wid, lock_sm):
+                find_and_lock_next_unsettled_month(conn, principal.tenant_id, lock_wid, lock_sm)
+
     for item in planned:
         p = item["punch"]
         ext_pid = p["external_punch_id"]
@@ -1651,195 +1675,210 @@ def ingest_attendance_punches(
                     assert rec_row is not None
                     accepted += 1
                     record_outputs.append(_punch_record_out(rec_row))
-                elif item["will_route_to_delta"]:
-                    # Settled month: pre-generate punch_id, insert delta FIRST, then punch!
-                    punch_id = uuid7()
-                    target_month = find_next_unsettled_month(
-                        conn, principal.tenant_id, ward_id, settle_month
-                    )
-                    corr_key = f"att_late:{ext_pid}"
-                    delta_row = conn.execute(
-                        """
-                        INSERT INTO settlement_delta_record (
-                            id, tenant_id, ward_id, staff_id, staff_ward_id,
-                            original_month, target_month, original_record_id,
-                            original_record_kind, correction_key, delta_kind,
-                            delta_workload_minutes, delta_performance_minutes,
-                            delta_night_count, delta_amount_cents, reason, status, created_by
-                        )
-                        VALUES (
-                            %s, %s, %s, %s, %s, %s, %s, %s, 'attendance_punch', %s,
-                            'work_hours', %s, %s, %s, 0, %s, 'pending', %s
-                        )
-                        ON CONFLICT (tenant_id, ward_id, correction_key) DO NOTHING
-                        RETURNING id
-                        """,
-                        (
-                            uuid7(),
-                            principal.tenant_id,
-                            ward_id,
-                            staff_id,
-                            ward_id,
-                            settle_month,
-                            target_month,
-                            punch_id,
-                            corr_key,
-                            worked_minutes,
-                            worked_minutes,
-                            1 if is_night_flag else 0,
-                            f"门禁考勤命中已冻结月 {settle_month} 自动顺延至 {target_month}",
-                            principal.user_id,
-                        ),
-                    ).fetchone()
-                    if delta_row is None:
-                        delta_row = conn.execute(
-                            "SELECT id FROM settlement_delta_record "
-                            "WHERE tenant_id = %s AND ward_id = %s AND correction_key = %s",
-                            (principal.tenant_id, ward_id, corr_key),
-                        ).fetchone()
-                    assert delta_row is not None
-                    delta_id = delta_row["id"]
-
-                    rec_row = conn.execute(
-                        """
-                        INSERT INTO attendance_punch_record (
-                            id, tenant_id, batch_id, external_punch_id, source_channel,
-                            external_emp_no, staff_code, staff_id, staff_ward_id, ward_id,
-                            gate_device_id, punch_type, shift_code, clock_in_at, clock_out_at,
-                            worked_minutes, is_cross_midnight, attributed_work_date,
-                            settlement_month, payload_sha256, routing_mode,
-                            settlement_delta_id, created_by
-                        )
-                        VALUES (
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, 'settled_month_delta', %s, %s
-                        )
-                        RETURNING *
-                        """,
-                        (
-                            punch_id,
-                            principal.tenant_id,
-                            batch_id,
-                            ext_pid,
-                            source_channel,
-                            p["external_emp_no"],
-                            staff["code"],
-                            staff_id,
-                            ward_id,
-                            ward_id,
-                            p["gate_device_id"],
-                            p["punch_type"],
-                            p["shift_code"],
-                            p["clock_in_at"],
-                            p["clock_out_at"],
-                            worked_minutes,
-                            is_cross,
-                            attr_date,
-                            settle_month,
-                            item["punch_sha"],
-                            delta_id,
-                            principal.user_id,
-                        ),
-                    ).fetchone()
-                    assert rec_row is not None
-                    delta_cnt += 1
-                    record_outputs.append(_punch_record_out(rec_row))
                 else:
-                    # Unsettled month: insert work_hour_entry FIRST, then attendance_punch_record
-                    idem_key = f"att:{ext_pid}"
-                    whe_row = conn.execute(
-                        """
-                        INSERT INTO work_hour_entry (
-                            id, tenant_id, ward_id, staff_id, staff_ward_id, work_date,
-                            settlement_month, caliber, source_kind, source_entity_id,
-                            source_version, idempotency_key, shift_code,
-                            workload_minutes, performance_minutes, is_night,
-                            night_allowance_eligible, overtime_eligible, perf_eligible,
-                            is_cross_midnight, note, created_by
+                    # P1-14: Lock ward+month BEFORE checking settled state so concurrent
+                    # settlement cannot race past punch ingestion.
+                    lock_ward_settlement_month(conn, principal.tenant_id, ward_id, settle_month)
+                    settled_now = is_month_settled(conn, principal.tenant_id, ward_id, settle_month)
+                    if settled_now:
+                        # Settled month: pre-generate punch_id, lock target_month, insert delta
+                        punch_id = uuid7()
+                        target_month = find_and_lock_next_unsettled_month(
+                            conn, principal.tenant_id, ward_id, settle_month
                         )
-                        VALUES (
-                            %s, %s, %s, %s, %s, %s, %s, 'actual', 'actual_attendance',
-                            %s, 1, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s
-                        )
-                        ON CONFLICT (tenant_id, ward_id, idempotency_key) DO NOTHING
-                        RETURNING id
-                        """,
-                        (
-                            uuid7(),
-                            principal.tenant_id,
-                            ward_id,
-                            staff_id,
-                            ward_id,
-                            attr_date,
-                            settle_month,
-                            ext_pid,
-                            idem_key,
-                            p["shift_code"],
-                            worked_minutes,
-                            worked_minutes,
-                            is_night_flag,
-                            night_elig,
-                            p["punch_type"] == "overtime",
-                            is_cross,
-                            "门禁实际考勤自动落账"
-                            if source_channel == "gate_api"
-                            else "Excel 临时考勤补录",
-                            principal.user_id,
-                        ),
-                    ).fetchone()
-                    if whe_row is None:
-                        whe_row = conn.execute(
-                            "SELECT id FROM work_hour_entry "
-                            "WHERE tenant_id = %s AND ward_id = %s AND idempotency_key = %s",
-                            (principal.tenant_id, ward_id, idem_key),
+                        draft_claim = conn.execute(
+                            "SELECT id FROM night_allowance_claim "
+                            "WHERE tenant_id = %s AND ward_id = %s AND settlement_month = %s "
+                            "AND status IN ('draft', 'rejected') FOR UPDATE",
+                            (principal.tenant_id, ward_id, target_month),
                         ).fetchone()
-                    assert whe_row is not None
-                    whe_id = whe_row["id"]
+                        target_claim_id = draft_claim["id"] if draft_claim is not None else None
+                        init_status = "included_in_claim" if draft_claim is not None else "pending"
+                        corr_key = f"att_late:{ext_pid}"
+                        delta_row = conn.execute(
+                            """
+                            INSERT INTO settlement_delta_record (
+                                id, tenant_id, ward_id, staff_id, staff_ward_id,
+                                original_month, target_month, target_claim_id, original_record_id,
+                                original_record_kind, correction_key, delta_kind,
+                                delta_workload_minutes, delta_performance_minutes,
+                                delta_night_count, delta_amount_cents, reason, status, created_by
+                            )
+                            VALUES (
+                                %s, %s, %s, %s, %s, %s, %s, %s, %s, 'attendance_punch', %s,
+                                'work_hours', %s, %s, %s, 0, %s, %s, %s
+                            )
+                            ON CONFLICT (tenant_id, ward_id, correction_key) DO NOTHING
+                            RETURNING id
+                            """,
+                            (
+                                uuid7(),
+                                principal.tenant_id,
+                                ward_id,
+                                staff_id,
+                                ward_id,
+                                settle_month,
+                                target_month,
+                                target_claim_id,
+                                punch_id,
+                                corr_key,
+                                worked_minutes,
+                                worked_minutes,
+                                1 if is_night_flag else 0,
+                                f"门禁考勤命中已冻结月 {settle_month} 自动顺延至 {target_month}",
+                                init_status,
+                                principal.user_id,
+                            ),
+                        ).fetchone()
+                        if delta_row is None:
+                            delta_row = conn.execute(
+                                "SELECT id FROM settlement_delta_record "
+                                "WHERE tenant_id = %s AND ward_id = %s AND correction_key = %s",
+                                (principal.tenant_id, ward_id, corr_key),
+                            ).fetchone()
+                        assert delta_row is not None
+                        delta_id = delta_row["id"]
 
-                    rec_row = conn.execute(
-                        """
-                        INSERT INTO attendance_punch_record (
-                            id, tenant_id, batch_id, external_punch_id, source_channel,
-                            external_emp_no, staff_code, staff_id, staff_ward_id, ward_id,
-                            gate_device_id, punch_type, shift_code, clock_in_at, clock_out_at,
-                            worked_minutes, is_cross_midnight, attributed_work_date,
-                            settlement_month, payload_sha256, routing_mode,
-                            work_hour_entry_id, created_by
-                        )
-                        VALUES (
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, 'work_hour_entry', %s, %s
-                        )
-                        RETURNING *
-                        """,
-                        (
-                            uuid7(),
-                            principal.tenant_id,
-                            batch_id,
-                            ext_pid,
-                            source_channel,
-                            p["external_emp_no"],
-                            staff["code"],
-                            staff_id,
-                            ward_id,
-                            ward_id,
-                            p["gate_device_id"],
-                            p["punch_type"],
-                            p["shift_code"],
-                            p["clock_in_at"],
-                            p["clock_out_at"],
-                            worked_minutes,
-                            is_cross,
-                            attr_date,
-                            settle_month,
-                            item["punch_sha"],
-                            whe_id,
-                            principal.user_id,
-                        ),
-                    ).fetchone()
-                    assert rec_row is not None
-                    accepted += 1
-                    record_outputs.append(_punch_record_out(rec_row))
+                        rec_row = conn.execute(
+                            """
+                            INSERT INTO attendance_punch_record (
+                                id, tenant_id, batch_id, external_punch_id, source_channel,
+                                external_emp_no, staff_code, staff_id, staff_ward_id, ward_id,
+                                gate_device_id, punch_type, shift_code, clock_in_at, clock_out_at,
+                                worked_minutes, is_cross_midnight, attributed_work_date,
+                                settlement_month, payload_sha256, routing_mode,
+                                settlement_delta_id, created_by
+                            )
+                            VALUES (
+                                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s, %s, 'settled_month_delta', %s, %s
+                            )
+                            RETURNING *
+                            """,
+                            (
+                                punch_id,
+                                principal.tenant_id,
+                                batch_id,
+                                ext_pid,
+                                source_channel,
+                                p["external_emp_no"],
+                                staff["code"],
+                                staff_id,
+                                ward_id,
+                                ward_id,
+                                p["gate_device_id"],
+                                p["punch_type"],
+                                p["shift_code"],
+                                p["clock_in_at"],
+                                p["clock_out_at"],
+                                worked_minutes,
+                                is_cross,
+                                attr_date,
+                                settle_month,
+                                item["punch_sha"],
+                                delta_id,
+                                principal.user_id,
+                            ),
+                        ).fetchone()
+                        assert rec_row is not None
+                        delta_cnt += 1
+                        record_outputs.append(_punch_record_out(rec_row))
+                    else:
+                        # Unsettled month: insert work_hour_entry first, then attendance_punch
+                        idem_key = f"att:{ext_pid}"
+                        whe_row = conn.execute(
+                            """
+                            INSERT INTO work_hour_entry (
+                                id, tenant_id, ward_id, staff_id, staff_ward_id, work_date,
+                                settlement_month, caliber, source_kind, source_entity_id,
+                                source_version, idempotency_key, shift_code,
+                                workload_minutes, performance_minutes, is_night,
+                                night_allowance_eligible, overtime_eligible, perf_eligible,
+                                is_cross_midnight, note, created_by
+                            )
+                            VALUES (
+                                %s, %s, %s, %s, %s, %s, %s, 'actual', 'actual_attendance',
+                                %s, 1, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s
+                            )
+                            ON CONFLICT (tenant_id, ward_id, idempotency_key) DO NOTHING
+                            RETURNING id
+                            """,
+                            (
+                                uuid7(),
+                                principal.tenant_id,
+                                ward_id,
+                                staff_id,
+                                ward_id,
+                                attr_date,
+                                settle_month,
+                                ext_pid,
+                                idem_key,
+                                p["shift_code"],
+                                worked_minutes,
+                                worked_minutes,
+                                is_night_flag,
+                                night_elig,
+                                p["punch_type"] == "overtime",
+                                is_cross,
+                                "门禁实际考勤自动落账"
+                                if source_channel == "gate_api"
+                                else "Excel 临时考勤补录",
+                                principal.user_id,
+                            ),
+                        ).fetchone()
+                        if whe_row is None:
+                            whe_row = conn.execute(
+                                "SELECT id FROM work_hour_entry "
+                                "WHERE tenant_id = %s AND ward_id = %s AND idempotency_key = %s",
+                                (principal.tenant_id, ward_id, idem_key),
+                            ).fetchone()
+                        assert whe_row is not None
+                        whe_id = whe_row["id"]
+
+                        rec_row = conn.execute(
+                            """
+                            INSERT INTO attendance_punch_record (
+                                id, tenant_id, batch_id, external_punch_id, source_channel,
+                                external_emp_no, staff_code, staff_id, staff_ward_id, ward_id,
+                                gate_device_id, punch_type, shift_code, clock_in_at, clock_out_at,
+                                worked_minutes, is_cross_midnight, attributed_work_date,
+                                settlement_month, payload_sha256, routing_mode,
+                                work_hour_entry_id, created_by
+                            )
+                            VALUES (
+                                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s, %s, 'work_hour_entry', %s, %s
+                            )
+                            RETURNING *
+                            """,
+                            (
+                                uuid7(),
+                                principal.tenant_id,
+                                batch_id,
+                                ext_pid,
+                                source_channel,
+                                p["external_emp_no"],
+                                staff["code"],
+                                staff_id,
+                                ward_id,
+                                ward_id,
+                                p["gate_device_id"],
+                                p["punch_type"],
+                                p["shift_code"],
+                                p["clock_in_at"],
+                                p["clock_out_at"],
+                                worked_minutes,
+                                is_cross,
+                                attr_date,
+                                settle_month,
+                                item["punch_sha"],
+                                whe_id,
+                                principal.user_id,
+                            ),
+                        ).fetchone()
+                        assert rec_row is not None
+                        accepted += 1
+                        record_outputs.append(_punch_record_out(rec_row))
         except psycopg.errors.UniqueViolation:
             ex = conn.execute(
                 "SELECT * FROM attendance_punch_record "
@@ -2329,6 +2368,14 @@ def push_performance_batch(
         }
     )
 
+    # P1-16: Serialize concurrent performance pushes per tenant via transaction-scoped
+    # advisory lock and atomically claim performance_push_item rows BEFORE computing totals/payload.
+    conn.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock("
+        "pg_catalog.hashtextextended(%s::text || ':perf_push', 0))",
+        (str(principal.tenant_id),),
+    )
+
     delivery_row, deduplicated = _claim_or_dedup_delivery_batch(
         conn,
         tenant_id=principal.tenant_id,
@@ -2358,27 +2405,77 @@ def push_performance_batch(
         conn, principal.tenant_id, ward_ids, month, caliber
     )
 
-    # Query already-pushed fingerprints for incremental_delta
-    pushed_keys: set[tuple[str, str, str]] = set()
-    if push_mode == "incremental_delta" and candidates:
-        existing_items = conn.execute(
-            "SELECT item_kind, source_record_id, record_fingerprint "
-            "FROM performance_push_item WHERE tenant_id = %s AND settlement_month = %s",
-            (principal.tenant_id, month),
-        ).fetchall()
-        pushed_keys = {
-            (str(r["item_kind"]), str(r["source_record_id"]), str(r["record_fingerprint"]))
-            for r in existing_items
-        }
+    # Create parent batch header inside this transaction so performance_push_item FK is satisfied,
+    # then atomically claim items and finalize exact counts/totals/payload/hash from claimed rows.
+    pb_id = uuid7()
+    conn.execute(
+        """
+        INSERT INTO performance_push_batch (
+            id, tenant_id, delivery_batch_id, batch_key, contract_mode,
+            scope_level, scope_id, campus_id, department_id, ward_id,
+            covered_ward_ids, settlement_month, caliber, push_mode, status, item_count,
+            skipped_already_pushed_count, total_workload_minutes,
+            total_performance_minutes, total_allowance_cents, total_delta_cents,
+            payload_sha256, payload_json, created_by
+        )
+        VALUES (
+            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pushed', 0,
+            0, 0, 0, 0, 0, '', '{}'::jsonb, %s
+        )
+        """,
+        (
+            pb_id,
+            principal.tenant_id,
+            delivery_row["id"],
+            batch_key,
+            contract_mode,
+            scope_level,
+            eff_scope_id,
+            campus_id,
+            department_id,
+            ward_id,
+            sorted(set(ward_ids)),
+            month,
+            caliber,
+            push_mode,
+            principal.user_id,
+        ),
+    )
 
     selected: list[dict[str, Any]] = []
     skipped = 0
     for c in candidates:
-        fp_key = (c["item_kind"], c["source_record_id"], c["record_fingerprint"])
-        if push_mode == "incremental_delta" and fp_key in pushed_keys:
-            skipped += 1
-            continue
-        selected.append(c)
+        claimed_row = conn.execute(
+            """
+            INSERT INTO performance_push_item (
+                id, tenant_id, push_batch_id, ward_id, staff_id, staff_ward_id,
+                settlement_month, item_kind, source_record_id, record_fingerprint, payload_json
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, item_kind, source_record_id, record_fingerprint) DO NOTHING
+            RETURNING id
+            """,
+            (
+                uuid7(),
+                principal.tenant_id,
+                pb_id,
+                c["ward_id"],
+                c["staff_id"],
+                c["staff_ward_id"],
+                month,
+                c["item_kind"],
+                c["source_record_id"],
+                c["record_fingerprint"],
+                Jsonb(c["payload"]),
+            ),
+        ).fetchone()
+        if push_mode == "incremental_delta":
+            if claimed_row is not None:
+                selected.append(c)
+            else:
+                skipped += 1
+        else:
+            selected.append(c)
 
     total_workload = sum(int(c["workload_minutes"]) for c in selected)
     total_perf = sum(int(c["performance_minutes"]) for c in selected)
@@ -2405,40 +2502,26 @@ def push_performance_batch(
     pb_status = (
         "empty_no_delta" if (push_mode == "incremental_delta" and not selected) else "pushed"
     )
-
     covered_ward_ids = sorted(set(ward_ids) | {c["ward_id"] for c in selected})
-    pb_id = uuid7()
+
     pb_row = conn.execute(
         """
-        INSERT INTO performance_push_batch (
-            id, tenant_id, delivery_batch_id, batch_key, contract_mode,
-            scope_level, scope_id, campus_id, department_id, ward_id,
-            covered_ward_ids, settlement_month, caliber, push_mode, status, item_count,
-            skipped_already_pushed_count, total_workload_minutes,
-            total_performance_minutes, total_allowance_cents, total_delta_cents,
-            payload_sha256, payload_json, created_by
-        )
-        VALUES (
-            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            %s, %s, %s, %s, %s, %s, %s, %s
-        )
-        RETURNING *
+        UPDATE performance_push_batch
+           SET covered_ward_ids = %s,
+               status = %s,
+               item_count = %s,
+               skipped_already_pushed_count = %s,
+               total_workload_minutes = %s,
+               total_performance_minutes = %s,
+               total_allowance_cents = %s,
+               total_delta_cents = %s,
+               payload_sha256 = %s,
+               payload_json = %s
+         WHERE id = %s AND tenant_id = %s
+         RETURNING *
         """,
         (
-            pb_id,
-            principal.tenant_id,
-            delivery_row["id"],
-            batch_key,
-            contract_mode,
-            scope_level,
-            eff_scope_id,
-            campus_id,
-            department_id,
-            ward_id,
             covered_ward_ids,
-            month,
-            caliber,
-            push_mode,
             pb_status,
             len(selected),
             skipped,
@@ -2448,35 +2531,11 @@ def push_performance_batch(
             total_delta,
             payload_sha,
             Jsonb(payload_obj),
-            principal.user_id,
+            pb_id,
+            principal.tenant_id,
         ),
     ).fetchone()
     assert pb_row is not None
-
-    for c in selected:
-        conn.execute(
-            """
-            INSERT INTO performance_push_item (
-                id, tenant_id, push_batch_id, ward_id, staff_id, staff_ward_id,
-                settlement_month, item_kind, source_record_id, record_fingerprint, payload_json
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (tenant_id, item_kind, source_record_id, record_fingerprint) DO NOTHING
-            """,
-            (
-                uuid7(),
-                principal.tenant_id,
-                pb_id,
-                c["ward_id"],
-                c["staff_id"],
-                c["staff_ward_id"],
-                month,
-                c["item_kind"],
-                c["source_record_id"],
-                c["record_fingerprint"],
-                Jsonb(c["payload"]),
-            ),
-        )
 
     conn.execute(
         """

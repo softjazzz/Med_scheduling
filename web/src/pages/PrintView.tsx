@@ -8,6 +8,7 @@ import { api } from "../api/client";
 import type { Period, RosterVersion, ShiftType, Staff } from "../api/types";
 import { useSession } from "../context";
 import { dayLabel } from "../labels";
+import { evaluatePrintState } from "../printHelpers";
 import { useLoad } from "../useLoad";
 
 export function PrintView({ wardId, periodId, version }: { wardId?: string; periodId: string; version: number }) {
@@ -22,11 +23,27 @@ export function PrintView({ wardId, periodId, version }: { wardId?: string; peri
   const rosterQ = useLoad(() => get<RosterVersion>(`/periods/${periodId}/rosters/${version}`), [base, periodId, version]);
   const staffQ = useLoad(() => get<Staff[]>("/staff?include_archived=true"), [base]);
   const shiftsQ = useLoad(() => get<ShiftType[]>("/shift-types"), [base]);
-  const ready = ward && periodQ.data && rosterQ.data && staffQ.data && shiftsQ.data;
-  const published = !!ready && periodQ.data!.published_version === version && rosterQ.data!.hard_violations === 0;
+  const { ready, published } = evaluatePrintState({
+    wardId: ward?.id,
+    periodId,
+    version,
+    period: periodQ.data,
+    roster: rosterQ.data,
+    staffLoaded: Boolean(staffQ.data),
+    shiftsLoaded: Boolean(shiftsQ.data),
+    anyLoadingOrStale:
+      periodQ.loading ||
+      rosterQ.loading ||
+      staffQ.loading ||
+      shiftsQ.loading ||
+      periodQ.stale ||
+      rosterQ.stale ||
+      staffQ.stale ||
+      shiftsQ.stale,
+  });
 
   useEffect(() => {
-    if (ready) document.title = `${ward.name} 排班表（${published ? "已发布" : "草案"}）`;
+    if (ready && ward) document.title = `${ward.name} 排班表（${published ? "已发布" : "草案"}）`;
   }, [ready, ward, published]);
 
   if (!ward) return <Result status="403" title="没有这个科室的访问权限" />;

@@ -243,15 +243,17 @@ class Worker:
 
     def _fail(self, job_id: uuid.UUID, tenant_id: uuid.UUID, ward_id: uuid.UUID) -> None:
         with self.db.tx_for_worker(tenant_id, ward_id) as conn:
-            conn.execute(
+            updated = conn.execute(
                 "UPDATE solve_job SET status = 'failed', finished_at = now(), lease_until = NULL, "
-                "error = %s WHERE id = %s AND worker_id = %s AND status = 'running'",
+                "error = %s WHERE id = %s AND worker_id = %s AND status = 'running' RETURNING id",
                 (CRASH_MESSAGE, job_id, self.worker_id),
-            )
-            conn.execute(
-                "DELETE FROM solve_period_lock WHERE owner_kind = 'single' AND owner_job_id = %s",
-                (job_id,),
-            )
+            ).fetchone()
+            if updated is not None:
+                conn.execute(
+                    "DELETE FROM solve_period_lock "
+                    "WHERE owner_kind = 'single' AND owner_job_id = %s",
+                    (job_id,),
+                )
 
     def _load_joint(
         self,
@@ -370,16 +372,18 @@ class Worker:
         with self.db.tx_for_worker_multi(
             tenant_id, ward_ids, department_ids=(department_id,)
         ) as conn:
-            conn.execute(
+            updated = conn.execute(
                 "UPDATE joint_solve_job SET status = 'failed', finished_at = now(), "
                 "lease_until = NULL, error = %s "
-                "WHERE id = %s AND worker_id = %s AND status = 'running'",
+                "WHERE id = %s AND worker_id = %s AND status = 'running' RETURNING id",
                 (CRASH_MESSAGE, job_id, self.worker_id),
-            )
-            conn.execute(
-                "DELETE FROM solve_period_lock WHERE owner_kind = 'joint' AND owner_job_id = %s",
-                (job_id,),
-            )
+            ).fetchone()
+            if updated is not None:
+                conn.execute(
+                    "DELETE FROM solve_period_lock "
+                    "WHERE owner_kind = 'joint' AND owner_job_id = %s",
+                    (job_id,),
+                )
 
 
 def main() -> None:

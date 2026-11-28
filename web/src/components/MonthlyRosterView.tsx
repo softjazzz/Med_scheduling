@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 import { api, download } from "../api/client";
 import type { MonthlyRosterResponse, ShiftType } from "../api/types";
 import { dayLabel } from "../labels";
+import { buildOncallByCell, formatMonthlyCell } from "../printHelpers";
 import { errorText, useLoad } from "../useLoad";
 
 export interface MonthlyRosterViewProps {
@@ -46,6 +47,7 @@ export function MonthlyRosterView({
   }, [data]);
 
   const holidays = useMemo(() => new Set(data?.holidays ?? []), [data]);
+  const oncallByCell = useMemo(() => buildOncallByCell(data?.assignments), [data]);
   const hasDraft = Boolean(data?.has_draft_weeks);
   const canExport = Boolean(data && (!isNurse || data.periods.length > 0));
 
@@ -147,17 +149,21 @@ export function MonthlyRosterView({
                       <tr key={code}>
                         <td className="monthly-sticky-col">{staff?.name ?? code}</td>
                         {(data.cells[code] ?? []).map((shiftCode, idx) => {
-                          const s = shifts.get(shiftCode);
+                          const iso = data.dates[idx] ?? "";
+                          const oc = oncallByCell.get(`${code}|${iso}`) ?? [];
+                          const colorKey = shiftCode || oc[0] || "";
+                          const s = shifts.get(colorKey);
+                          const displayText = formatMonthlyCell(shiftCode, oc, "·");
                           return (
                             <td
-                              key={data.dates[idx]}
+                              key={iso}
                               style={{
-                                background: shiftCode
+                                background: colorKey
                                   ? `color-mix(in srgb, ${s?.color ?? "#e4ebfb"} 22%, white)`
                                   : undefined,
                               }}
                             >
-                              {shiftCode || "·"}
+                              {displayText}
                             </td>
                           );
                         })}

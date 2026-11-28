@@ -7,6 +7,7 @@ import { api } from "../api/client";
 import type { MonthlyRosterResponse, ShiftType } from "../api/types";
 import { useSession } from "../context";
 import { dayLabel } from "../labels";
+import { buildOncallByCell } from "../printHelpers";
 import { useLoad } from "../useLoad";
 
 export function PrintMonthlyView({ wardId, month }: { wardId: string; month: string }) {
@@ -20,8 +21,18 @@ export function PrintMonthlyView({ wardId, month }: { wardId: string; month: str
   );
   const shiftsQ = useLoad(() => get<ShiftType[]>("/shift-types"), [ward?.id]);
 
-  const ready = Boolean(ward && monthlyQ.data && shiftsQ.data);
-  const data = monthlyQ.data;
+  const ready = Boolean(
+    ward &&
+      !monthlyQ.loading &&
+      !shiftsQ.loading &&
+      !monthlyQ.stale &&
+      !shiftsQ.stale &&
+      monthlyQ.data &&
+      shiftsQ.data &&
+      monthlyQ.data.ward_id === ward.id &&
+      monthlyQ.data.month === month,
+  );
+  const data = ready ? monthlyQ.data : undefined;
   const hasViolations = !isNurse && Boolean(data?.periods.some((p) => (p.hard_violations ?? 0) > 0));
   const draft = !isNurse && Boolean(data?.has_draft_weeks || hasViolations);
 
@@ -37,6 +48,7 @@ export function PrintMonthlyView({ wardId, month }: { wardId: string; month: str
   const names = new Map(data.staff.map((s) => [s.code, s.name]));
   const colors = new Map((shiftsQ.data ?? []).map((s) => [s.code, s.color]));
   const holidays = new Set(data.holidays);
+  const oncallByCell = buildOncallByCell(data.assignments);
 
   return (
     <div className="print-view" data-testid="print-monthly-view">
@@ -82,11 +94,26 @@ export function PrintMonthlyView({ wardId, month }: { wardId: string; month: str
               return (
                 <tr key={code}>
                   <td className="print-name">{names.get(code) ?? code}</td>
-                  {(data.cells[code] ?? []).map((v, i) => (
-                    <td key={i} style={{ background: colors.get(v) }}>
-                      {v}
-                    </td>
-                  ))}
+                  {(data.cells[code] ?? []).map((v, i) => {
+                    const iso = data.dates[i] ?? "";
+                    const oc = oncallByCell.get(`${code}|${iso}`) ?? [];
+                    const bg = colors.get(v || oc[0] || "");
+                    return (
+                      <td key={i} style={{ background: bg }}>
+                        {v && oc.length > 0 ? (
+                          <span className="print-dual">
+                            <span className="print-primary">{v}</span>
+                            <span className="print-sep"> + </span>
+                            <span className="print-oncall">{oc.join(" + ")}</span>
+                          </span>
+                        ) : oc.length > 0 ? (
+                          <span className="print-oncall">{oc.join(" + ")}</span>
+                        ) : (
+                          v
+                        )}
+                      </td>
+                    );
+                  })}
                   <td>{sum?.work_days ?? 0}</td>
                   <td>{sum?.nights ?? 0}</td>
                   <td>{(mins / 60).toFixed(1)}</td>

@@ -835,6 +835,7 @@ export interface MonthlyRosterResponse {
   day_sources: Record<string, { period_id: string; version: number; published: boolean; is_draft: boolean }>;
   staff: { code: string; name: string; labels: string[]; pools: string[] }[];
   cells: Cells;
+  display_cells?: Cells;
   assignments: Assignment[];
   staff_summary: Record<string, MonthlyStaffSummaryEntry>;
   day_counts: Record<string, Record<string, number>>;

@@ -217,7 +217,7 @@ class EventCreateIn(BaseModel):
 class EventArriveIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    arrived_at: datetime
+    arrived_at: datetime | None = None
     arrival_note: str | None = Field(default=None, max_length=500)
     expected_version: int | None = Field(default=None, ge=1)
 
@@ -225,7 +225,7 @@ class EventArriveIn(BaseModel):
 class EventHandoverIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    handed_over_at: datetime
+    handed_over_at: datetime | None = None
     handover_note: str | None = Field(default=None, max_length=500)
     expected_version: int = Field(ge=1)
 

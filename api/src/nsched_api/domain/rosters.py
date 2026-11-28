@@ -251,6 +251,8 @@ def resolve_assignments(
     parent_assignments: Sequence[Mapping[str, Any]] | None = None,
     source: str = "manual",
     period_start: date | None = None,
+    preserve_unchanged_parent: bool = False,
+    mutated_slots: set[tuple[str, str, str]] | None = None,
 ) -> list[Assignment]:
     """Validate and enrich client assignments from trusted server templates and org scopes."""
     effective_date = period_start if period_start is not None else (dates[0] if dates else None)
@@ -259,19 +261,30 @@ def resolve_assignments(
     reused = _parent_index(parent_assignments)
     trusted_float_out: dict[tuple[str, str, str, str, str, str], Mapping[str, Any]] = {}
     trusted_ext_support: dict[tuple[str, str, str, str, str], Mapping[str, Any]] = {}
+    unchanged_parent_map: dict[tuple[str, str, str, str, str, str], Mapping[str, Any]] = {}
     for pitem in parent_assignments or ():
-        if pitem.get("source") != "joint_solve":
-            continue
         p_staff = str(pitem["staff"])
         p_date = str(pitem["date"])
         p_slot = str(pitem["slot"])
         p_code = str(pitem["shift_code"])
+        p_scope = pitem.get("service_scope")
+        p_scope_level = (
+            str(p_scope.get("level") or "ward") if isinstance(p_scope, Mapping) else "ward"
+        )
+        p_scope_id = (
+            str(p_scope.get("id") or str(ward_id)) if isinstance(p_scope, Mapping) else str(ward_id)
+        )
+        if preserve_unchanged_parent and not pitem.get("is_external_support"):
+            unchanged_parent_map[(p_staff, p_date, p_slot, p_code, p_scope_level, p_scope_id)] = (
+                pitem
+            )
+        if pitem.get("source") != "joint_solve":
+            continue
         if pitem.get("is_external_support"):
             trusted_ext_support[
                 (p_staff, p_date, p_slot, p_code, str(pitem.get("home_ward_id") or ""))
             ] = pitem
         else:
-            p_scope = pitem.get("service_scope")
             if isinstance(p_scope, Mapping):
                 trusted_float_out[
                     (
@@ -427,8 +440,26 @@ def resolve_assignments(
                 {"path": f"assignments[{idx}].date", "message": f"日期超出周期 {day_iso}"}
             )
             continue
+        preserved_parent_item: Mapping[str, Any] | None = None
+        if (
+            preserve_unchanged_parent
+            and parent_joint_item is None
+            and not is_ext
+            and (mutated_slots is None or (staff, day_iso, slot) not in mutated_slots)
+        ):
+            preserved_parent_item = unchanged_parent_map.get(
+                (
+                    staff,
+                    day_iso,
+                    slot,
+                    code,
+                    str(scope_out.get("level") or "ward"),
+                    str(scope_out.get("id") or str(ward_id)),
+                )
+            )
+
         shift = shift_by_code.get(code)
-        if shift is None and parent_joint_item is None:
+        if shift is None and parent_joint_item is None and preserved_parent_item is None:
             errors.append({"path": f"assignments[{idx}].shift_code", "message": f"未知班种 {code}"})
             continue
 
@@ -475,6 +506,22 @@ def resolve_assignments(
             }
             if parent_joint_item.get("staff_id") is not None:
                 entry_out["staff_id"] = str(parent_joint_item["staff_id"])
+        elif preserved_parent_item is not None:
+            entry_out = {
+                "assignment_id": str(preserved_parent_item.get("assignment_id") or aid),
+                "staff": staff,
+                "date": day_iso,
+                "slot": slot,
+                "shift_code": code,
+                "shift_version": preserved_parent_item.get("shift_version"),
+                "service_scope": scope_out,
+                "segments": _normalize_segments(preserved_parent_item.get("segments")),
+                "paid_minutes": int(preserved_parent_item.get("paid_minutes", 0)),
+                "is_night": bool(preserved_parent_item.get("is_night", False)),
+                "source": str(preserved_parent_item.get("source") or source),
+            }
+            if preserved_parent_item.get("staff_id") is not None:
+                entry_out["staff_id"] = str(preserved_parent_item["staff_id"])
         else:
             assert shift is not None
             entry_out = {

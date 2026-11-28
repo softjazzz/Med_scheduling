@@ -358,6 +358,10 @@ def test_overtime_comp_and_oncall_handover_and_supplement_hooks(
     )
     assert r_pub_oc.status_code == 200, r_pub_oc.text
 
+    from datetime import datetime as _dt
+
+    from nsched_api.domain import oncall as oncall_domain
+
     # Call -> Arrive -> Handover by nurse herself (135 minutes out of 10-hour standby!)
     r_call = client.post(
         "/api/v1/oncall/events",
@@ -373,29 +377,35 @@ def test_overtime_comp_and_oncall_handover_and_supplement_hooks(
     ev_id = r_call.json()["id"]
     ev_ver = r_call.json()["version"]
 
-    r_arr = client.post(
-        f"/api/v1/oncall/events/{ev_id}/arrive",
-        json={"arrived_at": "2026-11-05T21:15:00+08:00", "expected_version": ev_ver},
-        headers=_hdr(n1_token, idem=True),
-    )
-    assert r_arr.status_code == 200, r_arr.text
-    ev_ver = r_arr.json()["version"]
+    orig_now = oncall_domain._now_shanghai
+    try:
+        oncall_domain._now_shanghai = lambda: _dt.fromisoformat("2026-11-05T21:15:00+08:00")
+        r_arr = client.post(
+            f"/api/v1/oncall/events/{ev_id}/arrive",
+            json={"expected_version": ev_ver},
+            headers=_hdr(n1_token, idem=True),
+        )
+        assert r_arr.status_code == 200, r_arr.text
+        ev_ver = r_arr.json()["version"]
 
-    # Before handover, actual oncall work_hour_entry must be 0
-    r_pre = client.get(
-        "/api/v1/hours-payroll/entries",
-        params={"ward_id": ward_id, "month": "2026-11", "caliber": "actual"},
-        headers=_hdr(hn_token),
-    )
-    assert r_pre.json()["entries"] == []
+        # Before handover, actual oncall work_hour_entry must be 0
+        r_pre = client.get(
+            "/api/v1/hours-payroll/entries",
+            params={"ward_id": ward_id, "month": "2026-11", "caliber": "actual"},
+            headers=_hdr(hn_token),
+        )
+        assert r_pre.json()["entries"] == []
 
-    # Nurse self handover -> 21:15 to 23:30 = 135 minutes
-    r_ho = client.post(
-        f"/api/v1/oncall/events/{ev_id}/handover",
-        json={"handed_over_at": "2026-11-05T23:30:00+08:00", "expected_version": ev_ver},
-        headers=_hdr(n1_token, idem=True),
-    )
-    assert r_ho.status_code == 200, r_ho.text
+        # Nurse self handover -> 21:15 to 23:30 = 135 minutes
+        oncall_domain._now_shanghai = lambda: _dt.fromisoformat("2026-11-05T23:30:00+08:00")
+        r_ho = client.post(
+            f"/api/v1/oncall/events/{ev_id}/handover",
+            json={"expected_version": ev_ver},
+            headers=_hdr(n1_token, idem=True),
+        )
+        assert r_ho.status_code == 200, r_ho.text
+    finally:
+        oncall_domain._now_shanghai = orig_now
 
     r_act = client.get(
         "/api/v1/hours-payroll/entries",

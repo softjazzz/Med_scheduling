@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 
@@ -21,8 +21,9 @@ from nsched_api.domain.config import effective_shift_segments, load_shift_types
 from nsched_api.domain.hours_rules import resolve_effective_hours_rules
 from nsched_api.domain.org import verify_scope_in_tenant
 from nsched_api.domain.work_hours import (
-    find_next_unsettled_month,
+    find_and_lock_next_unsettled_month,
     is_month_settled,
+    lock_ward_settlement_month,
     validate_month,
 )
 from nsched_api.errors import ApiError
@@ -559,6 +560,90 @@ def get_night_claim(conn: Conn, principal: Principal, claim_id: uuid.UUID) -> di
     return _load_claim_detail(conn, principal.tenant_id, claim_id)
 
 
+CALIBER_SETTLEMENT_PRIORITY: dict[str, int] = {
+    "actual": 3,
+    "adjusted": 2,
+    "plan": 1,
+}
+SOURCE_KIND_SETTLEMENT_PRIORITY: dict[str, int] = {
+    "actual_attendance": 3,
+    "oncall_actual": 2,
+    "manual_supplement": 1,
+    "approved_adjustment": 1,
+    "published_plan": 0,
+}
+
+
+def _select_deduplicated_night_entries(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    settlement_month: str,
+    cross_midnight_attribution: str,
+) -> list[dict[str, Any]]:
+    """Select eligible night work_hour_entry rows deduplicated per (staff_id, attributed_date).
+
+    P1-12: Preserves all three calibers (plan/adjusted/actual) in ``work_hour_entry`` for
+    reconciliation, while ensuring night allowance billing picks strictly ONE winning row
+    per nurse per night duty (priority: actual > adjusted > plan).
+    """
+    raw_entries = conn.execute(
+        """
+        SELECT e.id, e.staff_id, e.work_date, e.shift_code, e.is_cross_midnight,
+               e.caliber, e.source_kind, e.created_at, s.labels
+          FROM work_hour_entry e
+          JOIN staff s ON s.id = e.staff_id AND s.tenant_id = e.tenant_id
+         WHERE e.tenant_id = %s AND e.ward_id = %s
+           AND e.settlement_month = %s
+           AND NOT e.is_superseded
+           AND e.night_allowance_eligible = true
+         ORDER BY e.work_date ASC, e.staff_id ASC, e.id ASC
+        """,
+        (tenant_id, ward_id, settlement_month),
+    ).fetchall()
+
+    grouped: dict[tuple[uuid.UUID, date], list[dict[str, Any]]] = {}
+    for row in raw_entries:
+        wdate: date = row["work_date"]
+        # Align start-date-keyed cross-midnight entries (published_plan, manual_supplement,
+        # approved_adjustment) with actual_attendance (which stores attributed_work_date)
+        # when cross_midnight_attribution is shift_end_date.
+        if (
+            str(row["source_kind"]) != "actual_attendance"
+            and bool(row["is_cross_midnight"])
+            and cross_midnight_attribution == "shift_end_date"
+        ):
+            dedup_date = wdate + timedelta(days=1)
+        else:
+            dedup_date = wdate
+        grouped.setdefault((row["staff_id"], dedup_date), []).append(dict(row))
+
+    winners: list[dict[str, Any]] = []
+    for key in sorted(grouped, key=lambda k: (k[1], str(k[0]))):
+        candidates = grouped[key]
+        candidates.sort(
+            key=lambda r: (
+                CALIBER_SETTLEMENT_PRIORITY.get(str(r["caliber"]), 0),
+                SOURCE_KIND_SETTLEMENT_PRIORITY.get(str(r["source_kind"]), 0),
+                r["created_at"],
+                str(r["id"]),
+            ),
+            reverse=True,
+        )
+        winner = dict(candidates[0])
+        if not str(winner.get("shift_code") or "").strip():
+            for fallback in candidates[1:]:
+                fb_code = str(fallback.get("shift_code") or "").strip()
+                if fb_code:
+                    winner["shift_code"] = fb_code
+                    break
+        winners.append(winner)
+
+    winners.sort(key=lambda r: (r["work_date"], str(r["staff_id"]), str(r["id"])))
+    return winners
+
+
 def generate_night_claim(
     conn: Conn,
     request: Request,
@@ -569,6 +654,7 @@ def generate_night_claim(
 ) -> dict[str, Any]:
     _require_claim_write(principal, ward_id)
     m = validate_month(settlement_month, "settlement_month")
+    lock_ward_settlement_month(conn, principal.tenant_id, ward_id, m)
 
     existing = conn.execute(
         "SELECT * FROM night_allowance_claim "
@@ -587,6 +673,7 @@ def generate_night_claim(
 
     rules, _, _ = resolve_effective_hours_rules(conn, principal.tenant_id, ward_id)
     ws_enabled = bool(rules.get("winter_summer_enabled", True))
+    cross_attr = str(rules.get("cross_midnight_attribution") or "shift_start_date")
     dept_id, campuses = _ward_org_parents(conn, principal.tenant_id, ward_id)
     shift_by_code = {
         str(s["code"]): s for s in load_shift_types(conn, ward_id, include_archived=True)
@@ -597,19 +684,13 @@ def generate_night_claim(
         (principal.tenant_id,),
     ).fetchall()
 
-    entries = conn.execute(
-        """
-        SELECT e.id, e.staff_id, e.work_date, e.shift_code, e.is_cross_midnight, s.labels
-          FROM work_hour_entry e
-          JOIN staff s ON s.id = e.staff_id AND s.tenant_id = e.tenant_id
-         WHERE e.tenant_id = %s AND e.ward_id = %s
-           AND e.settlement_month = %s
-           AND NOT e.is_superseded
-           AND e.night_allowance_eligible = true
-         ORDER BY e.work_date ASC, e.staff_id ASC, e.id ASC
-        """,
-        (principal.tenant_id, ward_id, m),
-    ).fetchall()
+    entries = _select_deduplicated_night_entries(
+        conn,
+        tenant_id=principal.tenant_id,
+        ward_id=ward_id,
+        settlement_month=m,
+        cross_midnight_attribution=cross_attr,
+    )
 
     computed_items: list[dict[str, Any]] = []
     std_snapshot: dict[str, dict[str, Any]] = {}
@@ -965,8 +1046,8 @@ def reject_night_claim(
     _require_nursing_dept_review(request, principal, claim["ward_id"])
     if claim["status"] == "settled":
         raise ApiError(409, "MONTH_ALREADY_SETTLED", "该月申报单已月结冻结，不可退回")
-    if claim["status"] != "submitted":
-        raise ApiError(409, "CLAIM_INVALID_STATE_TRANSITION", "仅已提交的申报单可退回修改")
+    if claim["status"] not in ("submitted", "approved"):
+        raise ApiError(409, "CLAIM_INVALID_STATE_TRANSITION", "仅已提交或已审核的申报单可退回修改")
     if int(claim["version"]) != expected_version:
         raise ApiError(
             409,
@@ -1020,16 +1101,30 @@ def settle_night_claim(
     *,
     expected_version: int,
 ) -> dict[str, Any]:
-    """Irreversible month-end freeze: STRICTLY settle deltas BEFORE settling the claim."""
+    """Irreversible month-end freeze: STRICTLY lock ward+month, verify completeness,
+    and settle deltas BEFORE settling the claim (P1-14)."""
     require_pc_channel(request)
     _require_not_nurse(principal)
+    meta = conn.execute(
+        "SELECT ward_id, settlement_month FROM night_allowance_claim "
+        "WHERE id = %s AND tenant_id = %s",
+        (claim_id, principal.tenant_id),
+    ).fetchone()
+    if meta is None:
+        raise ApiError(404, "HOURS_PAYROLL_NOT_FOUND", "未找到目标夜班费申报单")
+
+    m = str(meta["settlement_month"]).strip()
+    ward_id = meta["ward_id"]
+    # Acquire unified ward+month advisory lock BEFORE any row locks (matches 0025 triggers)
+    lock_ward_settlement_month(conn, principal.tenant_id, ward_id, m)
+
     claim = conn.execute(
         "SELECT * FROM night_allowance_claim WHERE id = %s AND tenant_id = %s FOR UPDATE",
         (claim_id, principal.tenant_id),
     ).fetchone()
     if claim is None:
         raise ApiError(404, "HOURS_PAYROLL_NOT_FOUND", "未找到目标夜班费申报单")
-    _require_nursing_dept_review(request, principal, claim["ward_id"])
+    _require_nursing_dept_review(request, principal, ward_id)
     if claim["status"] == "settled":
         raise ApiError(409, "MONTH_ALREADY_SETTLED", "该月申报单已完成月结冻结")
     if claim["status"] != "approved":
@@ -1042,11 +1137,71 @@ def settle_night_claim(
             current_version=int(claim["version"]),
         )
 
+    # P1-14(b): Reject silent close if any unattached/pending deltas exist for this ward+month
+    unattached_deltas = conn.execute(
+        """
+        SELECT count(*) AS n
+          FROM settlement_delta_record
+         WHERE tenant_id = %s
+           AND ward_id = %s
+           AND target_month = %s
+           AND status <> 'settled'
+           AND (status = 'pending' OR target_claim_id IS NULL OR target_claim_id <> %s)
+        """,
+        (principal.tenant_id, ward_id, m, claim_id),
+    ).fetchone()
+    if unattached_deltas is not None and int(unattached_deltas["n"]) > 0:
+        raise ApiError(
+            409,
+            "CLAIM_STALE_NEEDS_REGENERATE",
+            "该结算月存在未纳入本申报单的待结算差额，不能直接月结",
+            "请先退回申报单并重新生成以归集全部待结算差额后再月结",
+        )
+
+    # Verify attached delta amount matches claim header total_delta_amount_cents
+    delta_sum_row = conn.execute(
+        "SELECT coalesce(sum(delta_amount_cents), 0) AS s "
+        "FROM settlement_delta_record "
+        "WHERE tenant_id = %s AND ward_id = %s AND target_claim_id = %s",
+        (principal.tenant_id, ward_id, claim_id),
+    ).fetchone()
+    attached_delta_sum = int(delta_sum_row["s"]) if delta_sum_row else 0
+    if attached_delta_sum != int(claim["total_delta_amount_cents"]):
+        raise ApiError(
+            409,
+            "CLAIM_STALE_NEEDS_REGENERATE",
+            "该结算月关联差额合计已变化，请退回并重新生成申报单后再月结",
+        )
+
+    # Verify effective deduplicated night work-hour entries match claim items
+    rules, _, _ = resolve_effective_hours_rules(conn, principal.tenant_id, ward_id)
+    cross_attr = str(rules.get("cross_midnight_attribution") or "shift_start_date")
+    expected_entries = _select_deduplicated_night_entries(
+        conn,
+        tenant_id=principal.tenant_id,
+        ward_id=ward_id,
+        settlement_month=m,
+        cross_midnight_attribution=cross_attr,
+    )
+    expected_ids = {e["id"] for e in expected_entries}
+    claim_item_rows = conn.execute(
+        "SELECT work_hour_entry_id FROM night_allowance_claim_item "
+        "WHERE tenant_id = %s AND claim_id = %s",
+        (principal.tenant_id, claim_id),
+    ).fetchall()
+    claimed_ids = {r["work_hour_entry_id"] for r in claim_item_rows}
+    if expected_ids != claimed_ids:
+        raise ApiError(
+            409,
+            "CLAIM_STALE_NEEDS_REGENERATE",
+            "该结算月存在新增或变更的有效夜班工时记录，请退回并重新生成申报单后再月结",
+        )
+
     # Step 1: Settle associated deltas FIRST (before claim becomes 'settled')
     conn.execute(
         "UPDATE settlement_delta_record SET status = 'settled' "
         "WHERE tenant_id = %s AND ward_id = %s AND target_claim_id = %s AND status <> 'settled'",
-        (principal.tenant_id, claim["ward_id"], claim_id),
+        (principal.tenant_id, ward_id, claim_id),
     )
 
     # Step 2: Transition claim to immutable 'settled' terminal state
@@ -1063,11 +1218,10 @@ def settle_night_claim(
         (principal.user_id, claim_id, principal.tenant_id),
     )
 
-    m = str(claim["settlement_month"]).strip()
     _notify_claim_submitter(
         conn,
         tenant_id=principal.tenant_id,
-        ward_id=claim["ward_id"],
+        ward_id=ward_id,
         claim_id=claim_id,
         recipient_user_id=claim["submitted_by"],
         event_type="night_claim_settled",
@@ -1078,7 +1232,7 @@ def settle_night_claim(
     audit.record(
         conn,
         request,
-        WardScope(principal, claim["ward_id"]),
+        WardScope(principal, ward_id),
         "hours_payroll.night_claim.settle",
         "night_allowance_claim",
         str(claim_id),
@@ -1122,6 +1276,66 @@ def _fetch_delta_enriched(conn: Conn, tenant_id: uuid.UUID, delta_id: uuid.UUID)
     return _delta_out(row)
 
 
+def _verify_original_record_exists(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    staff_id: uuid.UUID,
+    original_month: str,
+    original_record_kind: str,
+    original_record_id: uuid.UUID,
+) -> None:
+    """P1-15(a): Verify original_record_id exists in its source table and belongs to the
+    exact (tenant_id, ward_id, staff_id, original_month)."""
+    found: dict[str, Any] | None = None
+    if original_record_kind == "work_hour_entry":
+        found = conn.execute(
+            "SELECT 1 FROM work_hour_entry "
+            "WHERE id = %s AND tenant_id = %s AND ward_id = %s "
+            "AND staff_id = %s AND settlement_month = %s",
+            (original_record_id, tenant_id, ward_id, staff_id, original_month),
+        ).fetchone()
+    elif original_record_kind in ("night_allowance_item", "night_allowance_claim_item"):
+        found = conn.execute(
+            "SELECT 1 FROM night_allowance_claim_item "
+            "WHERE id = %s AND tenant_id = %s AND ward_id = %s "
+            "AND staff_id = %s AND settlement_month = %s",
+            (original_record_id, tenant_id, ward_id, staff_id, original_month),
+        ).fetchone()
+    elif original_record_kind == "oncall_event":
+        found = conn.execute(
+            "SELECT 1 FROM oncall_event "
+            "WHERE id = %s AND tenant_id = %s "
+            "AND (staff_ward_id = %s OR ward_id = %s) "
+            "AND staff_id = %s AND to_char(duty_date, 'YYYY-MM') = %s",
+            (original_record_id, tenant_id, ward_id, ward_id, staff_id, original_month),
+        ).fetchone()
+    elif original_record_kind == "change_request":
+        found = conn.execute(
+            "SELECT 1 FROM schedule_change_request "
+            "WHERE id = %s AND tenant_id = %s AND ward_id = %s "
+            "AND (requester_staff_id = %s OR target_staff_id = %s) "
+            "AND to_char(target_date, 'YYYY-MM') = %s",
+            (original_record_id, tenant_id, ward_id, staff_id, staff_id, original_month),
+        ).fetchone()
+    elif original_record_kind == "attendance_punch":
+        found = conn.execute(
+            "SELECT 1 FROM attendance_punch_record "
+            "WHERE id = %s AND tenant_id = %s AND ward_id = %s "
+            "AND staff_id = %s AND settlement_month = %s",
+            (original_record_id, tenant_id, ward_id, staff_id, original_month),
+        ).fetchone()
+
+    if found is None:
+        raise ApiError(
+            422,
+            "INVALID_ORIGINAL_RECORD",
+            "原始凭据记录不存在，或与病区、人员、原始结算月不匹配",
+            f"kind={original_record_kind}, id={original_record_id}, month={original_month}",
+        )
+
+
 def create_settled_month_correction(
     conn: Conn,
     request: Request,
@@ -1148,6 +1362,7 @@ def create_settled_month_correction(
     """
     _require_claim_write(principal, ward_id)
     orig_m = validate_month(original_month, "original_month")
+    lock_ward_settlement_month(conn, principal.tenant_id, ward_id, orig_m)
 
     if not is_month_settled(conn, principal.tenant_id, ward_id, orig_m):
         raise ApiError(
@@ -1162,6 +1377,16 @@ def create_settled_month_correction(
     ).fetchone()
     if staff_row is None:
         raise ApiError(404, "HOURS_PAYROLL_NOT_FOUND", "未找到目标病区人员")
+
+    _verify_original_record_exists(
+        conn,
+        tenant_id=principal.tenant_id,
+        ward_id=ward_id,
+        staff_id=staff_id,
+        original_month=orig_m,
+        original_record_kind=original_record_kind,
+        original_record_id=original_record_id,
+    )
 
     eff_key = (
         correction_key.strip()
@@ -1182,7 +1407,7 @@ def create_settled_month_correction(
         }
     )
 
-    target_month = find_next_unsettled_month(conn, principal.tenant_id, ward_id, orig_m)
+    target_month = find_and_lock_next_unsettled_month(conn, principal.tenant_id, ward_id, orig_m)
     delta_id = uuid7()
 
     # Check if target_month already has a mutable draft/rejected claim to attach to

@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0024", version == [{"version_num": "0024"}])
+        self.check("upgraded_to_0025", version == [{"version_num": "0025"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0024"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0025"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -437,6 +437,21 @@ class Rehearsal:
         maintained = self.root / "after-maintenance.dump"
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
+
+        db = "rehearsal_down_0025"
+        self.restore(maintained, db)
+        down_0025_ok = (
+            self.downgrade(db, "0024")
+            and self.rows(db, "SELECT version_num FROM alembic_version")
+            == [{"version_num": "0024"}]
+            and not self.rows(
+                db,
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'comp_leave_ledger' "
+                "AND column_name = 'remaining_minutes'",
+            )
+        )
+        self.check("downgrade_0025_to_0024_lossless", down_0025_ok)
 
         db = "rehearsal_down_0024"
         self.restore(maintained, db)

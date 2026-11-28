@@ -338,10 +338,8 @@ export function MobilePortal() {
   const handleMobileOncallArrive = async (ev: OncallEvent) => {
     setBusy(true);
     try {
-      const calledMs = new Date(ev.called_at).getTime();
-      const targetMs = Math.max(Date.now(), Number.isNaN(calledMs) ? Date.now() : calledMs + 15 * 60_000);
       await api.post<OncallEvent>(`/oncall/events/${ev.id}/arrive`, {
-        arrived_at: new Date(targetMs).toISOString(),
+        arrived_at: null,
         arrival_note: "移动端签到到岗",
         expected_version: ev.version,
       });
@@ -357,10 +355,8 @@ export function MobilePortal() {
   const handleMobileOncallHandover = async (ev: OncallEvent) => {
     setBusy(true);
     try {
-      const arrivedMs = new Date(ev.arrived_at ?? ev.called_at).getTime();
-      const targetMs = Math.max(Date.now(), Number.isNaN(arrivedMs) ? Date.now() : arrivedMs + 45 * 60_000);
       const updated = await api.post<OncallEvent>(`/oncall/events/${ev.id}/handover`, {
-        handed_over_at: new Date(targetMs).toISOString(),
+        handed_over_at: null,
         handover_note: "移动端完成交接",
         expected_version: ev.version,
       });

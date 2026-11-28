@@ -13,7 +13,7 @@ from fastapi import Request
 from psycopg.types.json import Jsonb
 
 from nsched_api import audit
-from nsched_api.auth import Principal, TenantScope, WardScope
+from nsched_api.auth import NON_PC_CHANNELS, Principal, TenantScope, WardScope
 from nsched_api.db import Conn, trusted
 from nsched_api.domain.config import NON_INDEPENDENT_LABELS
 from nsched_api.domain.notifications import dispatch_oncall_bcc
@@ -1650,13 +1650,37 @@ def _require_event_operator(
     require_oncall_manage(principal, row["tier"], row["scope_level"], row["scope_id"])
 
 
+def _now_shanghai() -> datetime:
+    """Return current server wall-clock time in Asia/Shanghai (overridable in unit tests)."""
+    return datetime.now(SHANGHAI)
+
+
+def _resolve_event_timestamp(
+    request: Request,
+    principal: Principal,
+    client_ts: datetime | None,
+) -> tuple[datetime, bool]:
+    """Resolve authoritative arrive/handover timestamp (P1-11).
+
+    - When ``client_ts`` is omitted, OR when a nurse operates (real-time self check-in/handover),
+      OR on any non-PC/mobile channel, always enforce server real-time ``now()`` (backfilled=False).
+    - Only authorized managers explicitly backfilling on PC channel may supply a custom timestamp,
+      which is recorded in audit logs with ``backfilled=True``.
+    """
+    channel = (request.headers.get("X-Client-Channel") or "").strip().lower()
+    is_mobile_channel = channel in NON_PC_CHANNELS
+    if client_ts is None or principal.is_nurse or is_mobile_channel:
+        return _now_shanghai(), False
+    return _to_shanghai(client_ts), True
+
+
 def arrive_event(
     conn: Conn,
     request: Request,
     principal: Principal,
     event_id: uuid.UUID,
     *,
-    arrived_at: datetime,
+    arrived_at: datetime | None = None,
     arrival_note: str | None = None,
     expected_version: int | None = None,
 ) -> dict[str, Any]:
@@ -1696,7 +1720,7 @@ def arrive_event(
             current_version=int(row["version"]),
         )
 
-    arrived_ts = _to_shanghai(arrived_at)
+    arrived_ts, backfilled = _resolve_event_timestamp(request, principal, arrived_at)
     if arrived_ts < row["called_at"]:
         raise ApiError(422, "VALIDATION_FAILED", "到岗时间不能早于呼叫时间")
 
@@ -1759,7 +1783,12 @@ def arrive_event(
         "oncall.event.arrive",
         "oncall_event",
         str(event_id),
-        {"duty_date": row["duty_date"].isoformat(), "version": int(row["version"]) + 1},
+        {
+            "duty_date": row["duty_date"].isoformat(),
+            "arrived_at": arrived_ts.isoformat(),
+            "backfilled": backfilled,
+            "version": int(row["version"]) + 1,
+        },
     )
 
     enriched = _fetch_event_enriched(conn, event_id)
@@ -1773,7 +1802,7 @@ def handover_event(
     principal: Principal,
     event_id: uuid.UUID,
     *,
-    handed_over_at: datetime,
+    handed_over_at: datetime | None = None,
     handover_note: str | None = None,
     expected_version: int,
 ) -> dict[str, Any]:
@@ -1810,7 +1839,7 @@ def handover_event(
             current_version=int(row["version"]),
         )
 
-    handover_ts = _to_shanghai(handed_over_at)
+    handover_ts, backfilled = _resolve_event_timestamp(request, principal, handed_over_at)
     arrived_ts = row["arrived_at"].astimezone(SHANGHAI)
     if handover_ts < arrived_ts:
         raise ApiError(422, "VALIDATION_FAILED", "交接时间不能早于到岗时间")
@@ -1876,7 +1905,9 @@ def handover_event(
         str(event_id),
         {
             "duty_date": row["duty_date"].isoformat(),
+            "handed_over_at": handover_ts.isoformat(),
             "actual_on_duty_minutes": actual_minutes,
+            "backfilled": backfilled,
             "version": int(row["version"]) + 1,
         },
     )

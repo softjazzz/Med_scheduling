@@ -91,14 +91,14 @@ def _seed_isolation_world(owner: psycopg.Connection, client) -> dict:
         },
     ).json()
     assert (
-        nurse1.post(
+        dh_a.post(
             f"/oncall/events/{ev_a['id']}/arrive",
             {"arrived_at": "2026-12-15T00:15:00+08:00", "expected_version": 1},
         ).status_code
         == 200
     )
     assert (
-        nurse1.post(
+        dh_a.post(
             f"/oncall/events/{ev_a['id']}/handover",
             {
                 "handed_over_at": "2026-12-15T02:30:00+08:00",

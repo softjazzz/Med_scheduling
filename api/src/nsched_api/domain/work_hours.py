@@ -58,11 +58,36 @@ def is_month_settled(conn: Conn, tenant_id: uuid.UUID, ward_id: uuid.UUID, month
     return row is not None
 
 
+def lock_ward_settlement_month(
+    conn: Conn, tenant_id: uuid.UUID, ward_id: uuid.UUID, settlement_month: str
+) -> None:
+    """Acquire shared ward+month advisory transaction lock (matches 0025 triggers & functions)."""
+    m = settlement_month.strip()
+    conn.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock("
+        "pg_catalog.hashtextextended(%s::text || ':' || %s::text || ':' || %s, 0))",
+        (str(tenant_id), str(ward_id), m),
+    )
+
+
 def find_next_unsettled_month(
     conn: Conn, tenant_id: uuid.UUID, ward_id: uuid.UUID, original_month: str
 ) -> str:
     cand = next_month_str(original_month)
     for _ in range(36):
+        if not is_month_settled(conn, tenant_id, ward_id, cand):
+            return cand
+        cand = next_month_str(cand)
+    raise ApiError(409, "MONTH_ALREADY_SETTLED", "后续 36 个自然月均已结算，无法顺延入账")
+
+
+def find_and_lock_next_unsettled_month(
+    conn: Conn, tenant_id: uuid.UUID, ward_id: uuid.UUID, original_month: str
+) -> str:
+    """Find the first unsettled month > original_month while holding its ward+month lock."""
+    cand = next_month_str(original_month)
+    for _ in range(36):
+        lock_ward_settlement_month(conn, tenant_id, ward_id, cand)
         if not is_month_settled(conn, tenant_id, ward_id, cand):
             return cand
         cand = next_month_str(cand)
@@ -254,6 +279,14 @@ def sync_published_period_hours(
         "AND source_version < %s AND NOT is_superseded",
         (tenant_id, ward_id, str(period_id), int(pub_ver)),
     ).fetchall()
+    months_to_lock: set[str] = {str(r["settlement_month"]).strip() for r in old_months}
+    for d in dates:
+        months_to_lock.add(d.strftime("%Y-%m"))
+    if dates:
+        months_to_lock.add((dates[-1] + timedelta(days=1)).strftime("%Y-%m"))
+    for m_lock in sorted(months_to_lock):
+        lock_ward_settlement_month(conn, tenant_id, ward_id, m_lock)
+
     for row_m in old_months:
         m_str = str(row_m["settlement_month"]).strip()
         if not _is_settled(m_str):
@@ -442,6 +475,7 @@ def record_overtime_comp_hours(
         performance_minutes = delta_minutes
 
     s_month = target_date.strftime("%Y-%m")
+    lock_ward_settlement_month(conn, tenant_id, ward_id, s_month)
     if not is_month_settled(conn, tenant_id, ward_id, s_month):
         idem_key = f"adj:cr:{req_id}"
         res = conn.execute(
@@ -486,20 +520,28 @@ def record_overtime_comp_hours(
         }
 
     # Month is settled -> route to settlement_delta_record in next unsettled month
-    target_month = find_next_unsettled_month(conn, tenant_id, ward_id, s_month)
+    target_month = find_and_lock_next_unsettled_month(conn, tenant_id, ward_id, s_month)
+    draft_claim = conn.execute(
+        "SELECT id FROM night_allowance_claim "
+        "WHERE tenant_id = %s AND ward_id = %s AND settlement_month = %s "
+        "AND status IN ('draft', 'rejected') FOR UPDATE",
+        (tenant_id, ward_id, target_month),
+    ).fetchone()
+    target_claim_id = draft_claim["id"] if draft_claim is not None else None
+    init_status = "included_in_claim" if draft_claim is not None else "pending"
     correction_key = f"overtime_comp_late:{req_id}"
     res = conn.execute(
         """
         INSERT INTO settlement_delta_record (
             id, tenant_id, ward_id, staff_id, staff_ward_id, original_month, target_month,
-            original_record_id, original_record_kind, correction_key, delta_kind,
+            target_claim_id, original_record_id, original_record_kind, correction_key, delta_kind,
             delta_workload_minutes, delta_performance_minutes, delta_night_count,
             delta_amount_cents, reason, status, created_by
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s,
-            %s, 'change_request', %s, 'work_hours',
+            %s, %s, 'change_request', %s, 'work_hours',
             %s, %s, 0,
-            0, %s, 'pending', %s
+            0, %s, %s, %s
         )
         ON CONFLICT (tenant_id, ward_id, correction_key) DO NOTHING
         RETURNING id
@@ -512,11 +554,13 @@ def record_overtime_comp_hours(
             ward_id,
             s_month,
             target_month,
+            target_claim_id,
             req_id,
             correction_key,
             workload_minutes,
             performance_minutes,
             f"加减班申请({comp_mode})补审自动顺延差额",
+            init_status,
             actor_user_id,
         ),
     ).fetchone()
@@ -556,6 +600,7 @@ def sync_ward_month_oncall_hours(
     existing_entries = sum(1 for r in results if r.get("action") == "existing_entry")
     created_deltas = sum(1 for r in results if r.get("action") == "created_delta")
     existing_deltas = sum(1 for r in results if r.get("action") == "existing_delta")
+    no_op_count = sum(1 for r in results if r.get("action") == "no_op")
     audit.record(
         conn,
         request,
@@ -568,6 +613,7 @@ def sync_ward_month_oncall_hours(
             "handed_over_events": len(events),
             "created_entries": created_entries,
             "created_deltas": created_deltas,
+            "no_op_count": no_op_count,
         },
     )
     return {
@@ -578,6 +624,7 @@ def sync_ward_month_oncall_hours(
         "existing_entries": existing_entries,
         "created_deltas": created_deltas,
         "existing_deltas": existing_deltas,
+        "no_op_count": no_op_count,
     }
 
 
@@ -628,6 +675,7 @@ def create_supplement_or_actual_entry(
     attr_date = _attributed_work_date(work_date, is_cross_midnight, cross_attr)
     s_month = attr_date.strftime("%Y-%m")
 
+    lock_ward_settlement_month(conn, principal.tenant_id, ward_id, s_month)
     if is_month_settled(conn, principal.tenant_id, ward_id, s_month):
         raise ApiError(
             409,
@@ -958,14 +1006,16 @@ def accrue_comp_leave(
         """
         INSERT INTO comp_leave_ledger (
             id, tenant_id, ward_id, staff_id, staff_ward_id, settlement_month,
-            entry_type, comp_mode, delta_minutes, delta_days, standard_day_minutes_snapshot,
-            source_work_hour_entry_id, source_change_request_id, expires_at,
-            calc_trace, idempotency_key, note, created_by
+            entry_type, comp_mode, delta_minutes, remaining_minutes, delta_days,
+            standard_day_minutes_snapshot, source_work_hour_entry_id,
+            source_change_request_id, expires_at, calc_trace, idempotency_key,
+            note, created_by
         ) VALUES (
             %s, %s, %s, %s, %s, %s,
             'accrual', %s, %s, %s, %s,
-            %s, %s, %s,
-            %s, %s, %s, %s
+            %s, %s,
+            %s, %s, %s, %s,
+            %s, %s
         )
         ON CONFLICT (tenant_id, ward_id, idempotency_key) DO NOTHING
         RETURNING *
@@ -978,6 +1028,7 @@ def accrue_comp_leave(
             ward_id,
             m,
             mode,
+            calc.granted_minutes,
             calc.granted_minutes,
             calc.granted_days,
             std_day,
@@ -1090,20 +1141,49 @@ def redeem_comp_leave(
             f"当前可用 {current_bal} 分钟，申请核销 {redeem_minutes} 分钟",
         )
 
+    # P1-15(b): Consume accrual batches FIFO using remaining_minutes (skipping already-expired 0s)
+    accrual_batches = conn.execute(
+        """
+        SELECT id, remaining_minutes
+          FROM comp_leave_ledger
+         WHERE tenant_id = %s AND ward_id = %s AND staff_id = %s
+           AND entry_type = 'accrual' AND coalesce(remaining_minutes, 0) > 0
+         ORDER BY (expires_at IS NULL) ASC, expires_at ASC, created_at ASC, id ASC
+         FOR UPDATE
+        """,
+        (principal.tenant_id, ward_id, staff_id),
+    ).fetchall()
+    rem_to_consume = redeem_minutes
+    allocated_batches: list[dict[str, Any]] = []
+    for batch in accrual_batches:
+        if rem_to_consume <= 0:
+            break
+        avail = int(batch["remaining_minutes"])
+        take = min(avail, rem_to_consume)
+        conn.execute(
+            "UPDATE comp_leave_ledger SET remaining_minutes = remaining_minutes - %s "
+            "WHERE id = %s AND tenant_id = %s",
+            (take, batch["id"], principal.tenant_id),
+        )
+        allocated_batches.append({"accrual_id": str(batch["id"]), "minutes": take})
+        rem_to_consume -= take
+
     delta_min = -redeem_minutes
     delta_days = -minutes_to_days(redeem_minutes, std_day)
     row = conn.execute(
         """
         INSERT INTO comp_leave_ledger (
             id, tenant_id, ward_id, staff_id, staff_ward_id, settlement_month,
-            entry_type, comp_mode, delta_minutes, delta_days, standard_day_minutes_snapshot,
-            source_work_hour_entry_id, source_change_request_id, expires_at,
-            calc_trace, idempotency_key, note, created_by
+            entry_type, comp_mode, delta_minutes, remaining_minutes, delta_days,
+            standard_day_minutes_snapshot, source_work_hour_entry_id,
+            source_change_request_id, expires_at, calc_trace, idempotency_key,
+            note, created_by
         ) VALUES (
             %s, %s, %s, %s, %s, %s,
-            'redeem', %s, %s, %s, %s,
-            %s, %s, NULL,
-            %s, %s, %s, %s
+            'redeem', %s, %s, NULL, %s,
+            %s, %s,
+            %s, NULL, %s, %s,
+            %s, %s
         )
         RETURNING *
         """,
@@ -1120,7 +1200,13 @@ def redeem_comp_leave(
             std_day,
             source_work_hour_entry_id,
             source_change_request_id,
-            Jsonb({"action": "redeem", "balance_before": current_bal}),
+            Jsonb(
+                {
+                    "action": "redeem",
+                    "balance_before": current_bal,
+                    "allocated_accruals": allocated_batches,
+                }
+            ),
             idem,
             note.strip(),
             principal.user_id,
@@ -1173,7 +1259,8 @@ def expire_comp_leave(
         r["staff_id"]
         for r in conn.execute(
             trusted(
-                f"SELECT DISTINCT staff_id FROM comp_leave_ledger WHERE {' AND '.join(clauses)}"
+                f"SELECT DISTINCT staff_id FROM comp_leave_ledger WHERE {' AND '.join(clauses)} "
+                "ORDER BY staff_id ASC"
             ),
             tuple(params),
         ).fetchall()
@@ -1185,90 +1272,82 @@ def expire_comp_leave(
 
     for sid in staff_ids:
         _lock_staff_comp(conn, sid)
-        rows = conn.execute(
-            "SELECT * FROM comp_leave_ledger "
-            "WHERE tenant_id = %s AND ward_id = %s AND staff_id = %s "
-            "ORDER BY created_at ASC, id ASC",
-            (principal.tenant_id, ward_id, sid),
+        # P1-15(b): Expire strictly from per-batch remaining_minutes so expired batches are
+        # zeroed out and never absorb later redemptions or double-expire new batches below zero.
+        expirable_accruals = conn.execute(
+            """
+            SELECT *
+              FROM comp_leave_ledger
+             WHERE tenant_id = %s AND ward_id = %s AND staff_id = %s
+               AND entry_type = 'accrual'
+               AND expires_at IS NOT NULL
+               AND expires_at <= %s
+               AND coalesce(remaining_minutes, 0) > 0
+             ORDER BY expires_at ASC, created_at ASC, id ASC
+             FOR UPDATE
+            """,
+            (principal.tenant_id, ward_id, sid, as_of_date),
         ).fetchall()
 
-        already_expired_keys = {
-            str(r["idempotency_key"]) for r in rows if r["entry_type"] == "expire"
-        }
-        total_redeemed = sum(-int(r["delta_minutes"]) for r in rows if r["entry_type"] == "redeem")
-        accruals = sorted(
-            [r for r in rows if r["entry_type"] == "accrual"],
-            key=lambda r: (
-                r["expires_at"] is None,
-                r["expires_at"] or date.max,
-                r["created_at"],
-                str(r["id"]),
-            ),
-        )
-
-        # Allocate redemptions FIFO against accruals
-        rem_redeem = total_redeemed
-        for acc in accruals:
+        for acc in expirable_accruals:
             acc_min = int(acc["delta_minutes"])
-            used = min(acc_min, rem_redeem)
-            rem_redeem -= used
-            unconsumed = acc_min - used
-            exp_date: date | None = acc["expires_at"]
+            unconsumed = int(acc["remaining_minutes"])
+            used = acc_min - unconsumed
+            exp_date: date = acc["expires_at"]
             exp_key = f"expire:{acc['id']}"
-            if (
-                exp_date is not None
-                and exp_date <= as_of_date
-                and unconsumed > 0
-                and exp_key not in already_expired_keys
-            ):
-                delta_min = -unconsumed
-                delta_days = -minutes_to_days(unconsumed, int(acc["standard_day_minutes_snapshot"]))
-                ins = conn.execute(
-                    """
-                    INSERT INTO comp_leave_ledger (
-                        id, tenant_id, ward_id, staff_id, staff_ward_id, settlement_month,
-                        entry_type, comp_mode, delta_minutes, delta_days,
-                        standard_day_minutes_snapshot, source_work_hour_entry_id, expires_at,
-                        calc_trace, idempotency_key, note, created_by
-                    ) VALUES (
-                        %s, %s, %s, %s, %s, %s,
-                        'expire', %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s, %s, %s
-                    )
-                    ON CONFLICT (tenant_id, ward_id, idempotency_key) DO NOTHING
-                    RETURNING *
-                    """,
-                    (
-                        uuid7(),
-                        principal.tenant_id,
-                        ward_id,
-                        sid,
-                        ward_id,
-                        s_month,
-                        mode,
-                        delta_min,
-                        delta_days,
-                        std_day,
-                        acc["source_work_hour_entry_id"],
-                        exp_date,
-                        Jsonb(
-                            {
-                                "expired_accrual_id": str(acc["id"]),
-                                "expires_at": exp_date.isoformat(),
-                                "as_of_date": as_of_date.isoformat(),
-                                "original_minutes": acc_min,
-                                "consumed_before_expiry": used,
-                            }
-                        ),
-                        exp_key,
-                        f"调休超期自动扣减（到期日 {exp_date.isoformat()}）",
-                        principal.user_id,
+            delta_min = -unconsumed
+            delta_days = -minutes_to_days(unconsumed, int(acc["standard_day_minutes_snapshot"]))
+            ins = conn.execute(
+                """
+                INSERT INTO comp_leave_ledger (
+                    id, tenant_id, ward_id, staff_id, staff_ward_id, settlement_month,
+                    entry_type, comp_mode, delta_minutes, remaining_minutes, delta_days,
+                    standard_day_minutes_snapshot, source_work_hour_entry_id, expires_at,
+                    calc_trace, idempotency_key, note, created_by
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s,
+                    'expire', %s, %s, NULL, %s,
+                    %s, %s, %s,
+                    %s, %s, %s, %s
+                )
+                ON CONFLICT (tenant_id, ward_id, idempotency_key) DO NOTHING
+                RETURNING *
+                """,
+                (
+                    uuid7(),
+                    principal.tenant_id,
+                    ward_id,
+                    sid,
+                    ward_id,
+                    s_month,
+                    mode,
+                    delta_min,
+                    delta_days,
+                    std_day,
+                    acc["source_work_hour_entry_id"],
+                    exp_date,
+                    Jsonb(
+                        {
+                            "expired_accrual_id": str(acc["id"]),
+                            "expires_at": exp_date.isoformat(),
+                            "as_of_date": as_of_date.isoformat(),
+                            "original_minutes": acc_min,
+                            "consumed_before_expiry": used,
+                        }
                     ),
-                ).fetchone()
-                if ins is not None:
-                    expired_entries.append(_ledger_out(ins))
-                    total_expired_minutes += unconsumed
+                    exp_key,
+                    f"调休超期自动扣减（到期日 {exp_date.isoformat()}）",
+                    principal.user_id,
+                ),
+            ).fetchone()
+            conn.execute(
+                "UPDATE comp_leave_ledger SET remaining_minutes = 0 "
+                "WHERE id = %s AND tenant_id = %s",
+                (acc["id"], principal.tenant_id),
+            )
+            if ins is not None:
+                expired_entries.append(_ledger_out(ins))
+                total_expired_minutes += unconsumed
 
     audit.record(
         conn,

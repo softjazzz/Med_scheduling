@@ -9,42 +9,22 @@ from typing import Any
 
 import psycopg
 from fastapi import Request
-from psycopg.types.json import Jsonb
 
 from nsched_api import audit
 from nsched_api.auth import WardScope, require_pc_channel
 from nsched_api.db import Conn
-from nsched_api.domain.approvals import invalidate_dependent_week_approvals
 from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.notifications import dispatch_open_shift_bcc
-from nsched_api.domain.org import ward_topology, writable_ward_departments
-from nsched_api.domain.publishing import (
-    changes_between,
-    changes_between_assignments,
-    check_publishable,
-)
+from nsched_api.domain.publishing import publish_roster_mutation
 from nsched_api.domain.rosters import (
     VALID_SLOTS,
-    cells_to_roster,
-    has_non_primary_or_multi,
-    insert_version,
     load_version,
-    move_head,
     period_dates,
-    project_primary_cells,
-    resolve_assignments,
     version_assignments,
 )
-from nsched_api.domain.snapshot import build
 from nsched_api.domain.wards import lock_config
-from nsched_api.domain.week_dependency import (
-    raise_if_week1_dependency_stale,
-    resolve_prev_week_dependency,
-)
-from nsched_api.domain.workbench import validation
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
-from nsched_api.jobs import store_input, validated
 from nsched_api.routes.periods import ensure_planned, load_period
 
 OPEN_SHIFT_COLUMNS = (
@@ -458,130 +438,26 @@ def approve_open_shift(
         }
     )
 
-    topology = ward_topology(conn, scope.ward_id)
-    ward_depts = writable_ward_departments(conn, scope.principal)
-    resolved_assignments = resolve_assignments(
-        next_raw,
-        ward_id=scope.ward_id,
+    new_version, _, _ = publish_roster_mutation(
+        conn,
+        request,
+        scope,
+        period=period,
+        base_row=base_row,
+        base_assignments=base_assignments,
+        raw_next_assignments=next_raw,
+        affected_slots=[{"staff": claimant_code, "date": day_iso, "slot": slot}],
         dates=dates,
         staff_codes=staff_codes,
         shift_by_code=shift_by_code,
-        principal=scope.principal,
-        topology=topology,
-        ward_departments=ward_depts,
-        parent_assignments=base_assignments,
-        source="manual",
-        period_start=period["start_date"],
-    )
-    candidate_cells = project_primary_cells(
-        resolved_assignments, dates, staff_codes=sorted(set(base_row["cells"]) | staff_codes)
-    )
-
-    try:
-        check_publishable(
-            conn, scope.ward_id, period, candidate_cells, assignments=resolved_assignments
-        )
-    except ApiError as exc:
-        if exc.code == "PUBLISH_BLOCKED":
-            raise ApiError(
-                422,
-                "OPEN_SHIFT_RULE_VIOLATION",
-                "认领该开放班会违反排班硬规则，审批已拦截",
-                exc.detail,
-                errors=exc.errors,
-            ) from exc
-        raise
-
-    raise_if_week1_dependency_stale(conn, scope.ward_id, base_row, None)
-
-    snap = build(conn, scope.ward_id, period)
-    problem = validated(snap, "请先修正配置")
-    input_row = store_input(
-        conn,
-        tenant_id=scope.tenant_id,
-        ward_id=scope.ward_id,
-        period_id=period_id,
-        snap=snap,
-        detail="请先修正配置",
-    )
-    checked = validation(
-        problem,
-        cells_to_roster(candidate_cells, period["start_date"]),
-        assignments=resolved_assignments,
-        ward_id=scope.ward_id,
-        conn=conn,
-    )
-    dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
-    sources = {s: dict(d) for s, d in (base_row.get("cell_sources") or {}).items()}
-    if slot == "primary":
-        sources.setdefault(claimant_code, {})[day_iso] = "manual"
-
-    new_version = insert_version(
-        conn,
-        tenant_id=scope.tenant_id,
-        ward_id=scope.ward_id,
-        period_id=period_id,
-        source="manual",
-        cells=candidate_cells,
-        input_row=input_row,
-        hard_violations=checked["hard_violations"],
-        parent_version=auth_version,
-        cell_sources=sources,
-        locks=base_row["locks"],
-        created_by=scope.principal.user_id,
+        version_source="manual",
+        was_published=was_published,
+        auth_version=auth_version,
         note=note or os_row["note"],
-        change_authorization={
-            "base_version": auth_version,
-            "assignments": [{"staff": claimant_code, "date": day_iso, "slot": slot}],
-        },
-        assignments=resolved_assignments,
-        has_multi_assignments=has_non_primary_or_multi(resolved_assignments),
-        depends_on_period_id=dep.period_id if dep is not None else None,
-        depends_on_version=dep.version if dep is not None else None,
-        depends_on_published_version=dep.published_version if dep is not None else None,
-        depends_on_fingerprint=dep.fingerprint if dep is not None else None,
+        rule_violation_code="OPEN_SHIFT_RULE_VIOLATION",
+        rule_violation_message="认领该开放班会违反排班硬规则，审批已拦截",
+        invalidation_reason="open_shift_applied",
     )
-    assert move_head(conn, period_id, int(period["roster_version"]), new_version)
-
-    if was_published:
-        if base_row.get("assignments") is not None:
-            changes = changes_between_assignments(base_assignments, resolved_assignments)
-        else:
-            changes = changes_between(period["start_date"], base_row["cells"], candidate_cells)
-        notify = sorted({c["staff"] for c in changes})
-        conn.execute(
-            """
-            INSERT INTO roster_publication
-                (id, tenant_id, ward_id, period_id, version, kind, previous_version,
-                 changes, notify, note, published_by)
-            VALUES (%s, %s, %s, %s, %s, 'change', %s, %s, %s, %s, %s)
-            """,
-            (
-                uuid7(),
-                scope.tenant_id,
-                scope.ward_id,
-                period_id,
-                new_version,
-                auth_version,
-                Jsonb(changes),
-                notify,
-                note or os_row["note"],
-                scope.principal.user_id,
-            ),
-        )
-        conn.execute(
-            "UPDATE schedule_period SET published_version = %s WHERE id = %s",
-            (new_version, period_id),
-        )
-        invalidate_dependent_week_approvals(
-            conn,
-            tenant_id=scope.tenant_id,
-            ward_id=scope.ward_id,
-            week1_period_id=period_id,
-            new_published_version=new_version,
-            request=request,
-            scope=scope,
-        )
 
     if auto_close:
         conn.execute(

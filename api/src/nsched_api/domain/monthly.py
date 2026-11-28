@@ -18,6 +18,7 @@ from openpyxl.utils import get_column_letter
 from nsched_api.db import Conn
 from nsched_api.domain.approvals import derive_workflow_status
 from nsched_api.domain.rosters import (
+    SLOT_ORDER,
     period_dates,
     segments_scheduled_minutes,
     version_assignments,
@@ -258,6 +259,12 @@ def build_monthly_roster(
                 continue
             item_iso = str(item["date"])
             if item_iso in claimed_here:
+                sc_item = str(item["staff"])
+                if sc_item not in cells:
+                    cells[sc_item] = [""] * len(dates)
+                    if sc_item not in staff_set:
+                        staff_set.add(sc_item)
+                        staff_codes.append(sc_item)
                 clipped_assignments.append(_nurse_assignment_out(item) if is_nurse else dict(item))
 
         if is_nurse:
@@ -303,6 +310,32 @@ def build_monthly_roster(
                     "week1_dependency_stale": False if dep_chk is None else dep_chk.stale,
                 }
             )
+
+    staff_codes.sort()
+
+    # Build combined display_cells (primary + on-call assignments) for P1-18
+    oncall_by_cell: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    for item in clipped_assignments:
+        if item.get("slot") == "primary":
+            continue
+        key = (str(item["staff"]), str(item["date"]))
+        oncall_by_cell.setdefault(key, []).append(
+            (SLOT_ORDER.get(str(item.get("slot") or ""), 99), str(item["shift_code"]))
+        )
+    display_cells: dict[str, list[str]] = {}
+    for sc in staff_codes:
+        row_display: list[str] = []
+        row_primary = cells.get(sc) or [""] * len(dates)
+        for idx, iso in enumerate(date_isos):
+            primary_code = row_primary[idx] if idx < len(row_primary) else ""
+            oc_list = [code for _, code in sorted(oncall_by_cell.get((sc, iso), []))]
+            if primary_code and oc_list:
+                row_display.append(f"{primary_code} + {' + '.join(oc_list)}")
+            elif oc_list:
+                row_display.append(" + ".join(oc_list))
+            else:
+                row_display.append(primary_code)
+        display_cells[sc] = row_display
 
     # Server-side monthly staff_summary & day_counts
     staff_summary: dict[str, dict[str, Any]] = {}
@@ -379,6 +412,7 @@ def build_monthly_roster(
         "day_sources": day_sources,
         "staff": staff_out,
         "cells": cells,
+        "display_cells": display_cells,
         "assignments": clipped_assignments,
         "staff_summary": staff_summary,
         "day_counts": day_counts,
@@ -415,20 +449,45 @@ def export_monthly_workbook(monthly: Mapping[str, Any], *, is_nurse: bool) -> tu
     header = ["姓名", "代号"] + [f"{d.month}/{d.day} {WEEKDAYS[d.weekday()]}" for d in dates]
     ws_grid.append(header)
     weekend_fill = PatternFill("solid", fgColor="FFF7E6")
+    date_isos = [str(d) for d in monthly["dates"]]
+    oncall_by_cell: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    for item in monthly.get("assignments") or ():
+        if item.get("slot") == "primary":
+            continue
+        key = (str(item["staff"]), str(item["date"]))
+        oncall_by_cell.setdefault(key, []).append(
+            (SLOT_ORDER.get(str(item.get("slot") or ""), 99), str(item["shift_code"]))
+        )
+
     for col, d in enumerate(dates, start=3):
         cell = ws_grid.cell(row=2, column=col)
         cell.font = Font(bold=True, color="C00000" if d in holidays else "000000")
         if d.weekday() >= 5 or d in holidays:
             cell.fill = weekend_fill
-        ws_grid.column_dimensions[get_column_letter(col)].width = 7
+        ws_grid.column_dimensions[get_column_letter(col)].width = 11 if oncall_by_cell else 7
 
     for sc in sorted(cells):
-        ws_grid.append([names.get(sc, sc), sc, *cells[sc]])
+        primary_row = cells[sc]
+        rendered_row: list[str] = []
+        color_codes: list[str] = []
+        for idx, primary_code in enumerate(primary_row):
+            iso = date_isos[idx] if idx < len(date_isos) else ""
+            oc_list = [code for _, code in sorted(oncall_by_cell.get((sc, iso), []))]
+            if primary_code and oc_list:
+                rendered_row.append(f"{primary_code} + {' + '.join(oc_list)}")
+                color_codes.append(primary_code)
+            elif oc_list:
+                rendered_row.append(" + ".join(oc_list))
+                color_codes.append(oc_list[0])
+            else:
+                rendered_row.append(primary_code)
+                color_codes.append(primary_code)
+        ws_grid.append([names.get(sc, sc), sc, *rendered_row])
         row_idx = ws_grid.max_row
-        for col, code in enumerate(cells[sc], start=3):
+        for col, color_code in enumerate(color_codes, start=3):
             cell = ws_grid.cell(row=row_idx, column=col)
             cell.alignment = Alignment(horizontal="center")
-            color = shift_colors.get(code)
+            color = shift_colors.get(color_code)
             if color:
                 cell.fill = PatternFill("solid", fgColor=color.lstrip("#").upper())
 

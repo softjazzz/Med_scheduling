@@ -294,7 +294,11 @@ class DeltaCorrectionIn(BaseModel):
     original_month: str = Field(min_length=7, max_length=7)
     original_record_id: uuid.UUID
     original_record_kind: Literal[
-        "work_hour_entry", "night_allowance_item", "oncall_event", "change_request"
+        "work_hour_entry",
+        "night_allowance_item",
+        "oncall_event",
+        "change_request",
+        "attendance_punch",
     ]
     delta_kind: Literal["hours_and_allowance", "night_allowance", "work_hours", "comp_leave"]
     delta_workload_minutes: int = 0

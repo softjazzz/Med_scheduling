@@ -7,12 +7,15 @@ and BCC notifications.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 import psycopg
+import pytest
 from conftest import Api, assert_problem
 from wardkit import OFF, A, N
 
 from nsched_api import admin
+from nsched_api.domain import oncall as oncall_domain
 
 
 def _seed_events_world(owner: psycopg.Connection, client) -> dict:
@@ -119,7 +122,9 @@ def _seed_events_world(owner: psycopg.Connection, client) -> dict:
     }
 
 
-def test_t3_cross_midnight_lifecycle_idempotency_and_bcc(owner: psycopg.Connection, client) -> None:
+def test_t3_cross_midnight_lifecycle_idempotency_and_bcc(
+    owner: psycopg.Connection, client, monkeypatch: pytest.MonkeyPatch
+) -> None:
     env = _seed_events_world(owner, client)
     dh_a: Api = env["dh_a"]
     nurse1: Api = env["nurse1"]
@@ -181,10 +186,12 @@ def test_t3_cross_midnight_lifecycle_idempotency_and_bcc(owner: psycopg.Connecti
         "ONCALL_INVALID_STATE_TRANSITION",
     )
 
-    # 4. Nurse arrives with idempotency key K1 -> 200
+    # 4. Nurse arrives with idempotency key K1 -> 200 (server real-time clock at 00:15)
+    monkeypatch.setattr(
+        oncall_domain, "_now_shanghai", lambda: datetime.fromisoformat("2026-12-15T00:15:00+08:00")
+    )
     k1 = f"arrive-{uuid.uuid4()}"
     arrive_body = {
-        "arrived_at": "2026-12-15T00:15:00+08:00",
         "arrival_note": "已到达心内抢救室",
         "expected_version": 1,
     }
@@ -219,10 +226,12 @@ def test_t3_cross_midnight_lifecycle_idempotency_and_bcc(owner: psycopg.Connecti
     )
 
     # 5. Handover at 02:30 -> duty_date still 2026-12-14, actual_on_duty_minutes == 135 (not 600!)
+    monkeypatch.setattr(
+        oncall_domain, "_now_shanghai", lambda: datetime.fromisoformat("2026-12-15T02:30:00+08:00")
+    )
     r_ho = nurse1.post(
         f"/oncall/events/{ev_id}/handover",
         {
-            "handed_over_at": "2026-12-15T02:30:00+08:00",
             "handover_note": "抢救结束交接完毕",
             "expected_version": 2,
         },
@@ -268,7 +277,7 @@ def test_t3_cross_midnight_lifecycle_idempotency_and_bcc(owner: psycopg.Connecti
 
 
 def test_t3_duty_conflicts_dual_oncall_and_published_primary_shift(
-    owner: psycopg.Connection, client
+    owner: psycopg.Connection, client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = _seed_events_world(owner, client)
     w1 = env["w1"]
@@ -287,10 +296,13 @@ def test_t3_duty_conflicts_dual_oncall_and_published_primary_shift(
             "call_reason": "二值呼叫",
         },
     ).json()
+    monkeypatch.setattr(
+        oncall_domain, "_now_shanghai", lambda: datetime.fromisoformat("2026-12-14T22:20:00+08:00")
+    )
     assert (
         nurse1.post(
             f"/oncall/events/{e1['id']}/arrive",
-            {"arrived_at": "2026-12-14T22:20:00+08:00", "expected_version": 1},
+            {"expected_version": 1},
         ).status_code
         == 200
     )
@@ -309,10 +321,13 @@ def test_t3_duty_conflicts_dual_oncall_and_published_primary_shift(
     assert prob1["conflict"]["conflict_event_id"] == e1["id"]
 
     # After E1 handover at 23:00, calling E2 at 23:10 succeeds!
+    monkeypatch.setattr(
+        oncall_domain, "_now_shanghai", lambda: datetime.fromisoformat("2026-12-14T23:00:00+08:00")
+    )
     assert (
         nurse1.post(
             f"/oncall/events/{e1['id']}/handover",
-            {"handed_over_at": "2026-12-14T23:00:00+08:00", "expected_version": 2},
+            {"expected_version": 2},
         ).status_code
         == 200
     )
