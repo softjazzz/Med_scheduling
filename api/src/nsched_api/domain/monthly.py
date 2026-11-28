@@ -17,6 +17,7 @@ from openpyxl.utils import get_column_letter
 
 from nsched_api.db import Conn
 from nsched_api.domain.approvals import derive_workflow_status
+from nsched_api.domain.excel_safe import append_safe_row, set_safe_cell
 from nsched_api.domain.rosters import (
     SLOT_ORDER,
     period_dates,
@@ -443,11 +444,11 @@ def export_monthly_workbook(monthly: Mapping[str, Any], *, is_nurse: bool) -> tu
     assert ws_grid is not None
     ws_grid.title = "月度排班表（草案）" if draft else "月度排班表"
     status = "草案，含未发布周或违规" if draft else "已发布"
-    ws_grid["A1"] = f"{ward_name} {month} 月度排班表（{status}）"
+    set_safe_cell(ws_grid, "A1", f"{ward_name} {month} 月度排班表（{status}）")
     ws_grid["A1"].font = Font(bold=True, size=14, color="C00000" if draft else "000000")
 
     header = ["姓名", "代号"] + [f"{d.month}/{d.day} {WEEKDAYS[d.weekday()]}" for d in dates]
-    ws_grid.append(header)
+    append_safe_row(ws_grid, header)
     weekend_fill = PatternFill("solid", fgColor="FFF7E6")
     date_isos = [str(d) for d in monthly["dates"]]
     oncall_by_cell: dict[tuple[str, str], list[tuple[int, str]]] = {}
@@ -482,7 +483,7 @@ def export_monthly_workbook(monthly: Mapping[str, Any], *, is_nurse: bool) -> tu
             else:
                 rendered_row.append(primary_code)
                 color_codes.append(primary_code)
-        ws_grid.append([names.get(sc, sc), sc, *rendered_row])
+        append_safe_row(ws_grid, [names.get(sc, sc), sc, *rendered_row])
         row_idx = ws_grid.max_row
         for col, color_code in enumerate(color_codes, start=3):
             cell = ws_grid.cell(row=row_idx, column=col)
@@ -501,7 +502,8 @@ def export_monthly_workbook(monthly: Mapping[str, Any], *, is_nurse: bool) -> tu
     )
     minutes_header = "排班工时(分钟)" if is_nurse else "计薪工时(分钟)"
     minutes_key = "scheduled_minutes" if is_nurse else "paid_minutes"
-    ws_sum.append(
+    append_safe_row(
+        ws_sum,
         [
             "姓名",
             "代号",
@@ -512,7 +514,7 @@ def export_monthly_workbook(monthly: Mapping[str, Any], *, is_nurse: bool) -> tu
             "周末上班",
             "节假日上班",
             *all_shift_codes,
-        ]
+        ],
     )
     for col in range(1, 9 + len(all_shift_codes)):
         ws_sum.cell(row=1, column=col).font = Font(bold=True)
@@ -520,7 +522,8 @@ def export_monthly_workbook(monthly: Mapping[str, Any], *, is_nurse: bool) -> tu
     for sc in sorted(staff_summary):
         entry = staff_summary[sc]
         sc_counts = entry.get("shift_counts") or {}
-        ws_sum.append(
+        append_safe_row(
+            ws_sum,
             [
                 names.get(sc, sc),
                 sc,
@@ -531,7 +534,7 @@ def export_monthly_workbook(monthly: Mapping[str, Any], *, is_nurse: bool) -> tu
                 int(entry["weekends"]),
                 int(entry["holidays"]),
                 *[int(sc_counts.get(code, 0)) for code in all_shift_codes],
-            ]
+            ],
         )
     ws_sum.column_dimensions["A"].width = 14
     ws_sum.freeze_panes = "C2"

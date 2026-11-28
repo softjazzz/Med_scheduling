@@ -27,7 +27,13 @@ from datetime import date, datetime, timedelta
 from ortools.sat.python import cp_model
 
 from nsched_engine.index import ProblemIndex, matches_external_night, shift_bounds
-from nsched_engine.problem.models import DateSelector, RuleInstance, Segment, StaffSelector
+from nsched_engine.problem.models import (
+    DateSelector,
+    RuleInstance,
+    Segment,
+    ShiftSelector,
+    StaffSelector,
+)
 from nsched_engine.problem.validate import ValidatedProblem
 from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import (
@@ -134,6 +140,7 @@ class ModelBuilder:
         self.staff_ids = tuple(s.id for s in problem.staff)
         self.codes = tuple(s.code for s in problem.shift_types if s.slot == "primary")
         self.oncall_codes = tuple(s.code for s in problem.shift_types if s.slot != "primary")
+        self.active_oncall_codes = self._active_oncall_codes()
         self.n = len(self.index.dates)
         self.offset = self.index.offset
         self.base_model_counts = ModelCounts(0, 0, 0, 0)
@@ -247,6 +254,37 @@ class ModelBuilder:
         return sum(parts) if parts else None
 
     # -- variables and structural rules -------------------------------------------------------
+
+    def _active_oncall_codes(self) -> tuple[str, ...]:
+        """On-call shift codes actually demanded by locks or positive/explicit rules.
+
+        Catalog standby/on-call shifts not referenced by any lock or positive rule must
+        not get free zero-cost CP-SAT variables, otherwise the solver can hallucinate
+        unrequested standby shifts on normal single-shift wards.
+        """
+        if not self.oncall_codes:
+            return ()
+        oncall_set = set(self.oncall_codes)
+        active: set[str] = {
+            oc.shift_code for oc in self.problem.model.oncall_fixed if oc.shift_code in oncall_set
+        }
+        for rule in self.rules:
+            params = self.problem.params[rule.id]
+            if isinstance(params, EligibilityParams) and params.mode == "deny":
+                continue
+            if isinstance(params, TransitionForbid):
+                continue
+            if isinstance(params, PairingParams) and params.mode == "apart":
+                continue
+            if isinstance(params, PreferenceParams) and params.kind == "avoid":
+                continue
+            for _name, sel in params.selectors():
+                if not isinstance(sel, ShiftSelector):
+                    continue
+                if sel.codes is None and sel.tags_any is None and sel.sites is None:
+                    continue
+                active.update(resolve_shifts(sel, self.problem) & oncall_set)
+        return tuple(c for c in self.oncall_codes if c in active)
 
     def _create_variables(self) -> None:
         fixed = {(f.staff_id, f.date): f.shift_code for f in self.problem.fixed}

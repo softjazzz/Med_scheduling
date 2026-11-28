@@ -27,7 +27,7 @@ import {
   Typography,
 } from "antd";
 import type { Dayjs } from "dayjs";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api/client";
 import type {
@@ -106,44 +106,81 @@ export function MobilePortal() {
   );
   const shiftsQ = useLoad(() => api.get<ShiftType[]>(`${base}/shift-types`), [base]);
 
-  const period =
-    periodsQ.data?.find((p) => p.id === session.periodId) ?? periodsQ.data?.[0] ?? null;
+  const period = periodsQ.stale
+    ? null
+    : (periodsQ.data?.find((p) => p.id === session.periodId) ?? periodsQ.data?.[0] ?? null);
+  const periodId = period?.id ?? null;
+
+  // P2-03: Per-loader request sequence guards prevent stale slow responses from overwriting
+  // newer period/ward/scope selections.
+  const rosterSeqRef = useRef(0);
+  const actionsSeqRef = useRef(0);
+  const inboxSeqRef = useRef(0);
+  const oncallSeqRef = useRef(0);
+  const hoursSeqRef = useRef(0);
+
+  // Immediately clear stale period-scoped data & edit controls on ward/period switch
+  useEffect(() => {
+    rosterSeqRef.current += 1;
+    actionsSeqRef.current += 1;
+    setRosterData(null);
+    setOpenShifts([]);
+    setRequests([]);
+    setSelectedDate(undefined);
+    setDraftStaff(undefined);
+    setDraftDate(undefined);
+    setDraftShift(undefined);
+    wishForm.resetFields(["range", "shift_codes"]);
+  }, [session.ward.id, periodId, wishForm]);
 
   const loadMobileRoster = useCallback(async () => {
-    if (!period) {
+    const seq = ++rosterSeqRef.current;
+    if (!periodId) {
       setRosterData(null);
+      setRosterLoading(false);
       return;
     }
     setRosterLoading(true);
     try {
       const data = await api.get<MobileRosterResponse>(
-        `/mobile/wards/${session.ward.id}/periods/${period.id}/roster`,
+        `/mobile/wards/${session.ward.id}/periods/${periodId}/roster`,
       );
+      if (seq !== rosterSeqRef.current) return;
       setRosterData(data);
     } catch (err) {
+      if (seq !== rosterSeqRef.current) return;
       message.error(errorText(err));
     } finally {
-      setRosterLoading(false);
+      if (seq === rosterSeqRef.current) setRosterLoading(false);
     }
-  }, [session.ward.id, period, message]);
+  }, [session.ward.id, periodId, message]);
 
   const loadActionsData = useCallback(async () => {
-    if (!period) return;
+    const seq = ++actionsSeqRef.current;
+    if (!periodId) {
+      setOpenShifts([]);
+      setRequests([]);
+      return;
+    }
     try {
       const [os, reqs] = await Promise.all([
-        api.get<OpenShift[]>(`${base}/periods/${period.id}/open-shifts`),
-        api.get<PeriodRequest[]>(`${base}/periods/${period.id}/requests`),
+        api.get<OpenShift[]>(`${base}/periods/${periodId}/open-shifts`),
+        api.get<PeriodRequest[]>(`${base}/periods/${periodId}/requests`),
       ]);
+      if (seq !== actionsSeqRef.current) return;
       setOpenShifts(os);
       setRequests(reqs);
     } catch {
+      if (seq !== actionsSeqRef.current) return;
       // Ignore transient errors
     }
-  }, [base, period]);
+  }, [base, periodId]);
 
   const loadInbox = useCallback(async () => {
+    const seq = ++inboxSeqRef.current;
     try {
       const data = await api.get<BccNotificationsResponse>("/notifications?limit=50");
+      if (seq !== inboxSeqRef.current) return;
       setInbox(data);
     } catch {
       // Ignore transient errors
@@ -151,12 +188,14 @@ export function MobilePortal() {
   }, []);
 
   const loadMyOncallEvents = useCallback(async () => {
+    const seq = ++oncallSeqRef.current;
     if (!isNurse || !myStaffId) {
       setMyOncallEvents([]);
       return;
     }
     try {
       const rows = await api.get<OncallEvent[]>("/oncall/events?mine_only=true");
+      if (seq !== oncallSeqRef.current) return;
       setMyOncallEvents(rows);
     } catch {
       // Ignore transient errors
@@ -164,6 +203,7 @@ export function MobilePortal() {
   }, [isNurse, myStaffId]);
 
   const loadMyHoursSummary = useCallback(async () => {
+    const seq = ++hoursSeqRef.current;
     if (!isNurse || !myStaffId) {
       setMyHoursSummary(null);
       return;
@@ -172,6 +212,7 @@ export function MobilePortal() {
       const m = period?.start_date?.slice(0, 7);
       const q = m ? `?month=${encodeURIComponent(m)}` : "";
       const data = await api.get<MyHoursCompSummaryResponse>(`/hours-payroll/my-summary${q}`);
+      if (seq !== hoursSeqRef.current) return;
       setMyHoursSummary(data);
     } catch {
       // Ignore transient errors
@@ -198,10 +239,12 @@ export function MobilePortal() {
     return list.filter((x) => x.date === selectedDate);
   }, [rosterData, selectedDate]);
 
-  const myActiveWishCount = useMemo(() => {
-    if (!isNurse || !myStaffId) return 0;
-    return requests.filter((r) => r.kind === "wish" && !r.withdrawn && r.staff_id === myStaffId).length;
+  const myActiveWishes = useMemo(() => {
+    if (!isNurse || !myStaffId) return [];
+    return requests.filter((r) => r.kind === "wish" && !r.withdrawn && r.staff_id === myStaffId);
   }, [isNurse, myStaffId, requests]);
+
+  const myActiveWishCount = myActiveWishes.length;
 
   const handleBind = async (v: BindValues) => {
     setBusy(true);
@@ -235,6 +278,22 @@ export function MobilePortal() {
       });
       message.success("意愿已提交");
       wishForm.resetFields(["range", "shift_codes"]);
+      await loadActionsData();
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleWithdrawWish = async (item: PeriodRequest) => {
+    if (!period) return;
+    setBusy(true);
+    try {
+      await api.post(`${base}/periods/${period.id}/requests/${item.id}/withdraw`, {
+        expected_version: item.version,
+      });
+      message.success("意愿已撤回");
       await loadActionsData();
     } catch (err) {
       message.error(errorText(err));
@@ -717,14 +776,19 @@ export function MobilePortal() {
               <Card
                 size="small"
                 title={
-                  <Space>
+                  <Space size={6} wrap>
                     <span>提交意愿</span>
-                    <Tag color={myActiveWishCount >= 5 ? "red" : "blue"}>
+                    <Tag
+                      color={myActiveWishCount >= 5 ? "red" : "blue"}
+                      data-testid="mobile-wish-quota"
+                    >
                       已用 {myActiveWishCount}/5 条
                     </Tag>
+                    {period.preference_locked && <Tag color="orange">已过截止时间</Tag>}
                   </Space>
                 }
                 className="mb"
+                data-testid="mobile-wish-card"
               >
                 <Form
                   form={wishForm}
@@ -763,10 +827,72 @@ export function MobilePortal() {
                       />
                     </Form.Item>
                   )}
-                  <Button type="primary" htmlType="submit" block loading={busy}>
+                  <Button
+                    type="primary"
+                    htmlType="submit"
+                    block
+                    loading={busy}
+                    disabled={Boolean(period.preference_locked)}
+                    data-testid="mobile-wish-submit"
+                  >
                     提交意愿
                   </Button>
                 </Form>
+
+                <div style={{ marginTop: 12 }} data-testid="mobile-my-wishes">
+                  <Typography.Text strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
+                    我已提交的意愿（{myActiveWishes.length}）
+                  </Typography.Text>
+                  {myActiveWishes.length === 0 ? (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      本周期暂未提交意愿
+                    </Typography.Text>
+                  ) : (
+                    <List
+                      size="small"
+                      dataSource={myActiveWishes}
+                      renderItem={(item: PeriodRequest) => {
+                        const targetText =
+                          item.wish_target === "shifts"
+                            ? item.shift_codes.join("、")
+                            : item.wish_target === "rest"
+                              ? "休息"
+                              : "上班";
+                        const dateText =
+                          item.start_date === item.end_date
+                            ? item.start_date
+                            : `${item.start_date} 至 ${item.end_date}`;
+                        return (
+                          <List.Item
+                            style={{ padding: "6px 0", gap: 8 }}
+                            data-testid="mobile-wish-item"
+                            actions={[
+                              <Button
+                                key="withdraw"
+                                size="small"
+                                danger
+                                loading={busy}
+                                disabled={Boolean(period.preference_locked)}
+                                onClick={() => void handleWithdrawWish(item)}
+                                data-testid="mobile-wish-withdraw-btn"
+                              >
+                                撤回
+                              </Button>,
+                            ]}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 13, fontWeight: 500 }}>{dateText}</div>
+                              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                {item.wish_mode === "avoid" ? "不希望" : "希望"}
+                                {targetText}
+                              </Typography.Text>
+                            </div>
+                          </List.Item>
+                        );
+                      }}
+                    />
+                  )}
+                </div>
               </Card>
             )}
 

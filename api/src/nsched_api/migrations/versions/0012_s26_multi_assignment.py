@@ -24,9 +24,42 @@ def downgrade() -> None:
     op.execute("""
         LOCK TABLE roster_version IN ACCESS EXCLUSIVE MODE;
         DO $$ BEGIN
-            IF EXISTS (SELECT 1 FROM roster_version WHERE has_multi_assignments) THEN
+            IF EXISTS (
+                SELECT 1
+                  FROM roster_version rv
+                 WHERE rv.has_multi_assignments
+                    OR (
+                        rv.assignments IS NOT NULL
+                        AND jsonb_typeof(rv.assignments) = 'array'
+                        AND EXISTS (
+                            SELECT 1
+                              FROM jsonb_array_elements(rv.assignments) AS a
+                             WHERE coalesce(a->>'slot', 'primary') <> 'primary'
+                                OR coalesce((a->>'is_external_support')::boolean, false)
+                                OR (
+                                    a ? 'service_scope'
+                                    AND coalesce(a->'service_scope'->>'level', 'ward') <> 'ward'
+                                )
+                                OR (
+                                    coalesce(a->>'assignment_id', '') <> ''
+                                    AND (a->>'assignment_id') NOT LIKE 'legacy:%'
+                                    AND (a->>'assignment_id') NOT LIKE 'legacy\\_%' ESCAPE '\\'
+                                )
+                        )
+                    )
+                    OR (
+                        rv.locks IS NOT NULL
+                        AND jsonb_typeof(rv.locks) = 'array'
+                        AND EXISTS (
+                            SELECT 1
+                              FROM jsonb_array_elements(rv.locks) AS l
+                             WHERE coalesce(l->>'assignment_id', '') <> ''
+                        )
+                    )
+            ) THEN
                 RAISE EXCEPTION
-                    'Multi-assignment rosters exist; restore a compatible backup instead';
+                    'Cannot downgrade 0012->0011: multi-assignment or persistent '
+                    'native assignment_id records exist; restore a compatible backup instead';
             END IF;
         END $$;
         ALTER TABLE roster_version

@@ -600,6 +600,47 @@ def validate_cells(
             assert body.cells is not None
             _check_cells(body.cells, len(dates))
             cells = body.cells
+            if base_row is not None and base_row.get("assignments"):
+                base_assignments = list(base_row["assignments"])
+                if cells == base_row["cells"]:
+                    resolved = base_assignments
+                else:
+                    ward_id_str = str(scope.ward_id)
+                    preserved_external = [
+                        item for item in base_assignments if bool(item.get("is_external_support"))
+                    ]
+                    preserved_non_ward_scope = {
+                        (str(item["staff"]), str(item["date"]), str(item["shift_code"])): item[
+                            "service_scope"
+                        ]
+                        for item in base_assignments
+                        if item.get("slot") == "primary"
+                        and not bool(item.get("is_external_support"))
+                        and isinstance(item.get("service_scope"), dict)
+                        and (
+                            item["service_scope"].get("level") != "ward"
+                            or str(item["service_scope"].get("id") or "") != ward_id_str
+                        )
+                    }
+                    if preserved_external or preserved_non_ward_scope:
+                        shift_by_code = {
+                            s["code"]: s for s in load_shift_types(conn, scope.ward_id)
+                        }
+                        projected = assignments_from_cells(
+                            cells,
+                            dates,
+                            scope.ward_id,
+                            shift_by_code,
+                            parent_assignments=base_assignments,
+                            period_start=period["start_date"],
+                        )
+                        for item in projected:
+                            scope_override = preserved_non_ward_scope.get(
+                                (str(item["staff"]), str(item["date"]), str(item["shift_code"]))
+                            )
+                            if scope_override is not None:
+                                item["service_scope"] = scope_override
+                        resolved = [*projected, *preserved_external]
         problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
         return validation(
             problem,

@@ -13,6 +13,7 @@ import { runBrowserAcceptance } from "./browser-fixture.mjs";
 
 async function signInWithToken(page, baseUrl, token, hash = "#/requests") {
   const normalized = hash.startsWith("#") ? hash : `#${hash}`;
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
   await page.evaluate(
     ([t, h]) => {
       sessionStorage.setItem("nsched.token", t);
@@ -428,6 +429,38 @@ export async function verifyS35RequestsMobileH5(args) {
     nurseMobileOverflow <= 0,
     `S35 AC-08: nurse #/mobile 390x844 has 0px horizontal overflow (${nurseMobileOverflow}px)`,
   );
+
+  // P2-03: Controlled slow-response race test on MobilePortal — switching rapidly from P1 (slow)
+  // to P2 (fast, unpublished) must never allow the late-arriving P1 response to overwrite P2.
+  const raceRoutePattern = `**/api/v1/mobile/wards/${wardId}/periods/*/roster`;
+  let delayedP1Fired = false;
+  const raceHandler = async (route) => {
+    const url = route.request().url();
+    if (url.includes(`/periods/${p1.id}/roster`)) {
+      delayedP1Fired = true;
+      await new Promise((res) => setTimeout(res, 750));
+    }
+    await route.continue();
+  };
+  await page.route(raceRoutePattern, raceHandler);
+  try {
+    // Switch to P2 first, then rapidly bounce P1 (slow 750ms) -> P2 (fast)
+    await selectPeriodByText(page, "2046-05-14 至 2046-05-20", ".mobile-period-bar .ant-select");
+    await page.getByText("当前周期尚未发布正式班表").waitFor({ timeout: 10000 });
+    await selectPeriodByText(page, "2046-05-07 至 2046-05-13", ".mobile-period-bar .ant-select");
+    await selectPeriodByText(page, "2046-05-14 至 2046-05-20", ".mobile-period-bar .ant-select");
+    await page.getByText("当前周期尚未发布正式班表").waitFor({ timeout: 10000 });
+    // Wait past P1's 750ms delay and verify P1's published roster did NOT overwrite P2
+    await page.waitForTimeout(950);
+    const stillUnpublished = await page.getByText("当前周期尚未发布正式班表").isVisible();
+    const leakedRows = await page.locator('[data-testid="mobile-roster-row"]').count();
+    check(
+      delayedP1Fired && stillUnpublished && leakedRows === 0,
+      `P2-03: MobilePortal async race guard discards slow stale P1 response (fired=${delayedP1Fired}, rows=${leakedRows})`,
+    );
+  } finally {
+    await page.unroute(raceRoutePattern, raceHandler);
+  }
 
   // Switch to head_nurse on #/mobile (390x844): verify no publish button, edit draft & submit approval
   await signInWithToken(page, baseUrl, token, "#/mobile");

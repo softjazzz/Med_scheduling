@@ -181,7 +181,10 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
     expected_version: pubFresh.data.roster_version,
     note: "S39移动端验收正式发布",
   });
-  assert.ok(publishRes.ok, `S39 publish pubPeriod: ${publishRes.status}`);
+  assert.ok(
+    publishRes.ok,
+    `S39 publish pubPeriod: ${publishRes.status} ${JSON.stringify(publishRes.data)}`,
+  );
 
   // =========================================================================
   // Screenshot 01: Rules config, governance switches & fixed priority order
@@ -253,16 +256,33 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   await page.locator(".cell-editor .shift-option", { hasText: new RegExp(`^${provokeShift} `) }).click();
   await page.locator(".grid-cell.violated").first().waitFor({ timeout: 10000 });
 
+  // P2-02: Verify concrete conflict reason text in the violations list before switching tabs
+  await page.locator(".insights .ant-typography-danger").first().waitFor({ timeout: 10000 });
+  const violationReasons = await page.locator(".insights .ant-typography-danger").allInnerTexts();
+  const nonEmptyViolationReasons = violationReasons.map((s) => s.trim()).filter((s) => s.length >= 2);
+  check(
+    nonEmptyViolationReasons.length > 0,
+    `S39 AC-03: violations tab displays concrete conflict reasons (${nonEmptyViolationReasons[0]})`,
+  );
+
   await page.getByText("查看依据", { exact: true }).click();
   await page.locator('[data-cell="S002|2049-06-10"]').click();
-  await page.locator(".insights").getByText("来源").first().waitFor({ timeout: 10000 });
+  const activeInsightPane = page.locator('.insights [role="tabpanel"]:visible');
+  await activeInsightPane.getByText("来源").first().waitFor({ timeout: 10000 });
+  await activeInsightPane.locator(".ant-list-item").first().waitFor({ timeout: 10000 });
   await page.waitForTimeout(250);
 
   const violatedCount = await page.locator(".grid-cell.violated").count();
-  const insightsText = await page.locator(".insights").innerText();
+  const explainItems = (await activeInsightPane.locator(".ant-list-item").allInnerTexts())
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const insightsText = await activeInsightPane.innerText();
   check(
-    violatedCount > 0 && insightsText.includes("来源"),
-    `S39 AC-03: workbench displays live conflict alerts (${violatedCount} cells) and explanation panel`,
+    violatedCount > 0 &&
+      insightsText.includes("来源") &&
+      explainItems.length >= 1 &&
+      explainItems.some((line) => /请假|违反|满足|规则|班|夜班|休息/.test(line)),
+    `S39 AC-03: workbench displays live conflict alerts (${violatedCount} cells) and concrete explanation reasons (${explainItems[0]})`,
   );
   const shot03 = await captureAndVerifyPng(page, "03-violations-and-preference-explain.png");
   check(true, `S39 AC-03: captured 03-violations-and-preference-explain.png (${shot03.size} bytes)`);
@@ -274,7 +294,7 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   });
 
   // =========================================================================
-  // Screenshot 04: Mobile 390x844 nurse preference & published masked roster
+  // Screenshot 04: Mobile 390x844 nurse preference (submit + withdraw) & published masked roster
   // =========================================================================
   await page.setViewportSize({ width: 390, height: 844 });
   let capturedMobilePayload = null;
@@ -291,10 +311,60 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   await page.locator('[data-testid="mobile-roster-row"]').first().waitFor({ timeout: 15000 });
   page.off("response", onMobileResp);
 
-  // Verify wish submission tab also renders cleanly with 0px overflow, then return to roster view
+  // P2-02: Mandatory non-null mobile payload capture + recursive sensitive-key inspection on ALL rows
+  check(
+    capturedMobilePayload !== null &&
+      typeof capturedMobilePayload === "object" &&
+      Array.isArray(capturedMobilePayload.ward_roster) &&
+      capturedMobilePayload.ward_roster.length > 0 &&
+      Array.isArray(capturedMobilePayload.my_shifts),
+    `S39 AC-03: captured non-empty mobile roster payload (${capturedMobilePayload?.ward_roster?.length ?? 0} ward rows)`,
+  );
+  const forbiddenApiKeys = new Set([
+    "labels",
+    "job_title",
+    "employee_no",
+    "phone",
+    "paid_minutes",
+    "night_allowance",
+    "salary",
+    "performance_minutes",
+    "unit_amount_cents",
+    "total_amount_cents",
+  ]);
+  const leakedApiPaths = [];
+  const walkPayload = (node, pfx) => {
+    if (Array.isArray(node)) {
+      node.forEach((item, i) => walkPayload(item, `${pfx}[${i}]`));
+    } else if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) {
+        if (forbiddenApiKeys.has(k)) leakedApiPaths.push(`${pfx}.${k}`);
+        walkPayload(v, `${pfx}.${k}`);
+      }
+    }
+  };
+  walkPayload(capturedMobilePayload, "payload");
+  check(
+    leakedApiPaths.length === 0 &&
+      capturedMobilePayload.ward_roster.every((r) => typeof r.scheduled_minutes === "number"),
+    `S39 AC-03: recursive check across all mobile payload rows found zero sensitive keys (leaked=${leakedApiPaths.join(",") || "none"})`,
+  );
+
+  // P2-02: Real 390px H5 nurse flow — submit wish -> verify quota & list -> withdraw wish -> verify quota reset
   await page.locator('[data-testid="mobile-nav-actions"]').click();
   await page.locator('[data-testid="mobile-tab-actions"]').waitFor({ timeout: 10000 });
-  await page.waitForTimeout(200);
+  await page.locator('[data-testid="mobile-wish-card"]').waitFor({ timeout: 10000 });
+  const mobileWishDates = page.locator('[data-testid="mobile-wish-card"] .ant-picker-range input');
+  await mobileWishDates.nth(0).click();
+  await mobileWishDates.nth(0).fill("2049-06-15");
+  await mobileWishDates.nth(0).press("Enter");
+  await mobileWishDates.nth(1).fill("2049-06-15");
+  await mobileWishDates.nth(1).press("Enter");
+  await page.locator('[data-testid="mobile-wish-submit"]').click();
+  await page.getByText("意愿已提交").waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="mobile-wish-quota"]').getByText("已用 1/5 条").waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="mobile-my-wishes"]').getByText("2049-06-15").waitFor({ timeout: 10000 });
+
   const mobileActionsOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
@@ -302,6 +372,12 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
     mobileActionsOverflow <= 1,
     `S39 AC-03: mobile 390x844 nurse wish/actions tab zero overflow (${mobileActionsOverflow}px)`,
   );
+
+  // Withdraw the submitted wish in H5 UI
+  await page.locator('[data-testid="mobile-wish-withdraw-btn"]').first().click();
+  await page.getByText("意愿已撤回").waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="mobile-wish-quota"]').getByText("已用 0/5 条").waitFor({ timeout: 10000 });
+  check(true, "S39 AC-03: mobile 390x844 nurse submits and withdraws wish with live quota sync");
 
   await page.locator('[data-testid="mobile-nav-roster"]').click();
   await page.locator('[data-testid="mobile-my-shifts"]').waitFor({ timeout: 10000 });
@@ -318,12 +394,9 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   const mobilePageText = await page.locator('[data-testid="mobile-portal"]').innerText();
   const forbiddenUiTerms = ["夜班费", "paid_minutes", "¥", "D0005"];
   const leakedUi = forbiddenUiTerms.filter((t) => mobilePageText.includes(t));
-  const firstEntry = capturedMobilePayload?.ward_roster?.[0] ?? {};
-  const forbiddenApiKeys = ["labels", "job_title", "employee_no", "phone", "paid_minutes", "night_allowance", "salary"];
-  const leakedApi = forbiddenApiKeys.filter((k) => k in firstEntry);
   check(
-    leakedUi.length === 0 && leakedApi.length === 0 && mobilePageText.includes("意愿与开放班"),
-    `S39 AC-03: mobile nurse view masked with zero leakage (ui=${leakedUi.join(",") || "none"}, api=${leakedApi.join(",") || "none"})`,
+    leakedUi.length === 0 && mobilePageText.includes("意愿与开放班"),
+    `S39 AC-03: mobile nurse view masked with zero UI leakage (ui=${leakedUi.join(",") || "none"})`,
   );
 
   const shot04 = await captureAndVerifyPng(page, "04-mobile-nurse-preference-and-roster.png");

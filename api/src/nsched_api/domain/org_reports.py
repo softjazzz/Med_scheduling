@@ -17,6 +17,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from nsched_api import audit
 from nsched_api.auth import Principal, TenantScope, WardScope
 from nsched_api.db import Conn
+from nsched_api.domain.excel_safe import append_safe_row
 from nsched_api.domain.hospital_interfaces import VALID_STAFF_LEVELS, extract_staff_level
 from nsched_api.domain.work_hours import validate_month
 from nsched_api.errors import ApiError
@@ -605,7 +606,7 @@ def export_org_report_xlsx(
         "差额夜班费(分)",
         "应发夜班费合计(分)",
     ]
-    ws.append(headers)
+    append_safe_row(ws, headers)
     fill = PatternFill("solid", fgColor="E6F4FF")
     for idx in range(1, len(headers) + 1):
         c = ws.cell(row=1, column=idx)
@@ -615,7 +616,8 @@ def export_org_report_xlsx(
 
     dim_label = DIM_ZH.get(group_by, group_by)
     for r in report["rows"]:
-        ws.append(
+        append_safe_row(
+            ws,
             [
                 dim_label,
                 r["group_code"],
@@ -629,11 +631,12 @@ def export_org_report_xlsx(
                 r["base_amount_cents"],
                 r["delta_amount_cents"],
                 r["total_payable_amount_cents"],
-            ]
+            ],
         )
 
     tot = report["totals"]
-    ws.append(
+    append_safe_row(
+        ws,
         [
             dim_label,
             "TOTAL",
@@ -647,11 +650,12 @@ def export_org_report_xlsx(
             tot["base_amount_cents"],
             tot["delta_amount_cents"],
             tot["total_payable_amount_cents"],
-        ]
+        ],
     )
 
     ws_trace = wb.create_sheet("口径与来源追溯")
-    ws_trace.append(
+    append_safe_row(
+        ws_trace,
         [
             "分组编码",
             "分组名称",
@@ -666,13 +670,14 @@ def export_org_report_xlsx(
             "休假记录数",
             "申报明细数",
             "差额记录数",
-        ]
+        ],
     )
     for r in report["rows"]:
         tr = r["trace"]
         cal = tr["calibers"]
         cnt = tr["source_record_counts"]
-        ws_trace.append(
+        append_safe_row(
+            ws_trace,
             [
                 r["group_code"],
                 r["group_label"],
@@ -687,7 +692,7 @@ def export_org_report_xlsx(
                 cnt["leave_records"],
                 cnt["claim_items"],
                 cnt["delta_records"],
-            ]
+            ],
         )
 
     buf = io.BytesIO()

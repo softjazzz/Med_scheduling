@@ -2,7 +2,7 @@
 
 import { Alert, Card, Segmented, Select, Space, Tabs, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api/client";
 import type {
@@ -133,9 +133,31 @@ export function OncallLedger() {
   const [loadingScheds, setLoadingScheds] = useState(false);
   const [loadingEvents, setLoadingEvents] = useState(false);
 
+  // P2-03: Per-loader request sequence guards prevent slow stale scope/tier responses from
+  // overwriting newer selections.
+  const defsSeqRef = useRef(0);
+  const schedsSeqRef = useRef(0);
+  const eventsSeqRef = useRef(0);
+  const staffSeqRef = useRef(0);
+  const scopeResetKey = `${tier}:${scopeLevel}:${effectiveScopeId ?? ""}`;
+
+  // Immediately clear stale lists and invalidate in-flight requests when scope/tier changes
+  useEffect(() => {
+    defsSeqRef.current += 1;
+    schedsSeqRef.current += 1;
+    eventsSeqRef.current += 1;
+    staffSeqRef.current += 1;
+    setDefinitions([]);
+    setSchedules([]);
+    setEvents([]);
+    setCandidateStaff([]);
+  }, [scopeResetKey]);
+
   const loadDefinitions = useCallback(async () => {
+    const seq = ++defsSeqRef.current;
     if (isNurse || !effectiveScopeId) {
       setDefinitions([]);
+      setLoadingDefs(false);
       return;
     }
     setLoadingDefs(true);
@@ -147,17 +169,21 @@ export function OncallLedger() {
         include_inactive: String(includeInactive),
       });
       const rows = await api.get<OncallDefinition[]>(`/oncall/definitions?${params.toString()}`);
+      if (seq !== defsSeqRef.current) return;
       setDefinitions(rows);
     } catch {
+      if (seq !== defsSeqRef.current) return;
       setDefinitions([]);
     } finally {
-      setLoadingDefs(false);
+      if (seq === defsSeqRef.current) setLoadingDefs(false);
     }
   }, [isNurse, effectiveScopeId, tier, scopeLevel, includeInactive]);
 
   const loadSchedules = useCallback(async () => {
+    const seq = ++schedsSeqRef.current;
     if (isNurse || !effectiveScopeId) {
       setSchedules([]);
+      setLoadingScheds(false);
       return;
     }
     setLoadingScheds(true);
@@ -170,15 +196,18 @@ export function OncallLedger() {
         date_to: dateRange[1].format("YYYY-MM-DD"),
       });
       const rows = await api.get<OncallScheduleEntry[]>(`/oncall/schedules?${params.toString()}`);
+      if (seq !== schedsSeqRef.current) return;
       setSchedules(rows);
     } catch {
+      if (seq !== schedsSeqRef.current) return;
       setSchedules([]);
     } finally {
-      setLoadingScheds(false);
+      if (seq === schedsSeqRef.current) setLoadingScheds(false);
     }
   }, [isNurse, effectiveScopeId, tier, scopeLevel, dateRange]);
 
   const loadEvents = useCallback(async () => {
+    const seq = ++eventsSeqRef.current;
     setLoadingEvents(true);
     try {
       const params = new URLSearchParams();
@@ -191,15 +220,18 @@ export function OncallLedger() {
       }
       if (statusFilter) params.set("status", statusFilter);
       const rows = await api.get<OncallEvent[]>(`/oncall/events?${params.toString()}`);
+      if (seq !== eventsSeqRef.current) return;
       setEvents(rows);
     } catch {
+      if (seq !== eventsSeqRef.current) return;
       setEvents([]);
     } finally {
-      setLoadingEvents(false);
+      if (seq === eventsSeqRef.current) setLoadingEvents(false);
     }
   }, [isNurse, effectiveScopeId, tier, scopeLevel, statusFilter]);
 
   const loadCandidateStaff = useCallback(async () => {
+    const seq = ++staffSeqRef.current;
     if (isNurse || !effectiveScopeId) {
       setCandidateStaff([]);
       return;
@@ -224,6 +256,7 @@ export function OncallLedger() {
         }
       }),
     );
+    if (seq !== staffSeqRef.current) return;
     results.sort((a, b) => a.staff.code.localeCompare(b.staff.code));
     setCandidateStaff(results);
   }, [isNurse, effectiveScopeId, scopeLevel, session.me.wards]);
@@ -307,6 +340,7 @@ export function OncallLedger() {
                 label: "配置与轮转",
                 children: (
                   <OncallDefinitionsTab
+                    key={`defs:${scopeResetKey}`}
                     tier={tier}
                     scopeLevel={scopeLevel}
                     scopeId={effectiveScopeId}
@@ -326,6 +360,7 @@ export function OncallLedger() {
                 label: "分级排班与发布",
                 children: (
                   <OncallSchedulesTab
+                    key={`scheds:${scopeResetKey}`}
                     tier={tier}
                     scopeLevel={scopeLevel}
                     scopeId={effectiveScopeId}
@@ -345,6 +380,7 @@ export function OncallLedger() {
                 label: "呼叫与事件台账",
                 children: (
                   <OncallEventsTab
+                    key={`events:${scopeResetKey}`}
                     tier={tier}
                     scopeLevel={scopeLevel}
                     scopeId={effectiveScopeId}

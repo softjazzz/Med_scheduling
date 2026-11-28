@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0025", version == [{"version_num": "0025"}])
+        self.check("upgraded_to_0026", version == [{"version_num": "0026"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0025"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0026"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -437,6 +437,28 @@ class Rehearsal:
         maintained = self.root / "after-maintenance.dump"
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
+
+        db = "rehearsal_down_0026"
+        self.restore(maintained, db)
+        down_0026_ok = (
+            self.downgrade(db, "0025")
+            and self.rows(db, "SELECT version_num FROM alembic_version")
+            == [{"version_num": "0025"}]
+            and not self.rows(
+                db,
+                "SELECT indexname FROM pg_indexes "
+                "WHERE schemaname = 'public' "
+                "AND indexname = 'attendance_punch_record_active_external_punch_uidx'",
+            )
+            and bool(
+                self.rows(
+                    db,
+                    "SELECT conname FROM pg_constraint "
+                    "WHERE conname = 'attendance_punch_record_tenant_id_external_punch_id_key'",
+                )
+            )
+        )
+        self.check("downgrade_0026_to_0025_lossless", down_0026_ok)
 
         db = "rehearsal_down_0025"
         self.restore(maintained, db)
@@ -745,6 +767,59 @@ class Rehearsal:
                 "0011",
                 "SELECT id, assignments FROM roster_version WHERE has_multi_assignments",
             )
+
+        db = "rehearsal_down_0012_single_primary"
+        self.restore(maintained, db)
+        if self.downgrade(db, "0012"):
+            p_sp, rv_sp = uuid.uuid4(), uuid.uuid4()
+            native_aid = str(uuid.uuid4())
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date) "
+                    "VALUES (%s, %s, %s, '2026-12-14', '2026-12-20')",
+                    (p_sp, t, w),
+                )
+                conn.execute(
+                    "INSERT INTO roster_version (id, tenant_id, ward_id, period_id, version, "
+                    "source, cells, rule_set_version, config_version, requests_version, "
+                    "hard_violations, publishable, assignments, has_multi_assignments) "
+                    "VALUES (%s, %s, %s, %s, 1, 'manual', '{\"S001\":[\"A\"]}', 1, 1, 0, 0, true, "
+                    "%s, false)",
+                    (
+                        rv_sp,
+                        t,
+                        w,
+                        p_sp,
+                        Jsonb(
+                            [
+                                {
+                                    "assignment_id": native_aid,
+                                    "staff": "S001",
+                                    "date": "2026-12-14",
+                                    "slot": "primary",
+                                    "shift_code": "A",
+                                }
+                            ]
+                        ),
+                    ),
+                )
+            sp_before = self.rows(db, "SELECT version_num FROM alembic_version")
+            sp_state = self.rows(
+                db,
+                "SELECT id, assignments FROM roster_version WHERE id = %s",
+                (rv_sp,),
+            )
+            sp_ok = (
+                not self.downgrade(db, "0011")
+                and self.rows(db, "SELECT version_num FROM alembic_version") == sp_before
+                and self.rows(
+                    db,
+                    "SELECT id, assignments FROM roster_version WHERE id = %s",
+                    (rv_sp,),
+                )
+                == sp_state
+            )
+            self.check("downgrade_0012_single_primary_persistent_id_refused", sp_ok)
 
         db = "rehearsal_down_0010"
         self.restore(maintained, db)

@@ -248,9 +248,19 @@ def replay_performance_batch_route(
     db: Annotated[Database, Depends(database)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, object]:
+    key = (idempotency_key or "").strip()
+    if not key:
+        raise ApiError(
+            400,
+            "IDEMPOTENCY_KEY_REQUIRED",
+            "绩效批次重放需要 Idempotency-Key 请求头",
+            "每次显式重放请生成一个新的 Idempotency-Key",
+        )
+    if len(key) > 128:
+        raise ApiError(400, "IDEMPOTENCY_KEY_INVALID", "Idempotency-Key 过长")
     with db.tx_for_scope(scope) as conn:
         return replay_performance_batch(
-            conn, request, scope.principal, batch_id, replay_delivery_id=idempotency_key
+            conn, request, scope.principal, batch_id, replay_delivery_id=key
         )
 
 

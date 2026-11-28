@@ -23,10 +23,11 @@ const btn = (page, name) =>
   page.getByRole("button", { name: new RegExp(name.split("").join("\\s*")) });
 
 async function signInWithToken(page, baseUrl, token) {
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
   await page.evaluate((t) => {
     sessionStorage.setItem("nsched.token", t);
+    window.history.replaceState(null, "", "/#/workbench");
   }, token);
-  await page.goto(`${baseUrl}/#/workbench`);
   await page.reload();
   await page.locator(".ward-select").first().waitFor({ timeout: 15000 });
 }

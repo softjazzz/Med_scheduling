@@ -191,6 +191,42 @@ export async function verifyS36TieredOncallLedger(args) {
   await page.getByText(/已发布 \d+ 条院区三值排班/).waitFor({ timeout: 10000 });
   check(true, "S36 AC-02/07: nursing_dept creates and publishes Tier-3 campus schedules via UI");
 
+  // P2-03: Controlled slow-response race test on OncallLedger — rapid tier switch
+  // (oncall_tier3 delayed 750ms -> oncall_tier2 fast) must never let stale Tier-3 data overwrite Tier-2.
+  await page.getByRole("tab", { name: "配置与轮转" }).click();
+  await page.locator('[data-testid="oncall-definitions-tab"]').waitFor({ timeout: 10000 });
+  const oncallRacePattern = "**/api/v1/oncall/definitions*";
+  let delayedTier3Fired = false;
+  const oncallRaceHandler = async (route) => {
+    const url = route.request().url();
+    if (url.includes("tier=oncall_tier3")) {
+      delayedTier3Fired = true;
+      await new Promise((res) => setTimeout(res, 750));
+    }
+    await route.continue();
+  };
+  await page.route(oncallRacePattern, oncallRaceHandler);
+  try {
+    const tierSeg = page.locator('[data-testid="oncall-tier-select"]');
+    // First switch to Tier-2 cleanly, then trigger slow Tier-3 -> immediately switch back to fast Tier-2
+    await tierSeg.getByText("大科二值").click();
+    await page.locator(".ant-table-row", { hasText: "S36大科夜班二值" }).waitFor({ timeout: 10000 });
+    await tierSeg.getByText("院区三值").click();
+    await page.waitForTimeout(40);
+    await tierSeg.getByText("大科二值").click();
+    await page.locator(".ant-table-row", { hasText: "S36大科夜班二值" }).waitFor({ timeout: 10000 });
+    // Wait past Tier-3's 750ms delay and confirm Tier-2 rows were NOT overwritten by stale Tier-3
+    await page.waitForTimeout(950);
+    const tier2Visible = await page.locator(".ant-table-row", { hasText: "S36大科夜班二值" }).isVisible();
+    const tier3Leaked = await page.locator(".ant-table-row", { hasText: "S36院区总值三值" }).count();
+    check(
+      delayedTier3Fired && tier2Visible && tier3Leaked === 0,
+      `P2-03: OncallLedger async race guard discards slow stale Tier-3 response (fired=${delayedTier3Fired}, tier2=${tier2Visible}, tier3Leaked=${tier3Leaked})`,
+    );
+  } finally {
+    await page.unroute(oncallRacePattern, oncallRaceHandler);
+  }
+
   // =========================================================================
   // 4. Desktop 1440x900: Call -> Cross-midnight Arrive -> Duplicate Arrive 409 -> Handover -> Excel
   // =========================================================================

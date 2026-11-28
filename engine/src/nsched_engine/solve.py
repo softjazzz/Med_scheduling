@@ -283,6 +283,9 @@ def solve(problem: ValidatedProblem, options: SolveOptions | None = None) -> Sol
     builder = ModelBuilder(problem, collect_model_stats=options.capture_trace).build()
     build_time_s = time.monotonic() - build_started
     model = builder.model
+    if not builder.active_oncall_codes:
+        for var in builder.oncall_x.values():
+            model.add(var == 0)
     compiled_counts = model_counts(model)
     tiers = [
         (tier, objective)

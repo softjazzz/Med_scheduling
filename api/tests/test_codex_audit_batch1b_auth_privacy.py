@@ -478,7 +478,7 @@ def test_p1_02_localized_nursing_dept_cannot_write_tenant_finance_or_read_other_
     assert client.post(
         f"{API}/integrations/performance/batches/{tenant_batch_id}/replay",
         json={},
-        headers=_hdr(nd_ca_tok),
+        headers=_hdr(nd_ca_tok, idem="p1-02-replay-tenant-blocked"),
     ).status_code in (403, 404)
 
     # Campus-B nursing_dept sees NEITHER tenant batch NOR campus-A batch
@@ -511,7 +511,7 @@ def test_p1_02_localized_nursing_dept_cannot_write_tenant_finance_or_read_other_
     r_rep_ok = client.post(
         f"{API}/integrations/performance/batches/{ca_batch_id}/replay",
         json={},
-        headers=_hdr(nd_ca_tok),
+        headers=_hdr(nd_ca_tok, idem="p1-02-replay-ca-ok"),
     )
     assert r_rep_ok.status_code == 200, r_rep_ok.text
     assert campus_b != campus_a

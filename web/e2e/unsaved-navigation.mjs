@@ -48,7 +48,10 @@ export async function verifyUnsavedNavigation({ page, baseUrl, wardId, token, mu
     check(list.length === versions, `${description}: navigation creates no roster version`);
   };
   const choose = async (target, selectClass, optionText) => {
-    await target.locator(`${selectClass}:visible`).click();
+    const sel = target.locator(`${selectClass}:visible`);
+    await sel.scrollIntoViewIfNeeded();
+    if ((await sel.innerText()).trim() === optionText) return;
+    await sel.click();
     await target.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: optionText }).click();
   };
   // Ward and period are chosen explicitly; nothing relies on default ordering.

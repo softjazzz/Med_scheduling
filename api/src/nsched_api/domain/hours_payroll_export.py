@@ -20,6 +20,7 @@ from openpyxl.utils import get_column_letter
 from nsched_api import audit
 from nsched_api.auth import Principal, TenantScope, WardScope
 from nsched_api.db import Conn
+from nsched_api.domain.excel_safe import append_safe_row
 from nsched_api.domain.night_allowance import list_settlement_deltas
 
 DELTA_KIND_ZH: dict[str, str] = {
@@ -74,7 +75,7 @@ def build_deltas_workbook(deltas: Sequence[Mapping[str, Any]]) -> bytes:
     assert ws is not None
     ws.title = "已结算更正差额台账"
 
-    ws.append(DELTA_HEADERS)
+    append_safe_row(ws, DELTA_HEADERS)
     header_fill = PatternFill("solid", fgColor="E6F4FF")
     for col_idx in range(1, len(DELTA_HEADERS) + 1):
         cell = ws.cell(row=1, column=col_idx)
@@ -85,7 +86,8 @@ def build_deltas_workbook(deltas: Sequence[Mapping[str, Any]]) -> bytes:
     for d in deltas:
         nurse_label = f"{d.get('staff_code') or ''} / {d.get('staff_name') or ''}".strip(" /")
         amount_yuan = round(int(d.get("delta_amount_cents") or 0) / 100.0, 2)
-        ws.append(
+        append_safe_row(
+            ws,
             [
                 str(d["id"]),
                 str(d.get("ward_name") or d.get("ward_id") or ""),
@@ -103,7 +105,7 @@ def build_deltas_workbook(deltas: Sequence[Mapping[str, Any]]) -> bytes:
                 str(d.get("reason") or ""),
                 STATUS_ZH.get(str(d["status"]), str(d["status"])),
                 _fmt_time(d.get("created_at")),
-            ]
+            ],
         )
 
     widths = [38, 16, 20, 12, 12, 16, 38, 30, 18, 16, 16, 14, 14, 28, 18, 20]

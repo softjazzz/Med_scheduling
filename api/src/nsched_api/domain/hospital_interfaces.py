@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 from nsched_api import audit
 from nsched_api.auth import Principal, TenantScope, WardScope, require_pc_channel
 from nsched_api.db import Conn, trusted
+from nsched_api.domain.excel_safe import append_safe_row
 from nsched_api.domain.hours_rules import resolve_effective_hours_rules
 from nsched_api.domain.wards import bump_config_version
 from nsched_api.domain.work_hours import (
@@ -1111,6 +1112,48 @@ def _infer_is_night(
     return in_sh.hour >= 20 or in_sh.hour < 5
 
 
+def _attendance_punch_digest(
+    *,
+    external_punch_id: str,
+    external_emp_no: str | None,
+    staff_code: str | None,
+    ward_code: str | None,
+    ward_id: str | None,
+    gate_device_id: str,
+    punch_type: str,
+    shift_code: str | None,
+    clock_in_at: datetime,
+    clock_out_at: datetime,
+    duration_minutes: int,
+    is_cross_midnight: bool,
+    work_date: date,
+    settlement_month: str,
+    is_night: bool,
+    night_allowance_eligible: bool,
+) -> str:
+    """Canonical SHA-256 digest covering every billing/accounting field of a gate punch (P2-04)."""
+    return canonical_sha256(
+        {
+            "external_punch_id": external_punch_id,
+            "employee_no": external_emp_no,
+            "staff_code": staff_code,
+            "ward_code": ward_code,
+            "ward_id": ward_id,
+            "gate_device_id": gate_device_id,
+            "punch_type": punch_type,
+            "shift_code": shift_code,
+            "punch_in": clock_in_at.isoformat(),
+            "punch_out": clock_out_at.isoformat(),
+            "duration_minutes": duration_minutes,
+            "is_cross_midnight": is_cross_midnight,
+            "work_date": work_date.isoformat(),
+            "settlement_month": settlement_month,
+            "is_night": is_night,
+            "night_allowance_eligible": night_allowance_eligible,
+        }
+    )
+
+
 def ingest_attendance_punches(
     conn: Conn,
     request: Request,
@@ -1271,17 +1314,11 @@ def ingest_attendance_punches(
         diff_sec = (out_sh - in_sh).total_seconds()
         worked_minutes = int(round(diff_sec / 60.0)) if diff_sec > 0 else 0
         is_cross = out_sh.date() > in_sh.date()
-
-        punch_sha = canonical_sha256(
-            {
-                "external_punch_id": ext_pid,
-                "external_emp_no": p["external_emp_no"],
-                "staff_code": p["staff_code"],
-                "punch_type": p["punch_type"],
-                "shift_code": p["shift_code"],
-                "clock_in_at": in_sh.isoformat(),
-                "clock_out_at": out_sh.isoformat(),
-            }
+        is_night_flag = _infer_is_night(in_sh, is_cross, p["shift_code"], p["is_night"])
+        night_elig = (
+            bool(p["night_allowance_eligible"])
+            if p["night_allowance_eligible"] is not None
+            else (is_night_flag and p["punch_type"] != "leave")
         )
 
         reject_code: str | None = None
@@ -1378,12 +1415,45 @@ def ingest_attendance_punches(
 
         seen_punch_ids.add(ext_pid)
 
-        # Check existing punch by external_punch_id
+        # Resolve attribution date and compute full billing-field digest before dedup check (P2-04)
+        if reject_code is None and matched_staff is not None:
+            attr_mode = _get_cross_midnight_attr(matched_staff["ward_id"])
+            attr_date = (
+                out_sh.date() if (is_cross and attr_mode == "shift_end_date") else in_sh.date()
+            )
+            settle_month = attr_date.strftime("%Y-%m")
+            digest_ward_id: str | None = str(matched_staff["ward_id"])
+        else:
+            attr_date = in_sh.date()
+            settle_month = attr_date.strftime("%Y-%m")
+            digest_ward_id = None
+
+        punch_sha = _attendance_punch_digest(
+            external_punch_id=ext_pid,
+            external_emp_no=p["external_emp_no"],
+            staff_code=p["staff_code"],
+            ward_code=p["ward_code"],
+            ward_id=digest_ward_id,
+            gate_device_id=p["gate_device_id"],
+            punch_type=p["punch_type"],
+            shift_code=p["shift_code"],
+            clock_in_at=in_sh,
+            clock_out_at=out_sh,
+            duration_minutes=worked_minutes,
+            is_cross_midnight=is_cross,
+            work_date=attr_date,
+            settlement_month=settle_month,
+            is_night=is_night_flag,
+            night_allowance_eligible=night_elig,
+        )
+
+        # Check existing non-rejected punch by external_punch_id (P2-04: rejected rows never block)
         existing_punch: dict[str, Any] | None = None
         if reject_code is None:
             ex = conn.execute(
                 "SELECT * FROM attendance_punch_record "
-                "WHERE tenant_id = %s AND external_punch_id = %s",
+                "WHERE tenant_id = %s AND external_punch_id = %s "
+                "AND routing_mode <> 'rejected'",
                 (principal.tenant_id, ext_pid),
             ).fetchone()
             if ex is not None:
@@ -1413,8 +1483,8 @@ def ingest_attendance_punches(
                     "punch_sha": punch_sha,
                     "worked_minutes": worked_minutes,
                     "is_cross": is_cross,
-                    "attributed_date": in_sh.date(),
-                    "settlement_month": in_sh.date().strftime("%Y-%m"),
+                    "attributed_date": attr_date,
+                    "settlement_month": settle_month,
                     "staff": None,
                     "existing_punch": None,
                     "will_route_to_delta": False,
@@ -1426,9 +1496,6 @@ def ingest_attendance_punches(
 
         assert matched_staff is not None
         ward_id = matched_staff["ward_id"]
-        attr_mode = _get_cross_midnight_attr(ward_id)
-        attr_date = out_sh.date() if (is_cross and attr_mode == "shift_end_date") else in_sh.date()
-        settle_month = attr_date.strftime("%Y-%m")
         will_delta = (
             p["punch_type"] != "leave"
             and existing_punch is None
@@ -1882,7 +1949,8 @@ def ingest_attendance_punches(
         except psycopg.errors.UniqueViolation:
             ex = conn.execute(
                 "SELECT * FROM attendance_punch_record "
-                "WHERE tenant_id = %s AND external_punch_id = %s",
+                "WHERE tenant_id = %s AND external_punch_id = %s "
+                "AND routing_mode <> 'rejected'",
                 (principal.tenant_id, ext_pid),
             ).fetchone()
             if ex is None or str(ex["payload_sha256"]) != item["punch_sha"]:
@@ -2640,8 +2708,15 @@ def replay_performance_batch(
     if not _can_access_perf_batch(principal, orig, write=True):
         raise ApiError(403, "ORG_SCOPE_FORBIDDEN", "当前账号无权重放该范围的绩效推送批次")
 
+    del_id = (replay_delivery_id or "").strip()
+    if not del_id:
+        raise ApiError(
+            400,
+            "IDEMPOTENCY_KEY_REQUIRED",
+            "绩效批次重放需要 Idempotency-Key 请求头",
+            "每次显式重放请生成一个新的 Idempotency-Key",
+        )
     next_count = int(orig["replay_count"]) + 1
-    del_id = (replay_delivery_id or f"{orig['batch_key']}:replay:{next_count}").strip()
     replay_batch, deduplicated = _claim_or_dedup_delivery_batch(
         conn,
         tenant_id=principal.tenant_id,
@@ -2732,7 +2807,7 @@ def export_performance_batch_xlsx(
         "记录指纹",
         "明细载荷",
     ]
-    ws.append(headers)
+    append_safe_row(ws, headers)
     fill = PatternFill("solid", fgColor="E6F4FF")
     for idx in range(1, len(headers) + 1):
         c = ws.cell(row=1, column=idx)
@@ -2743,7 +2818,8 @@ def export_performance_batch_xlsx(
     items = batch["payload"].get("items") or []
     for it in items:
         p = it.get("payload") or {}
-        ws.append(
+        append_safe_row(
+            ws,
             [
                 batch["batch_key"],
                 batch["settlement_month"],
@@ -2754,23 +2830,23 @@ def export_performance_batch_xlsx(
                 p.get("staff_code", ""),
                 it["record_fingerprint"],
                 json.dumps(p, ensure_ascii=False, sort_keys=True),
-            ]
+            ],
         )
 
     ws_sum = wb.create_sheet("批次汇总")
-    ws_sum.append(["指标", "数值"])
-    ws_sum.append(["批次键", batch["batch_key"]])
-    ws_sum.append(["合约模式", batch["contract_mode"]])
-    ws_sum.append(["结算月", batch["settlement_month"]])
-    ws_sum.append(["推送模式", batch["push_mode"]])
-    ws_sum.append(["本次推送条数", batch["item_count"]])
-    ws_sum.append(["已跳过重复条数", batch["skipped_already_pushed_count"]])
-    ws_sum.append(["人力工时合计(分)", batch["total_workload_minutes"]])
-    ws_sum.append(["绩效工时合计(分)", batch["total_performance_minutes"]])
-    ws_sum.append(["基础夜班费合计(分)", batch["total_allowance_cents"]])
-    ws_sum.append(["更正差额合计(分)", batch["total_delta_cents"]])
-    ws_sum.append(["重放次数", batch["replay_count"]])
-    ws_sum.append(["载荷指纹", batch["payload_sha256"]])
+    append_safe_row(ws_sum, ["指标", "数值"])
+    append_safe_row(ws_sum, ["批次键", batch["batch_key"]])
+    append_safe_row(ws_sum, ["合约模式", batch["contract_mode"]])
+    append_safe_row(ws_sum, ["结算月", batch["settlement_month"]])
+    append_safe_row(ws_sum, ["推送模式", batch["push_mode"]])
+    append_safe_row(ws_sum, ["本次推送条数", batch["item_count"]])
+    append_safe_row(ws_sum, ["已跳过重复条数", batch["skipped_already_pushed_count"]])
+    append_safe_row(ws_sum, ["人力工时合计(分)", batch["total_workload_minutes"]])
+    append_safe_row(ws_sum, ["绩效工时合计(分)", batch["total_performance_minutes"]])
+    append_safe_row(ws_sum, ["基础夜班费合计(分)", batch["total_allowance_cents"]])
+    append_safe_row(ws_sum, ["更正差额合计(分)", batch["total_delta_cents"]])
+    append_safe_row(ws_sum, ["重放次数", batch["replay_count"]])
+    append_safe_row(ws_sum, ["载荷指纹", batch["payload_sha256"]])
 
     buf = io.BytesIO()
     wb.save(buf)

@@ -14,6 +14,7 @@ import { runBrowserAcceptance } from "./browser-fixture.mjs";
 
 async function signInWithToken(page, baseUrl, token, hash = "#/workbench") {
   const normalized = hash.startsWith("#") ? hash : `#${hash}`;
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
   await page.evaluate(
     ([t, h]) => {
       sessionStorage.setItem("nsched.token", t);

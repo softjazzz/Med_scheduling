@@ -20,6 +20,7 @@ from openpyxl.utils import get_column_letter
 from nsched_api import audit
 from nsched_api.auth import Principal, TenantScope, WardScope
 from nsched_api.db import Conn
+from nsched_api.domain.excel_safe import append_safe_row
 from nsched_api.domain.oncall import TIER_ZH, list_oncall_events
 
 STATUS_ZH: dict[str, str] = {
@@ -58,7 +59,7 @@ def build_oncall_events_workbook(events: Sequence[Mapping[str, Any]]) -> bytes:
     assert ws is not None
     ws.title = "分级听班事件台账"
 
-    ws.append(HEADERS)
+    append_safe_row(ws, HEADERS)
     header_fill = PatternFill("solid", fgColor="E6F4FF")
     for col_idx in range(1, len(HEADERS) + 1):
         cell = ws.cell(row=1, column=col_idx)
@@ -71,7 +72,8 @@ def build_oncall_events_workbook(events: Sequence[Mapping[str, Any]]) -> bytes:
         status_label = STATUS_ZH.get(str(ev["status"]), str(ev["status"]))
         window_str = f"{_fmt_time(ev.get('shift_start_at'))} ~ {_fmt_time(ev.get('shift_end_at'))}"
         nurse_label = f"{ev.get('staff_name') or ''} ({ev.get('staff_code') or ''})".strip()
-        ws.append(
+        append_safe_row(
+            ws,
             [
                 tier_label,
                 str(ev.get("scope_name") or ev.get("scope_id") or ""),
@@ -86,7 +88,7 @@ def build_oncall_events_workbook(events: Sequence[Mapping[str, Any]]) -> bytes:
                 status_label,
                 str(ev.get("call_reason") or ""),
                 str(ev.get("handover_note") or ev.get("cancel_reason") or ""),
-            ]
+            ],
         )
 
     widths = [12, 16, 14, 18, 12, 36, 20, 20, 20, 12, 14, 24, 24]

@@ -93,16 +93,22 @@ def period_out(
     dependency: WeekDependencyCheck | None = None,
     is_nurse: bool = False,
 ) -> dict[str, Any]:
+    published_version = row["published_version"]
+    exposed_roster_version = (
+        (int(published_version) if published_version is not None else 0)
+        if is_nurse
+        else row["roster_version"]
+    )
     return {
         "id": str(row["id"]),
         "start_date": row["start_date"].isoformat(),
         "end_date": row["end_date"].isoformat(),
         "days": (row["end_date"] - row["start_date"]).days + 1,
         "holidays": sorted(d.isoformat() for d in row["holidays"]),
-        "roster_version": row["roster_version"],
+        "roster_version": exposed_roster_version,
         "requests_version": row["requests_version"],
         "version": row["version"],
-        "published_version": row["published_version"],
+        "published_version": published_version,
         "origin": row["origin"],
         "approval_required": bool(row.get("approval_required", False)),
         "workflow_status": derive_workflow_status(row, active_approval, is_nurse=is_nurse),

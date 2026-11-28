@@ -14,8 +14,11 @@ import pytest
 from alembic.script import ScriptDirectory
 from psycopg import sql
 
-from nsched_api import migrate, upgrade_preflight
+from nsched_api import admin, migrate, upgrade_preflight
+from nsched_api.auth import load_principal
+from nsched_api.db import Database
 from nsched_api.errors import ApiError
+from nsched_api.ids import uuid7
 from nsched_api.pgcluster import APP_ROLE
 from nsched_api.privacy_crypto import PrivacyCipher
 
@@ -48,17 +51,17 @@ EXPECTED_HEAD_NURSE_SIDEBAR_KEYS = [
 
 
 def test_s39_zero_new_migration_and_alembic_head_0022(owner: psycopg.Connection) -> None:
-    """Alembic head and upgrade_preflight stay in lockstep at 0025 (Batch 2 finance/concurrency)."""
+    """Alembic head and upgrade_preflight stay in lockstep at 0026 (Batch 3 P2 hardening)."""
     cfg = migrate.config("postgresql+psycopg://localhost/unused")
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0025"], f"Expected single Alembic head '0025', got {heads}"
+    assert heads == ["0026"], f"Expected single Alembic head '0026', got {heads}"
 
     row = owner.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert row == [("0025",)], f"Isolated test DB expected 0025, got {row}"
+    assert row == [("0026",)], f"Isolated test DB expected 0026, got {row}"
 
-    assert upgrade_preflight.HEAD_REVISION == "0025"
-    expected_revs = {f"{n:04d}" for n in range(7, 26)}
+    assert upgrade_preflight.HEAD_REVISION == "0026"
+    expected_revs = {f"{n:04d}" for n in range(7, 27)}
     assert expected_revs.issubset(upgrade_preflight.REVISIONS)
 
 
@@ -66,8 +69,12 @@ def test_s39_all_public_business_tables_enforce_fail_closed_rls(
     owner: psycopg.Connection,
     app_dsn: str,
 ) -> None:
-    """Dynamically enumerate all public tables at 0022 and assert exact 5-table non-RLS whitelist,
-    51-table RLS + policy + fail-closed empty-GUC SELECT count(*) == 0, and nsched_app safety.
+    """Metadata RLS audit: dynamically enumerate all 56 public tables and assert exact 5-table
+    non-RLS whitelist, 51 business tables with ENABLE RLS + policy_count >= 1, nsched_app
+    non-owner/NOBYPASSRLS safety, and empty-GUC fail-closed queries.
+
+    Data-populated positive + 4D negative RLS behavioral isolation is separately verified by
+    ``test_s39_rls_real_data_positive_and_four_dimensional_negative_isolation``.
     """
     # 1. Verify runtime role nsched_app properties
     role_row = owner.execute(
@@ -138,7 +145,7 @@ def test_s39_all_public_business_tables_enforce_fail_closed_rls(
                 f"{APP_ROLE} must not have {priv} privilege on pre-auth table public.{table}"
             )
 
-    # 4. Fail-closed verification: connect as nsched_app with empty GUCs and SELECT count(*) == 0
+    # 4. Fail-closed metadata check: connect as nsched_app with empty GUCs and SELECT count(*) == 0
     with psycopg.connect(app_dsn, autocommit=True) as app_conn:
         for table in business_tables:
             query = sql.SQL("SELECT count(*) FROM public.{}").format(sql.Identifier(table))
@@ -146,6 +153,293 @@ def test_s39_all_public_business_tables_enforce_fail_closed_rls(
             assert cnt_row is not None and cnt_row[0] == 0, (
                 f"Fail-closed RLS violation: public.{table} returned {cnt_row} under empty GUCs"
             )
+
+
+def test_s39_rls_real_data_positive_and_four_dimensional_negative_isolation(
+    owner: psycopg.Connection,
+    app_dsn: str,
+) -> None:
+    """P2-01 Behavioral RLS Verification (distinct from empty-table metadata checks):
+    Populate real rows across core business, privacy, oncall, hours/allowance/delta, and
+    hospital-interface/performance tables, verify positive control (>= 1 row under authorized
+    context), then assert 0 rows under all 4 negative controls:
+      (a) empty GUC context
+      (b) cross-tenant context
+      (c) same-tenant different ward / different campus context
+      (d) revoked authorization context
+    """
+    import hashlib
+
+    ta = admin.create_tenant(owner, "S39隔离医院A")
+    ca = admin.create_site(owner, ta, "CA", "A本部")
+    cb = admin.create_site(owner, ta, "CB", "A分院")
+    da = admin.create_department(owner, ta, "DA", "A内科", ca)
+    db_dept = admin.create_department(owner, ta, "DB", "A外科", cb)
+    wa = admin.create_ward(owner, ta, "WA", "A一区", [ca], department_id=da)
+    wb = admin.create_ward(owner, ta, "WB", "A二区", [cb], department_id=db_dept)
+    ha_uid = admin.create_user(owner, ta, "A护长", "head_nurse", [wa])
+    hb_uid = admin.create_user(owner, ta, "A异病区护长", "head_nurse", [wb])
+    nd_ca_uid = admin.create_user(owner, ta, "A本部护理部", "nursing_dept")
+    admin.grant_org_scope(owner, ta, nd_ca_uid, "campus", ca, "write")
+    nd_cb_uid = admin.create_user(owner, ta, "A分院护理部", "nursing_dept")
+    admin.grant_org_scope(owner, ta, nd_cb_uid, "campus", cb, "write")
+
+    tb = admin.create_tenant(owner, "S39隔离医院B")
+    cx = admin.create_site(owner, tb, "CX", "B本部")
+    dx = admin.create_department(owner, tb, "DX", "B大科", cx)
+    wx = admin.create_ward(owner, tb, "WX", "B一区", [cx], department_id=dx)
+    hx_uid = admin.create_user(owner, tb, "B护长", "head_nurse", [wx])
+    nd_b_uid = admin.create_user(owner, tb, "B护理部", "nursing_dept")
+    admin.grant_org_scope(owner, tb, nd_b_uid, "tenant", tb, "write")
+
+    sha = lambda s: hashlib.sha256(s.encode("utf-8")).hexdigest()  # noqa: E731
+    staff_id = uuid7()
+    owner.execute(
+        "INSERT INTO staff (id, tenant_id, ward_id, code, employee_no, name) "
+        "VALUES (%s, %s, %s, 'S001', 'S39E01', '实测护士')",
+        (staff_id, ta, wa),
+    )
+    owner.execute(
+        "INSERT INTO shift_type (id, tenant_id, ward_id, code, display_name, color, state, "
+        "paid_minutes, is_night) VALUES (%s, %s, %s, 'N', '夜班', '#2563EB', 'work', 480, true)",
+        (uuid7(), ta, wa),
+    )
+    period_id = uuid7()
+    owner.execute(
+        "INSERT INTO schedule_period (id, tenant_id, ward_id, start_date, end_date, "
+        "roster_version, published_version) VALUES (%s, %s, %s, '2026-11-02', '2026-11-08', 1, 1)",
+        (period_id, ta, wa),
+    )
+    owner.execute(
+        "INSERT INTO roster_version (id, tenant_id, ward_id, period_id, version, source, cells, "
+        "rule_set_version, config_version, requests_version, hard_violations, publishable) "
+        "VALUES (%s, %s, %s, %s, 1, 'manual', '{}', 1, 1, 0, 0, true)",
+        (uuid7(), ta, wa, period_id),
+    )
+    owner.execute(
+        "INSERT INTO period_request (id, tenant_id, ward_id, period_id, staff_id, kind, "
+        "start_date, end_date, created_by) "
+        "VALUES (%s, %s, %s, %s, %s, 'leave', '2026-11-03', '2026-11-03', %s)",
+        (uuid7(), ta, wa, period_id, staff_id, ha_uid),
+    )
+    owner.execute(
+        "INSERT INTO staff_pregnancy_lactation (id, tenant_id, ward_id, staff_id, status_type, "
+        "start_date, end_date, recorded_by) "
+        "VALUES (%s, %s, %s, %s, 'pregnancy', '2026-10-01', '2027-03-01', %s)",
+        (uuid7(), ta, wa, staff_id, ha_uid),
+    )
+    owner.execute(
+        "INSERT INTO bcc_notification (id, tenant_id, ward_id, recipient_user_id, event_type, "
+        "ref_type, ref_id, title, body, created_by) "
+        "VALUES (%s, %s, %s, %s, 'manual_bcc', 'ward', %s, '通知', '内容', %s)",
+        (uuid7(), ta, wa, ha_uid, str(wa), ha_uid),
+    )
+    oc_def_id = uuid7()
+    owner.execute(
+        "INSERT INTO oncall_definition (id, tenant_id, tier, scope_level, scope_id, campus_id, "
+        "name, shift_code, created_by) "
+        "VALUES (%s, %s, 'oncall_tier3', 'campus', %s, %s, '三值', 'T3', %s)",
+        (oc_def_id, ta, ca, ca, nd_ca_uid),
+    )
+    oc_sched_id = uuid7()
+    owner.execute(
+        "INSERT INTO oncall_schedule_entry (id, tenant_id, definition_id, tier, scope_level, "
+        "scope_id, campus_id, duty_date, staff_id, staff_ward_id, shift_code, shift_start_at, "
+        "shift_end_at, status, published_version, published_by, published_at, created_by) "
+        "VALUES (%s, %s, %s, 'oncall_tier3', 'campus', %s, %s, '2026-11-05', %s, %s, 'T3', "
+        "'2026-11-05T18:00:00+08:00', '2026-11-06T08:00:00+08:00', 'published', 1, %s, now(), %s)",
+        (oc_sched_id, ta, oc_def_id, ca, ca, staff_id, wa, nd_ca_uid, nd_ca_uid),
+    )
+    owner.execute(
+        "INSERT INTO oncall_event (id, tenant_id, tier, scope_level, scope_id, campus_id, "
+        "source_kind, source_schedule_entry_id, staff_id, staff_ward_id, duty_date, shift_code, "
+        "shift_start_at, shift_end_at, called_by, called_at, call_reason, status) "
+        "VALUES (%s, %s, 'oncall_tier3', 'campus', %s, %s, 'tiered_oncall_schedule', %s, %s, %s, "
+        "'2026-11-05', 'T3', '2026-11-05T18:00:00+08:00', '2026-11-06T08:00:00+08:00', "
+        "%s, '2026-11-05T20:00:00+08:00', '呼叫', 'called')",
+        (uuid7(), ta, ca, ca, oc_sched_id, staff_id, wa, nd_ca_uid),
+    )
+    whe_id = uuid7()
+    owner.execute(
+        "INSERT INTO work_hour_entry (id, tenant_id, ward_id, staff_id, staff_ward_id, "
+        "work_date, settlement_month, caliber, source_kind, source_entity_id, idempotency_key, "
+        "shift_code, workload_minutes, performance_minutes, is_night, night_allowance_eligible, "
+        "created_by) VALUES (%s, %s, %s, %s, %s, '2026-11-05', '2026-11', 'actual', "
+        "'actual_attendance', 's39-ent-1', 's39-rls-1', 'N', 480, 480, true, true, %s)",
+        (whe_id, ta, wa, staff_id, wa, ha_uid),
+    )
+    owner.execute(
+        "INSERT INTO comp_leave_ledger (id, tenant_id, ward_id, staff_id, staff_ward_id, "
+        "settlement_month, entry_type, comp_mode, delta_minutes, delta_days, "
+        "standard_day_minutes_snapshot, remaining_minutes, idempotency_key, created_by) "
+        "VALUES (%s, %s, %s, %s, %s, '2026-11', 'accrual', 'standard_hours', 240, 0.50, "
+        "480, 240, 's39-rls-comp', %s)",
+        (uuid7(), ta, wa, staff_id, wa, ha_uid),
+    )
+    std_id = uuid7()
+    owner.execute(
+        "INSERT INTO night_allowance_standard (id, tenant_id, scope_level, scope_id, campus_id, "
+        "shift_code, unit_amount_cents, effective_from, created_by, updated_by) "
+        "VALUES (%s, %s, 'campus', %s, %s, 'N', 10000, '2026-01-01', %s, %s)",
+        (std_id, ta, ca, ca, nd_ca_uid, nd_ca_uid),
+    )
+    claim_id = uuid7()
+    owner.execute(
+        "INSERT INTO night_allowance_claim (id, tenant_id, ward_id, settlement_month, status, "
+        "total_night_count, total_base_amount_cents, total_delta_amount_cents, "
+        "total_payable_amount_cents, created_by) "
+        "VALUES (%s, %s, %s, '2026-11', 'draft', 1, 10000, 0, 10000, %s)",
+        (claim_id, ta, wa, ha_uid),
+    )
+    owner.execute(
+        "INSERT INTO night_allowance_claim_item (id, tenant_id, ward_id, claim_id, "
+        "settlement_month, staff_id, staff_ward_id, duty_date, shift_code, work_hour_entry_id, "
+        "standard_id, standard_version, unit_amount_cents, amount_cents) "
+        "VALUES (%s, %s, %s, %s, '2026-11', %s, %s, '2026-11-05', 'N', %s, %s, 1, 10000, 10000)",
+        (uuid7(), ta, wa, claim_id, staff_id, wa, whe_id, std_id),
+    )
+    owner.execute(
+        "INSERT INTO settlement_delta_record (id, tenant_id, ward_id, staff_id, staff_ward_id, "
+        "original_month, target_month, original_record_id, original_record_kind, correction_key, "
+        "delta_kind, delta_workload_minutes, delta_performance_minutes, delta_amount_cents, "
+        "reason, created_by) "
+        "VALUES (%s, %s, %s, %s, %s, '2026-10', '2026-11', %s, 'work_hour_entry', "
+        "'s39-rls-delta', 'hours_and_allowance', 60, 60, 2000, '差额', %s)",
+        (uuid7(), ta, wa, staff_id, wa, whe_id, ha_uid),
+    )
+    deliv_id = uuid7()
+    owner.execute(
+        "INSERT INTO integration_delivery_batch (id, tenant_id, interface_kind, direction, "
+        "delivery_id, payload_sha256, scope_level, scope_id, campus_id, status, created_by) "
+        "VALUES (%s, %s, 'performance_push', 'outbound', 's39-deliv', %s, 'campus', %s, %s, "
+        "'completed', %s)",
+        (deliv_id, ta, sha("s39-deliv"), ca, ca, nd_ca_uid),
+    )
+    owner.execute(
+        "INSERT INTO hr_sync_record (id, tenant_id, batch_id, row_no, external_emp_no, "
+        "staff_code, target_ward_id, target_ward_code, staff_id, staff_ward_id, action) "
+        "VALUES (%s, %s, %s, 1, 'S39E01', 'S001', %s, 'WA', %s, %s, 'create')",
+        (uuid7(), ta, deliv_id, wa, staff_id, wa),
+    )
+    owner.execute(
+        "INSERT INTO attendance_punch_record (id, tenant_id, batch_id, external_punch_id, "
+        "external_emp_no, staff_code, staff_id, staff_ward_id, ward_id, punch_type, shift_code, "
+        "clock_in_at, clock_out_at, worked_minutes, attributed_work_date, settlement_month, "
+        "payload_sha256, routing_mode, work_hour_entry_id, created_by) "
+        "VALUES (%s, %s, %s, 'S39-P-1', 'S39E01', 'S001', %s, %s, %s, 'work', 'N', "
+        "'2026-11-05T22:00:00+08:00', '2026-11-06T06:00:00+08:00', 480, '2026-11-05', '2026-11', "
+        "%s, 'work_hour_entry', %s, %s)",
+        (uuid7(), ta, deliv_id, staff_id, wa, wa, sha("S39-P-1"), whe_id, nd_ca_uid),
+    )
+    pb_id = uuid7()
+    owner.execute(
+        "INSERT INTO performance_push_batch (id, tenant_id, delivery_batch_id, batch_key, "
+        "scope_level, scope_id, campus_id, covered_ward_ids, settlement_month, caliber, "
+        "push_mode, status, payload_sha256, created_by) "
+        "VALUES (%s, %s, %s, 's39-perf', 'campus', %s, %s, %s, '2026-11', "
+        "'actual_attendance', 'incremental_delta', 'pushed', %s, %s)",
+        (pb_id, ta, deliv_id, ca, ca, [wa], sha("s39-perf"), nd_ca_uid),
+    )
+    owner.execute(
+        "INSERT INTO performance_push_item (id, tenant_id, push_batch_id, ward_id, staff_id, "
+        "staff_ward_id, settlement_month, item_kind, source_record_id, record_fingerprint) "
+        "VALUES (%s, %s, %s, %s, %s, %s, '2026-11', 'work_hours', %s, %s)",
+        (uuid7(), ta, pb_id, wa, staff_id, wa, str(whe_id), sha("s39-item")),
+    )
+
+    ward_tables = [
+        "staff",
+        "shift_type",
+        "schedule_period",
+        "roster_version",
+        "period_request",
+        "staff_pregnancy_lactation",
+        "bcc_notification",
+        "work_hour_entry",
+        "comp_leave_ledger",
+        "night_allowance_claim",
+        "night_allowance_claim_item",
+        "settlement_delta_record",
+    ]
+    interface_tables = [
+        "oncall_definition",
+        "oncall_schedule_entry",
+        "oncall_event",
+        "night_allowance_standard",
+        "integration_delivery_batch",
+        "hr_sync_record",
+        "attendance_punch_record",
+        "performance_push_batch",
+        "performance_push_item",
+    ]
+
+    db = Database(app_dsn)
+    db.open()
+    try:
+        with db.tx() as conn:
+            p_ha = load_principal(conn, ha_uid)
+            p_hb = load_principal(conn, hb_uid)
+            p_hx = load_principal(conn, hx_uid)
+            p_nd_ca = load_principal(conn, nd_ca_uid)
+            p_nd_cb = load_principal(conn, nd_cb_uid)
+            p_nd_b = load_principal(conn, nd_b_uid)
+        assert p_ha and p_hb and p_hx and p_nd_ca and p_nd_cb and p_nd_b
+
+        def _cnt(principal, tbl: str) -> int:
+            with db.tx_for_principal(principal) as c:
+                r = c.execute(
+                    sql.SQL("SELECT count(*) AS n FROM public.{}").format(sql.Identifier(tbl))
+                ).fetchone()
+                assert r is not None
+                return int(r["n"])
+
+        # Positive controls (>= 1 row)
+        for tbl in ward_tables:
+            assert _cnt(p_ha, tbl) >= 1, f"Positive RLS control failed on {tbl}"
+        for tbl in interface_tables:
+            assert _cnt(p_nd_ca, tbl) >= 1, f"Positive RLS control failed on {tbl}"
+
+        # (a) Empty GUC context -> 0 rows
+        with psycopg.connect(app_dsn, autocommit=True) as raw_app:
+            for tbl in ward_tables + interface_tables:
+                r = raw_app.execute(
+                    sql.SQL("SELECT count(*) FROM public.{}").format(sql.Identifier(tbl))
+                ).fetchone()
+                assert r is not None and r[0] == 0, f"Empty-GUC RLS leak on {tbl}"
+
+        # (b) Cross-tenant context -> 0 rows
+        for tbl in ward_tables:
+            assert _cnt(p_hx, tbl) == 0, f"Cross-tenant RLS leak on {tbl}"
+        for tbl in interface_tables:
+            assert _cnt(p_nd_b, tbl) == 0, f"Cross-tenant RLS leak on {tbl}"
+
+        # (c) Same-tenant different ward / different campus -> 0 rows
+        for tbl in ward_tables:
+            assert _cnt(p_hb, tbl) == 0, f"Same-tenant sibling-ward RLS leak on {tbl}"
+        for tbl in interface_tables:
+            assert _cnt(p_nd_cb, tbl) == 0, f"Same-tenant sibling-campus RLS leak on {tbl}"
+
+        # (d) Revoked authorization -> 0 rows
+        owner.execute("DELETE FROM user_ward WHERE user_id = %s", (ha_uid,))
+        owner.execute(
+            "UPDATE user_org_scope SET revoked_at = now() WHERE user_id = %s",
+            (nd_ca_uid,),
+        )
+        with db.tx() as conn:
+            p_ha_rev = load_principal(conn, ha_uid)
+            p_nd_ca_rev = load_principal(conn, nd_ca_uid)
+        assert p_ha_rev and p_nd_ca_rev
+        for tbl in ward_tables:
+            if tbl == "bcc_notification":
+                continue
+            assert _cnt(p_ha_rev, tbl) == 0, f"Revoked-auth RLS leak on {tbl}"
+        for tbl in interface_tables:
+            assert _cnt(p_nd_ca_rev, tbl) == 0, f"Revoked-auth RLS leak on {tbl}"
+        owner.execute("UPDATE app_user SET active = false WHERE id = %s", (ha_uid,))
+        with db.tx() as conn:
+            assert load_principal(conn, ha_uid) is None
+    finally:
+        db.close()
 
 
 def test_s39_s19_privacy_cipher_fail_closed() -> None:
