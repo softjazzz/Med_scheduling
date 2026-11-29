@@ -371,6 +371,16 @@ def test_oncall_not_pruned_when_selected_only_by_states() -> None:
                     "steps": [{"codes": ["SB"]}, {"codes": ["OFF"]}],
                 },
             },
+            {
+                "id": "fair-weekends",
+                "template": "T10",
+                "priority": "high",
+                "business_label": "周末公平（默认模板含states:work）",
+                "params": {
+                    "shifts": {"states": ["work"]},
+                    "max_spread": 1,
+                },
+            },
         ],
     }
     parsed_idle = parse_problem(problem_idle)

@@ -141,7 +141,9 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   const staff02 = activeStaff.find((s) => s.code === "S002") ?? activeStaff[1];
   const staff03 = activeStaff.find((s) => s.code === "S003") ?? activeStaff[2];
 
-  // Record a leave on S002 (2049-06-10) and a wish on S003 (2049-06-09) for explanation panel
+  // Record a leave on S002 (2049-06-10) and avoid-work wishes on 2049-06-09 across active staff
+  // (including S003) so daily staffing coverage genuinely leaves at least one preference unmet
+  // for Screenshot 03's unsatisfied-preference explanation check (P2-02).
   const leaveRes = await apiCall("POST", `/wards/${wardId}/periods/${draftPeriod.id}/requests`, {
     staff_id: staff02.id,
     kind: "leave",
@@ -150,15 +152,20 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   });
   assert.ok(leaveRes.ok, `S39 seed leave request: ${leaveRes.status} ${JSON.stringify(leaveRes.data)}`);
 
-  const wishRes = await apiCall("POST", `/wards/${wardId}/periods/${draftPeriod.id}/requests`, {
-    staff_id: staff03.id,
-    kind: "wish",
-    start_date: "2049-06-09",
-    end_date: "2049-06-09",
-    wish_mode: "avoid",
-    wish_target: "work",
-  });
-  assert.ok(wishRes.ok, `S39 seed wish request: ${wishRes.status} ${JSON.stringify(wishRes.data)}`);
+  for (const member of activeStaff) {
+    const wishRes = await apiCall("POST", `/wards/${wardId}/periods/${draftPeriod.id}/requests`, {
+      staff_id: member.id,
+      kind: "wish",
+      start_date: "2049-06-09",
+      end_date: "2049-06-09",
+      wish_mode: "avoid",
+      wish_target: "work",
+    });
+    assert.ok(
+      wishRes.ok,
+      `S39 seed wish request for ${member.code}: ${wishRes.status} ${JSON.stringify(wishRes.data)}`,
+    );
+  }
 
   // Solve both periods via real solver worker
   const draftJobRes = await apiCall("POST", `/wards/${wardId}/periods/${draftPeriod.id}/solve-jobs`, {
@@ -167,6 +174,39 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   assert.ok(draftJobRes.ok, `S39 start draft solve job: ${draftJobRes.status}`);
   const draftJob = await waitForJob(draftJobRes.data.id);
   assert.equal(draftJob.status, "succeeded", "S39 draft solve job succeeded");
+
+  const draftRosterRes = await apiCall(
+    "GET",
+    `/wards/${wardId}/periods/${draftPeriod.id}/rosters/${draftJob.result.roster_version}`,
+  );
+  assert.ok(draftRosterRes.ok, `S39 load solved draft roster: ${draftRosterRes.status}`);
+  const wishDayIdx = draftRosterRes.data.dates.indexOf("2049-06-09");
+  assert.ok(wishDayIdx >= 0, "2049-06-09 present in draftPeriod dates");
+  const shiftTypesRes = await apiCall("GET", `/wards/${wardId}/shift-types`);
+  assert.ok(shiftTypesRes.ok, `S39 fetch shift types: ${shiftTypesRes.status}`);
+  const primaryWorkCodes = new Set(
+    shiftTypesRes.data
+      .filter((s) => !s.archived && s.state === "work" && (!s.slot || s.slot === "primary"))
+      .map((s) => s.code),
+  );
+  const isWorkingWishDay = (code) => primaryWorkCodes.has(draftRosterRes.data.cells[code]?.[wishDayIdx]);
+  const unmetPrefStaffCode = isWorkingWishDay(staff03.code)
+    ? staff03.code
+    : activeStaff.map((s) => s.code).find((code) => isWorkingWishDay(code));
+  assert.ok(
+    unmetPrefStaffCode,
+    `S39 must have at least one staff on a primary work shift on 2049-06-09 with unmet wish`,
+  );
+
+  const draftQualityRes = await apiCall(
+    "GET",
+    `/wards/${wardId}/periods/${draftPeriod.id}/rosters/${draftJob.result.roster_version}/quality`,
+  );
+  assert.ok(draftQualityRes.ok, `S39 load solved draft quality: ${draftQualityRes.status}`);
+  check(
+    draftQualityRes.data.wishes?.rate !== null && draftQualityRes.data.wishes.rate < 1,
+    `S39 AC-03: draftPeriod has genuine unmet preferences (wishes.rate=${draftQualityRes.data.wishes?.rate})`,
+  );
 
   const pubJobRes = await apiCall("POST", `/wards/${wardId}/periods/${pubPeriod.id}/solve-jobs`, {
     time_limit_s: 20,
@@ -266,10 +306,10 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   );
 
   await page.getByText("查看依据", { exact: true }).click();
-  await page.locator('[data-cell="S002|2049-06-10"]').click();
+  await page.locator(`[data-cell="${unmetPrefStaffCode}|2049-06-09"]`).click();
   const activeInsightPane = page.locator('.insights [role="tabpanel"]:visible');
   await activeInsightPane.getByText("来源").first().waitFor({ timeout: 10000 });
-  await activeInsightPane.locator(".ant-list-item").first().waitFor({ timeout: 10000 });
+  await activeInsightPane.locator(".ant-list-item", { hasText: "未满足偏好" }).first().waitFor({ timeout: 10000 });
   await page.waitForTimeout(250);
 
   const violatedCount = await page.locator(".grid-cell.violated").count();
@@ -277,14 +317,17 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
     .map((s) => s.trim())
     .filter(Boolean);
   const insightsText = await activeInsightPane.innerText();
+  const unmetPrefLine = explainItems.find((line) => line.includes("未满足偏好"));
   check(
     violatedCount > 0 &&
       insightsText.includes("来源") &&
-      explainItems.length >= 1 &&
-      explainItems.some((line) => /请假|违反|满足|规则|班|夜班|休息/.test(line)),
-    `S39 AC-03: workbench displays live conflict alerts (${violatedCount} cells) and concrete explanation reasons (${explainItems[0]})`,
+      Boolean(unmetPrefLine) &&
+      /个人意愿|不希望上班/.test(unmetPrefLine ?? ""),
+    `S39 AC-03: workbench displays live conflict alerts (${violatedCount} cells) and concrete unsatisfied preference explanation (${unmetPrefLine ?? "missing"})`,
   );
-  const shot03 = await captureAndVerifyPng(page, "03-violations-and-preference-explain.png");
+  const shot03 = await captureAndVerifyPng(page, "03-violations-and-preference-explain.png", {
+    fullPage: true,
+  });
   check(true, `S39 AC-03: captured 03-violations-and-preference-explain.png (${shot03.size} bytes)`);
 
   // Revert edit via Undo so workspace stays clean

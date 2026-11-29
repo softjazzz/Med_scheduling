@@ -246,16 +246,23 @@ export async function verifyS36TieredOncallLedger(args) {
   await page.locator(".ant-table-row", { hasText: "已呼叫" }).first().waitFor({ timeout: 10000 });
   check(true, "S36 AC-02/03: on-call event initiated via UI");
 
-  // Arrive cross-midnight at nextDate 00:15
+  // Arrive cross-midnight at nextDate 00:15 via explicit Backfill toggle (P1-11)
   await page.locator('[data-testid^="event-arrive-btn-"]').first().click();
   const arriveModal = page.locator('[data-testid="oncall-arrive-modal"]');
   await arriveModal.waitFor({ timeout: 5000 });
+  check(
+    (await arriveModal.locator('[data-testid="arrive-realtime-hint"]').isVisible()) &&
+      (await arriveModal.locator('[data-testid="arrive-at-input"]').count()) === 0,
+    "P1-11: PC arrive modal defaults to real-time server clock without prefilled datetime input",
+  );
+  await arriveModal.locator('[data-testid="arrive-backfill-checkbox"]').check();
+  await arriveModal.locator('[data-testid="arrive-at-input"]').waitFor({ timeout: 5000 });
   await arriveModal.locator('[data-testid="arrive-at-input"]').fill(`${nextDate} 00:15`);
   await arriveModal.locator('[data-testid="arrive-note-input"]').fill("已到岗接诊");
   await page.locator(".ant-modal-footer button.ant-btn-primary").click();
   await page.getByText("签到到岗已记录").waitFor({ timeout: 10000 });
   await page.locator(".ant-table-row", { hasText: "已到岗" }).first().waitFor({ timeout: 10000 });
-  check(true, "S36 AC-03: cross-midnight arrival recorded via UI");
+  check(true, "S36 AC-03: cross-midnight arrival backfilled via explicit Backfill toggle");
 
   // Verify duplicate arrival with a different Idempotency-Key returns 409 ONCALL_ALREADY_ARRIVED
   const eventsRes = await apiCall(
@@ -277,16 +284,160 @@ export async function verifyS36TieredOncallLedger(args) {
     `S36 AC-03: duplicate arrival rejected with 409 ONCALL_ALREADY_ARRIVED (got ${dupArrive.status} ${dupArrive.data?.code})`,
   );
 
-  // Handover cross-midnight at nextDate 02:30 -> actual_on_duty_minutes == 135, duty_date == firstDate
+  // Handover cross-midnight at nextDate 02:30 via explicit Backfill toggle -> 135 min on firstDate
   await page.locator('[data-testid^="event-handover-btn-"]').first().click();
   const handoverModal = page.locator('[data-testid="oncall-handover-modal"]');
   await handoverModal.waitFor({ timeout: 5000 });
+  check(
+    (await handoverModal.locator('[data-testid="handover-realtime-hint"]').isVisible()) &&
+      (await handoverModal.locator('[data-testid="handover-at-input"]').count()) === 0,
+    "P1-11: PC handover modal defaults to real-time server clock without prefilled datetime input",
+  );
+  await handoverModal.locator('[data-testid="handover-backfill-checkbox"]').check();
+  await handoverModal.locator('[data-testid="handover-at-input"]').waitFor({ timeout: 5000 });
   await handoverModal.locator('[data-testid="handover-at-input"]').fill(`${nextDate} 02:30`);
   await handoverModal.locator('[data-testid="handover-note-input"]').fill("手术结束交接完成");
   await page.locator(".ant-modal-footer button.ant-btn-primary").click();
   await page.getByText("交接完成，实到 135 分钟").waitFor({ timeout: 10000 });
   await page.locator(".ant-table-row", { hasText: "135 分钟" }).first().waitFor({ timeout: 10000 });
   check(true, "S36 AC-02/03: cross-midnight handover computes exact 135 actual_on_duty_minutes on original duty_date");
+
+  // P1-11: Verify PC manager default real-time arrive & handover submit null timestamps (never +15/+90min)
+  const pcRealtimeStaffId =
+    schedListRes.data.find((s) => s.staff_id !== s36.nurse_staff_id)?.staff_id ?? s36.nurse_staff_id;
+  const pcNowUtc = new Date();
+  const pcCalledShanghai = new Date(pcNowUtc.getTime() + 8 * 3600_000 - 2 * 60_000);
+  const pcPad2 = (n) => String(n).padStart(2, "0");
+  const pcDutyDate = `${pcCalledShanghai.getUTCFullYear()}-${pcPad2(pcCalledShanghai.getUTCMonth() + 1)}-${pcPad2(pcCalledShanghai.getUTCDate())}`;
+  const pcCalledAtIso = `${pcDutyDate}T${pcPad2(pcCalledShanghai.getUTCHours())}:${pcPad2(pcCalledShanghai.getUTCMinutes())}:${pcPad2(pcCalledShanghai.getUTCSeconds())}+08:00`;
+
+  const pcDefRes = await apiCall(
+    "POST",
+    "/oncall/definitions",
+    {
+      tier: "oncall_tier2",
+      scope_level: "department",
+      scope_id: s36.department_id,
+      name: "S36PC实时二值",
+      shift_code: "PC实",
+      default_segments: [{ start: "00:00", end: "00:00", day_offset: 0 }],
+    },
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(pcDefRes.ok, `create PC realtime def: ${pcDefRes.status}`);
+  const pcRotRes = await apiCall(
+    "PUT",
+    `/oncall/definitions/${pcDefRes.data.id}/rotation`,
+    {
+      expected_version: pcDefRes.data.version,
+      members: [{ staff_id: pcRealtimeStaffId, sort_order: 0 }],
+    },
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(pcRotRes.ok, `set PC realtime rotation: ${pcRotRes.status}`);
+  const pcSchedRes = await apiCall(
+    "POST",
+    "/oncall/schedules",
+    {
+      definition_id: pcDefRes.data.id,
+      duty_date: pcDutyDate,
+      staff_id: pcRealtimeStaffId,
+      segments: [{ start: "00:00", end: "00:00", day_offset: 0 }],
+    },
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(pcSchedRes.ok, `create PC realtime sched: ${pcSchedRes.status}`);
+  const pcPubRes = await apiCall(
+    "POST",
+    "/oncall/schedules/publish",
+    {
+      tier: "oncall_tier2",
+      scope_level: "department",
+      scope_id: s36.department_id,
+      date_from: pcDutyDate,
+      date_to: pcDutyDate,
+      definition_id: pcDefRes.data.id,
+    },
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(pcPubRes.ok, `publish PC realtime sched: ${pcPubRes.status}`);
+  const pcCallRes = await apiCall(
+    "POST",
+    "/oncall/events",
+    {
+      source_kind: "tiered_oncall_schedule",
+      source_schedule_entry_id: pcSchedRes.data.id,
+      called_at: pcCalledAtIso,
+      call_reason: "PC实时签到验收",
+    },
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(pcCallRes.ok, `create PC realtime call: ${pcCallRes.status}`);
+  const pcEvId = pcCallRes.data.id;
+
+  let pcArrivePayload = null;
+  let pcHandoverPayload = null;
+  const onPcRealtimeReq = (req) => {
+    if (req.method() !== "POST") return;
+    if (req.url().endsWith(`/oncall/events/${pcEvId}/arrive`)) {
+      pcArrivePayload = req.postDataJSON();
+    } else if (req.url().endsWith(`/oncall/events/${pcEvId}/handover`)) {
+      pcHandoverPayload = req.postDataJSON();
+    }
+  };
+  page.on("request", onPcRealtimeReq);
+  try {
+    await page.getByRole("button", { name: /刷\s*新/ }).click();
+    await page.locator(`[data-testid="event-arrive-btn-${pcEvId}"]`).waitFor({ timeout: 10000 });
+    await page.locator(`[data-testid="event-arrive-btn-${pcEvId}"]`).click();
+    await arriveModal.waitFor({ timeout: 5000 });
+    await arriveModal.locator('[data-testid="arrive-note-input"]').fill("PC实时签到");
+    await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === "POST" &&
+          res.url().endsWith(`/oncall/events/${pcEvId}/arrive`) &&
+          res.ok(),
+      ),
+      page.locator(".ant-modal-footer button.ant-btn-primary").click(),
+    ]);
+
+    await page.locator(`[data-testid="event-handover-btn-${pcEvId}"]`).waitFor({ timeout: 10000 });
+    await page.locator(`[data-testid="event-handover-btn-${pcEvId}"]`).click();
+    await handoverModal.waitFor({ timeout: 5000 });
+    await handoverModal.locator('[data-testid="handover-note-input"]').fill("PC实时交接");
+    await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === "POST" &&
+          res.url().endsWith(`/oncall/events/${pcEvId}/handover`) &&
+          res.ok(),
+      ),
+      page.locator(".ant-modal-footer button.ant-btn-primary").click(),
+    ]);
+    await page
+      .locator(`[data-testid="event-handover-btn-${pcEvId}"]`)
+      .waitFor({ state: "detached", timeout: 10000 });
+  } finally {
+    page.off("request", onPcRealtimeReq);
+  }
+  const pcEvAfter = await apiCall(
+    "GET",
+    `/oncall/events/${pcEvId}`,
+    undefined,
+    s36.dept_head_nurse_token,
+  );
+  check(
+    pcArrivePayload !== null &&
+      pcArrivePayload.arrived_at === null &&
+      pcHandoverPayload !== null &&
+      pcHandoverPayload.handed_over_at === null &&
+      pcEvAfter.ok &&
+      pcEvAfter.data.status === "handed_over" &&
+      pcEvAfter.data.actual_on_duty_minutes >= 0 &&
+      pcEvAfter.data.actual_on_duty_minutes <= 5,
+    `P1-11: PC default real-time arrive/handover submits null timestamps (arrived_at=${pcArrivePayload?.arrived_at}, handed_over_at=${pcHandoverPayload?.handed_over_at}, actual=${pcEvAfter.data?.actual_on_duty_minutes}m)`,
+  );
 
   // Export Excel ledger
   const [downloadEv] = await Promise.all([

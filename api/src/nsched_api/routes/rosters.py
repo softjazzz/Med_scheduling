@@ -203,7 +203,12 @@ def version_summary(
         "hard_violations": row["hard_violations"],
         "publishable": row["publishable"],
         "stale": is_stale(row, ward, period),
-        "is_head": period["roster_version"] == row["version"],
+        "is_head": (
+            period.get("published_version") is not None
+            and period.get("published_version") == row["version"]
+            if is_nurse
+            else period["roster_version"] == row["version"]
+        ),
         "published": period.get("published_version") == row["version"],
         "rule_set_version": row["rule_set_version"],
         "note": row["note"],

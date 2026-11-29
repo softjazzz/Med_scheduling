@@ -63,6 +63,7 @@ type MobileTab = "roster" | "actions" | "inbox";
 interface BindValues {
   employee_no: string;
   name: string;
+  binding_code?: string;
 }
 
 interface WishValues {
@@ -111,13 +112,32 @@ export function MobilePortal() {
     : (periodsQ.data?.find((p) => p.id === session.periodId) ?? periodsQ.data?.[0] ?? null);
   const periodId = period?.id ?? null;
 
-  // P2-03: Per-loader request sequence guards prevent stale slow responses from overwriting
-  // newer period/ward/scope selections.
+  // P2-03: Per-loader request sequence guards + active scope keys prevent stale slow
+  // responses or post-write callbacks from overwriting newer period/ward/scope selections.
   const rosterSeqRef = useRef(0);
   const actionsSeqRef = useRef(0);
   const inboxSeqRef = useRef(0);
   const oncallSeqRef = useRef(0);
   const hoursSeqRef = useRef(0);
+
+  const periodScopeKey = `${session.ward.id}:${periodId ?? ""}`;
+  const periodScopeKeyRef = useRef(periodScopeKey);
+  periodScopeKeyRef.current = periodScopeKey;
+  const wardUserKey = `${session.ward.id}:${session.me.user.id}:${myStaffId ?? ""}`;
+  const wardUserKeyRef = useRef(wardUserKey);
+  wardUserKeyRef.current = wardUserKey;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isSamePeriodScope = (originKey: string) =>
+    mountedRef.current && periodScopeKeyRef.current === originKey;
+  const isSameWardUserScope = (originKey: string) =>
+    mountedRef.current && wardUserKeyRef.current === originKey;
 
   // Immediately clear stale period-scoped data & edit controls on ward/period switch
   useEffect(() => {
@@ -247,25 +267,31 @@ export function MobilePortal() {
   const myActiveWishCount = myActiveWishes.length;
 
   const handleBind = async (v: BindValues) => {
+    const originPeriodKey = periodScopeKeyRef.current;
     setBusy(true);
     try {
+      const bindingCode = v.binding_code?.trim();
       await api.post("/me/bind-staff", {
         ward_id: session.ward.id,
         employee_no: v.employee_no.trim(),
         name: v.name.trim(),
+        ...(bindingCode ? { binding_code: bindingCode } : {}),
       });
       message.success("实名绑定成功");
       await session.refreshMe();
-      await loadMobileRoster();
+      if (isSamePeriodScope(originPeriodKey)) {
+        await loadMobileRoster();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleSubmitWish = async (v: WishValues) => {
     if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
     setBusy(true);
     try {
       await api.post(`${base}/periods/${period.id}/requests`, {
@@ -277,44 +303,52 @@ export function MobilePortal() {
         shift_codes: v.wish_target === "shifts" ? (v.shift_codes ?? []) : [],
       });
       message.success("意愿已提交");
-      wishForm.resetFields(["range", "shift_codes"]);
-      await loadActionsData();
+      if (isSamePeriodScope(originPeriodKey)) {
+        wishForm.resetFields(["range", "shift_codes"]);
+        await loadActionsData();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleWithdrawWish = async (item: PeriodRequest) => {
     if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
     setBusy(true);
     try {
       await api.post(`${base}/periods/${period.id}/requests/${item.id}/withdraw`, {
         expected_version: item.version,
       });
       message.success("意愿已撤回");
-      await loadActionsData();
+      if (isSamePeriodScope(originPeriodKey)) {
+        await loadActionsData();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleClaimOpenShift = async (item: OpenShift) => {
     if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
     setBusy(true);
     try {
       await api.post(`${base}/periods/${period.id}/open-shifts/${item.id}/claim`, {
         expected_version: item.version,
       });
       message.success("已认领，等待审批");
-      await loadActionsData();
+      if (isSamePeriodScope(originPeriodKey)) {
+        await loadActionsData();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -323,6 +357,7 @@ export function MobilePortal() {
       message.warning("请选择人员、日期与目标班次");
       return;
     }
+    const originPeriodKey = periodScopeKeyRef.current;
     setBusy(true);
     try {
       const currentVer = period.roster_version;
@@ -333,6 +368,7 @@ export function MobilePortal() {
       const fullRoster = await api.get<RosterVersion>(
         `${base}/periods/${period.id}/rosters/${currentVer}`,
       );
+      if (!isSamePeriodScope(originPeriodKey)) return;
       const dateIdx = fullRoster.dates.indexOf(draftDate);
       if (dateIdx < 0 || !fullRoster.cells[draftStaff]) {
         message.error("未找到目标班次格");
@@ -357,17 +393,22 @@ export function MobilePortal() {
         },
       );
       message.success(`移动端草稿已保存为第 ${saved.version} 版`);
-      await periodsQ.reload();
-      await loadMobileRoster();
+      if (isSamePeriodScope(originPeriodKey)) {
+        await periodsQ.reload();
+        if (isSamePeriodScope(originPeriodKey)) {
+          await loadMobileRoster();
+        }
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleMobileSubmitApproval = async () => {
     if (!period || period.roster_version < 1) return;
+    const originPeriodKey = periodScopeKeyRef.current;
     setBusy(true);
     try {
       await api.post(`${base}/periods/${period.id}/approvals/submit`, {
@@ -375,26 +416,34 @@ export function MobilePortal() {
         note: "移动端送审",
       });
       message.success("已从移动端送审，请在 PC 端完成最终发布");
-      await periodsQ.reload();
-      await loadMobileRoster();
+      if (isSamePeriodScope(originPeriodKey)) {
+        await periodsQ.reload();
+        if (isSamePeriodScope(originPeriodKey)) {
+          await loadMobileRoster();
+        }
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const markRead = async (item: BccNotification) => {
     if (item.read_at) return;
+    const originUserKey = wardUserKeyRef.current;
     try {
       await api.post(`/notifications/${item.id}/read`);
-      await loadInbox();
+      if (isSameWardUserScope(originUserKey)) {
+        await loadInbox();
+      }
     } catch (err) {
       message.error(errorText(err));
     }
   };
 
   const handleMobileOncallArrive = async (ev: OncallEvent) => {
+    const originUserKey = wardUserKeyRef.current;
     setBusy(true);
     try {
       await api.post<OncallEvent>(`/oncall/events/${ev.id}/arrive`, {
@@ -403,15 +452,18 @@ export function MobilePortal() {
         expected_version: ev.version,
       });
       message.success("听班签到到岗成功");
-      await Promise.all([loadMyOncallEvents(), loadInbox()]);
+      if (isSameWardUserScope(originUserKey)) {
+        await Promise.all([loadMyOncallEvents(), loadInbox()]);
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleMobileOncallHandover = async (ev: OncallEvent) => {
+    const originUserKey = wardUserKeyRef.current;
     setBusy(true);
     try {
       const updated = await api.post<OncallEvent>(`/oncall/events/${ev.id}/handover`, {
@@ -420,11 +472,13 @@ export function MobilePortal() {
         expected_version: ev.version,
       });
       message.success(`交接完成，实到 ${updated.actual_on_duty_minutes ?? 0} 分钟`);
-      await Promise.all([loadMyOncallEvents(), loadInbox()]);
+      if (isSameWardUserScope(originUserKey)) {
+        await Promise.all([loadMyOncallEvents(), loadInbox()]);
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -764,6 +818,12 @@ export function MobilePortal() {
                   </Form.Item>
                   <Form.Item name="name" label="姓名" rules={[{ required: true }]}>
                     <Input placeholder="请输入姓名" />
+                  </Form.Item>
+                  <Form.Item name="binding_code" label="一次性绑定码（院方发放，选填）">
+                    <Input
+                      placeholder="如院方已发放一次性绑定码请输入"
+                      data-testid="mobile-bind-code-input"
+                    />
                   </Form.Item>
                   <Button type="primary" htmlType="submit" block loading={busy}>
                     确认绑定

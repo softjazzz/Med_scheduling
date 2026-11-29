@@ -267,6 +267,42 @@ export async function verifyS37HoursCompNightAllowance(args) {
     `S37 AC-04: mobile channel settle rejected with 403 PUBLISH_PC_ONLY (got ${h5Settle.status} ${h5Settle.data?.code})`,
   );
 
+  // P1-14: On approved claim, nursing_dept can click "退回重算" -> head_nurse regenerates & resubmits
+  // -> nursing_dept re-approves & freezes via UI (full stale-claim recovery loop)
+  const approvedRejectBtn = page.locator('[data-testid="night-claim-reject-btn-2026-11"]');
+  await approvedRejectBtn.waitFor({ timeout: 10000 });
+  check(
+    (await approvedRejectBtn.innerText()).includes("退回重算"),
+    "P1-14: approved claim shows 退回重算 button for nursing_dept",
+  );
+  await approvedRejectBtn.click();
+  await page.locator('[data-testid="claim-reject-note-input"]').waitFor({ timeout: 5000 });
+  await page.locator('[data-testid="claim-reject-note-input"]').fill("月结前退回重算以恢复草稿");
+  await page.locator(".ant-modal-footer button.ant-btn-primary").click();
+  await page.getByText("2026-11 夜班费申报已退回病区修改").waitFor({ timeout: 10000 });
+  await page
+    .locator('[data-testid="night-claims-table"] .ant-table-row', { hasText: "已退回" })
+    .waitFor({ timeout: 10000 });
+
+  await signInWithToken(page, s37.head_nurse_token, "#/hours-payroll");
+  await selectMonth(page, s37.month);
+  await page.getByRole("tab", { name: "夜班费申报与冻结差额" }).click();
+  await page.locator('[data-testid="night-claim-generate-btn"]').click();
+  await page.getByText(/2026-11 夜班费申报草案已生成/).waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="night-claim-submit-btn-2026-11"]').click();
+  await page.getByText("2026-11 夜班费申报已提交护理部审核").waitFor({ timeout: 10000 });
+
+  await signInWithToken(page, s37.nursing_dept_writer_token, "#/hours-payroll");
+  await selectWardByName(page, "工时夜班费验收病区");
+  await selectMonth(page, s37.month);
+  await page.getByRole("tab", { name: "夜班费申报与冻结差额" }).click();
+  await page.locator('[data-testid="night-claim-approve-btn-2026-11"]').click();
+  await page.getByText("2026-11 夜班费申报审核通过").waitFor({ timeout: 10000 });
+  check(
+    true,
+    "P1-14: approved claim rejected via UI -> regenerated & resubmitted -> re-approved cleanly",
+  );
+
   await page.locator('[data-testid="night-claim-settle-btn-2026-11"]').click();
   await page.getByText("2026-11 已月结冻结，原月快照与工时已锁定").waitFor({ timeout: 10000 });
   await page

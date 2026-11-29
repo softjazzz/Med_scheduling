@@ -133,13 +133,15 @@ export function OncallLedger() {
   const [loadingScheds, setLoadingScheds] = useState(false);
   const [loadingEvents, setLoadingEvents] = useState(false);
 
-  // P2-03: Per-loader request sequence guards prevent slow stale scope/tier responses from
-  // overwriting newer selections.
+  // P2-03: Per-loader request sequence guards + active scope key ref prevent slow stale
+  // scope/tier responses or unmounted-tab post-write callbacks from overwriting newer selections.
   const defsSeqRef = useRef(0);
   const schedsSeqRef = useRef(0);
   const eventsSeqRef = useRef(0);
   const staffSeqRef = useRef(0);
   const scopeResetKey = `${tier}:${scopeLevel}:${effectiveScopeId ?? ""}`;
+  const activeScopeKeyRef = useRef(scopeResetKey);
+  activeScopeKeyRef.current = scopeResetKey;
 
   // Immediately clear stale lists and invalidate in-flight requests when scope/tier changes
   useEffect(() => {
@@ -154,6 +156,8 @@ export function OncallLedger() {
   }, [scopeResetKey]);
 
   const loadDefinitions = useCallback(async () => {
+    const originScopeKey = scopeResetKey;
+    if (originScopeKey !== activeScopeKeyRef.current) return;
     const seq = ++defsSeqRef.current;
     if (isNurse || !effectiveScopeId) {
       setDefinitions([]);
@@ -169,17 +173,21 @@ export function OncallLedger() {
         include_inactive: String(includeInactive),
       });
       const rows = await api.get<OncallDefinition[]>(`/oncall/definitions?${params.toString()}`);
-      if (seq !== defsSeqRef.current) return;
+      if (seq !== defsSeqRef.current || originScopeKey !== activeScopeKeyRef.current) return;
       setDefinitions(rows);
     } catch {
-      if (seq !== defsSeqRef.current) return;
+      if (seq !== defsSeqRef.current || originScopeKey !== activeScopeKeyRef.current) return;
       setDefinitions([]);
     } finally {
-      if (seq === defsSeqRef.current) setLoadingDefs(false);
+      if (seq === defsSeqRef.current && originScopeKey === activeScopeKeyRef.current) {
+        setLoadingDefs(false);
+      }
     }
-  }, [isNurse, effectiveScopeId, tier, scopeLevel, includeInactive]);
+  }, [isNurse, effectiveScopeId, tier, scopeLevel, includeInactive, scopeResetKey]);
 
   const loadSchedules = useCallback(async () => {
+    const originScopeKey = scopeResetKey;
+    if (originScopeKey !== activeScopeKeyRef.current) return;
     const seq = ++schedsSeqRef.current;
     if (isNurse || !effectiveScopeId) {
       setSchedules([]);
@@ -196,17 +204,21 @@ export function OncallLedger() {
         date_to: dateRange[1].format("YYYY-MM-DD"),
       });
       const rows = await api.get<OncallScheduleEntry[]>(`/oncall/schedules?${params.toString()}`);
-      if (seq !== schedsSeqRef.current) return;
+      if (seq !== schedsSeqRef.current || originScopeKey !== activeScopeKeyRef.current) return;
       setSchedules(rows);
     } catch {
-      if (seq !== schedsSeqRef.current) return;
+      if (seq !== schedsSeqRef.current || originScopeKey !== activeScopeKeyRef.current) return;
       setSchedules([]);
     } finally {
-      if (seq === schedsSeqRef.current) setLoadingScheds(false);
+      if (seq === schedsSeqRef.current && originScopeKey === activeScopeKeyRef.current) {
+        setLoadingScheds(false);
+      }
     }
-  }, [isNurse, effectiveScopeId, tier, scopeLevel, dateRange]);
+  }, [isNurse, effectiveScopeId, tier, scopeLevel, dateRange, scopeResetKey]);
 
   const loadEvents = useCallback(async () => {
+    const originScopeKey = scopeResetKey;
+    if (originScopeKey !== activeScopeKeyRef.current) return;
     const seq = ++eventsSeqRef.current;
     setLoadingEvents(true);
     try {
@@ -220,17 +232,21 @@ export function OncallLedger() {
       }
       if (statusFilter) params.set("status", statusFilter);
       const rows = await api.get<OncallEvent[]>(`/oncall/events?${params.toString()}`);
-      if (seq !== eventsSeqRef.current) return;
+      if (seq !== eventsSeqRef.current || originScopeKey !== activeScopeKeyRef.current) return;
       setEvents(rows);
     } catch {
-      if (seq !== eventsSeqRef.current) return;
+      if (seq !== eventsSeqRef.current || originScopeKey !== activeScopeKeyRef.current) return;
       setEvents([]);
     } finally {
-      if (seq === eventsSeqRef.current) setLoadingEvents(false);
+      if (seq === eventsSeqRef.current && originScopeKey === activeScopeKeyRef.current) {
+        setLoadingEvents(false);
+      }
     }
-  }, [isNurse, effectiveScopeId, tier, scopeLevel, statusFilter]);
+  }, [isNurse, effectiveScopeId, tier, scopeLevel, statusFilter, scopeResetKey]);
 
   const loadCandidateStaff = useCallback(async () => {
+    const originScopeKey = scopeResetKey;
+    if (originScopeKey !== activeScopeKeyRef.current) return;
     const seq = ++staffSeqRef.current;
     if (isNurse || !effectiveScopeId) {
       setCandidateStaff([]);
@@ -256,10 +272,10 @@ export function OncallLedger() {
         }
       }),
     );
-    if (seq !== staffSeqRef.current) return;
+    if (seq !== staffSeqRef.current || originScopeKey !== activeScopeKeyRef.current) return;
     results.sort((a, b) => a.staff.code.localeCompare(b.staff.code));
     setCandidateStaff(results);
-  }, [isNurse, effectiveScopeId, scopeLevel, session.me.wards]);
+  }, [isNurse, effectiveScopeId, scopeLevel, session.me.wards, scopeResetKey]);
 
   useEffect(() => {
     void loadDefinitions();

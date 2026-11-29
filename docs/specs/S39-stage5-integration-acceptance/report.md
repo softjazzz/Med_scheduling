@@ -1,10 +1,10 @@
 # S39（采购阶段五）：集成验收与最终交付 — 总验收报告
 
-- **日期**：2026-11-27
+- **日期**：2026-11-29
 - **分支**：`codex/s25-aurora-workbench`
-- **数据库迁移**：阶段五本体零迁移（`0022`）；后续 Codex 审计整改增量加固迁移至唯一 head `0026`（`0023`–`0026` 均支持无损回滚与 S23 升级演练）
-- **提交范围**：`--mode focused`（本地专项门禁与 727/727 全量 Chrome E2E 通过；全量 `engine`/`api` pytest 与 `harness` 待推送至已修复的 GitHub Actions 4 路并行 CI 取得同一提交全绿实证）
-- **独立审计结论**：2026-11-27 Codex 跨切片全仓审计提出的 **6 P0 / 19 P1 / 6 P2（共 31 项）** 已分 4 批全部修复并通过独立对抗式复审（每批 `0 P0 / 0 P1 / 0 P2`），待推送 CI 全绿后复送 Codex 终审
+- **数据库迁移**：阶段五本体零迁移（`0022`）；后续 Codex 审计整改增量加固迁移至唯一 head `0026`。降级策略区分两类：`0023` 支持无损回滚至 `0022`；`0024`/`0025`/`0026` 均配备有状态降级守卫（干净状态可逆回滚并恢复原函数定义，含不可无损还原业务数据时明确拒绝降级，且已用预置真实业务数据的隔离库实跑 `0022 -> 0026` 升级演练）
+- **提交范围**：本次最终候选提交执行**本地全量四路门禁（`Check-Scope: full`：`engine` 全量 + `api` 全量 + `web` 全量 Chrome E2E + WSL `harness`）**；另注：`ci.yml` 语法已修复，但远端 GitHub 私有库 Actions 运行（Run `#46203983885`）因账户账单/消费上限未能启动 runner，待额度恢复后可补跑同一提交云端 CI
+- **独立审计结论**：针对 2026-11-27 第一轮与 2026-11-28 第二轮 Codex 全仓独立审计指出的全部缺陷与回归，已完成两轮分批根因修复与独立对抗式复审（每批 `0 P0 / 0 P1 / 0 P2`），并在最终提交执行本地全量四路门禁，待复送 Codex 终审签收
 
 ## 1. 院方采购 14 切片全量交付总台账（14 / 14 = 100%）
 
@@ -43,12 +43,12 @@
 
 | 编号 | 文件路径 | 视口 | 大小 | 验收内容 |
 |---|---|---|---|---|
-| 01 | `screenshots/01-rules-config-priority.png` | `1440×900` | 485,940 B | 规则配置、参数治理与固定优先顺序展示（`head_nurse` 侧边栏严格 8 项） |
-| 02 | `screenshots/02-manual-and-smart-solve.png` | `1440×900` | 277,706 B | 手工排班网格与三段式智能排班抽屉 |
-| 03 | `screenshots/03-violations-and-preference-explain.png` | `1440×900` | 453,407 B | 排班结果、实时硬冲突告警与未满足偏好依据解释 |
-| 04 | `screenshots/04-mobile-nurse-preference-and-roster.png` | `390×844` | 70,170 B | 移动端护士意愿提交与生效班表（0px 水平溢出，UI/API 双重脱敏零泄露） |
-| 05 | `screenshots/05-head-nurse-draft-and-approval.png` | `1440×900` | 268,925 B | 护士长草稿编辑与审批流转抽屉 |
-| 06 | `screenshots/06-procurement-end-to-end-summary.png` | `1440×900` | 382,427 B | 阶段四护理部看板 / 分级听班 / 工时夜班费 / 五维组织报表全链贯通总览 |
+| 01 | `screenshots/01-rules-config-priority.png` | `1440×900` | 485,866 B | 规则配置、参数治理与固定优先顺序展示（`head_nurse` 侧边栏严格 8 项） |
+| 02 | `screenshots/02-manual-and-smart-solve.png` | `1440×900` | 275,281 B | 手工排班网格与三段式智能排班抽屉 |
+| 03 | `screenshots/03-violations-and-preference-explain.png` | `1440×900` | 655,318 B | 排班结果、实时硬冲突告警与未满足偏好依据解释（同框展示具体偏好未满足原因） |
+| 04 | `screenshots/04-mobile-nurse-preference-and-roster.png` | `390×844` | 93,913 B | 移动端护士意愿提交/撤回与生效班表（0px 水平溢出，UI/API 双重全行递归脱敏零泄露） |
+| 05 | `screenshots/05-head-nurse-draft-and-approval.png` | `1440×900` | 269,255 B | 护士长草稿编辑与审批流转抽屉 |
+| 06 | `screenshots/06-procurement-end-to-end-summary.png` | `1440×900` | 381,861 B | 阶段四护理部看板 / 分级听班 / 工时夜班费 / 五维组织报表全链贯通总览 |
 
 ## 4. S19/S23（`0022`）部署前置与核心不变量复核（AC-04 ~ AC-06）
 
@@ -61,18 +61,22 @@
 为避免过度汇总，验收证据严格拆分为以下四层独立表述：
 
 1. **引擎合成观测证据**：`docs/results/s39-surgical80-4wards-observation.json` 证明 80 人 × 4 病区 × 14 天在 CP-SAT 引擎内以 `15.802s` 求得 `optimal` 并经 `evaluate_schedule()` 独立校验 0 硬违规（`hospital_formal_acceptance = false`），该结果不等价于 80 人公开 API 全流程计时。
-2. **公开 API 与隔离库回归证据**：24 人 × 4 病区 × 7 天公开联合求解 API 回归、S23 `0007 -> 0026` 全链路升降级演练、56 表 RLS 元数据审计及 25 张核心业务表有数据正对照 + 四维负对照（空 GUC / 跨租户 / 同租户异区 / 撤权）均已实证通过；2026-11-27 Codex 审计指出的全部 **31 项缺陷（6 P0 / 19 P1 / 6 P2）** 均已完成 TDD 红→绿修复与对抗式复审（见第 6 节）。
-3. **浏览器界面证据**：6 张真实 Chrome PNG 与 **727/727** 全量 Chrome E2E 通过（200 人 `1440px p95 = 18.10ms`、`390px p95 = 18.20ms`，实时校验 max `73ms <= 300ms`），已补齐 390px H5 意愿提交→撤回→脱敏班表真操作、慢响应竞态保护与截图 03 冲突解释强断言。
-4. **待外部输入 / 院方实网联调（不提前虚构）**：
+2. **公开 API 与隔离库回归证据**：24 人 × 4 病区 × 7 天公开联合求解 API 回归、S23 `0007 -> 0026` 升级演练、**预置真实存量业务数据（旧委托 + 已核销/已过期调休 + 7 字段门禁流水）的 `0022 -> 0026` 升级演练**、全库 56 表（51 业务表）RLS 元数据审计，以及 **25 张核心业务表**有数据正对照 + 四维负对照（空 GUC / 跨租户 / 同租户异病区与兄弟病区拒绝行 / 撤权与直连 SQL BCC 撤权）均已实证通过（注：上述两项分别表述「51 表均已启用 RLS 与策略」及「25 张核心业务表完成有数据四维策略行为验证」，不混同表述为 51 表全部有数据四维验证）。
+3. **浏览器界面证据**：6 张已刷新的真实 Chrome PNG 与全量 Chrome E2E 通过（含 `useLoad` 首错非永转圈、PC 听班默认实时与显式补录分离、`approved` 申报「退回重算」UI 恢复闭环、H5 意愿提交→撤回→脱敏班表、写后刷新范围守卫、截图 03 真实未满足偏好原因同框、以及 200 人 `p95 <= 33ms` 基线）。
+4. **待外部输入 / 院方实网联调与边界声明（不提前虚构）**：
+   - **PC 通道终端可信度边界（`P2-06`）**：当前服务端依据显式通道标识（`X-Client-Channel`）阻断移动端直接调用发布/审核/推送 API（`403 PUBLISH_PC_ONLY`），满足现有约定但不等同于可信终端硬件/网关证明；若院方要求强制可信终端隔离，需在生产接入院方统一认证网关/SSO 签发可信通道声明。
    - **PRD §17.9**：院方正式 52/80 人脱敏分布与计时起止点确认、岗位组合边界与调休/夜班费最终制度算例、审批链与“完成”归并口径、HR/门禁/绩效实网地址与测试环境联调。
    - **既有外部依赖切片（按原规划独立管理）**：S06（实网告警通道）、S09（真实历史数据试点）、S11（微信小程序主体资质与正式发布授权）、S12（真实生产部署与切流授权）。
 
-## 6. Codex 独立审计整改闭环台账（31 / 31 已修复，待推送 CI 验证）
+## 6. Codex 两轮独立审计整改闭环台账
 
 | 批次 | 提交 | 覆盖审计编号 | 核心根因修复与实证测试 |
 |---|---|---|---|
-| 第 0 批 | `7e7b794` | `P1-19` | 修复 `.github/workflows/ci.yml` `api`/`web` job 级 `runner.temp` 语法错误（改于 step 写入 `$GITHUB_ENV`），拆分 S39 四层证据边界 |
-| 第 1 批 A 线 | `f63ffaf` | `P0-01`~`P0-06`, `P1-07`~`P1-09` | 迁移 `0023`；HR 调动同事务承接未到期孕哺/资质/账号绑定；联合与单病区 worker 完整保存/锁定 `oncall_assignments` 与回读校验；听班发布前统一资格与孕哺拦截；T04 禁听班 + `history.oncall_tail`；发布冻结 `is_night`/`segments`；外援 DB 受信属性复验；同码异时段/跨区身份冲突/支援撤权拦截（Engine 5 + API 14 对抗测试） |
-| 第 1 批 B 线 | `ba0521b` | `P1-01`~`P1-06`, `P2-06` | 迁移 `0024`；拆分本岗与排班委托孕哺权限；拆分全院与局部 `nursing_dept` 财务/模板/绩效批次 `covered_ward_ids` 权限；全仓幂等缓存命中前 `authorize` 鉴权；`trusted_employee_no` + 单次绑定码；加固全库 20 个 `SECURITY DEFINER` 函数；跨院区拒绝行隔离；BCC 无条件仅可更新 `read_at`（API 12 对抗测试） |
-| 第 2 批 | `af3f97f` | `P1-10`~`P1-18` | 迁移 `0025`；换班/开放班共享 `publish_roster_mutation` 保留冻结值并同步工时；移除手机 `+15/+45min` 伪造改服务端实时时间；夜班费 `actual>adjusted>plan` 去重含跨午夜对齐；听班已结月重同步 `no_op` 与 `existing_delta` 短路；全局升序病区月份锁与防漏差额；5 类原单真伪校验与调休 `remaining_minutes` FIFO 扣减；并发绩效原子认领防双计；失租 worker `RETURNING` 释锁；打印版本严格匹配与月表/月 Excel 完整听班（API 11 并发守恒测试 + Web 5 单测） |
-| 第 3 批 | 本次提交 | `P2-01`~`P2-05` | 迁移 `0026`；25 表有数据正对照 + 四维负对照真 RLS 验证；屏蔽护士周期草稿头 + H5 意愿撤回 + S39 强断言；`MobilePortal`/`OncallLedger` 请求序号防竞态 + `page.route` 慢响应 E2E；门禁 16 字段摘要、拒绝流水部分唯一索引、绩效重放强制 `Idempotency-Key`、5 处 `.xlsx` 统一 `excel_safe` 防公式注入；`0012` `downgrade()` 拦截单主班持久 ID；全量 Chrome E2E **727/727 通过** |
+| 第一轮 第 0 批 | `7e7b794` | `P1-19` | 修复 `.github/workflows/ci.yml` `api`/`web` job 级 `runner.temp` 语法错误（改于 step 写入 `$GITHUB_ENV`），拆分 S39 四层证据边界 |
+| 第一轮 第 1 批 A 线 | `f63ffaf` | `P0-01`~`P0-06`, `P1-07`~`P1-09` | 迁移 `0023`；HR 调动承接未到期孕哺/资质/账号绑定；单区与联合 worker 保存/锁定 `oncall_assignments`；听班资格与孕哺拦截；T04 禁听班 + `history.oncall_tail`；发布冻结 `is_night`/`segments`；外援 DB 受信属性复验；同码异时段/跨区身份冲突/支援撤权拦截 |
+| 第一轮 第 1 批 B 线 | `ba0521b` | `P1-01`~`P1-06`, `P2-06` | 迁移 `0024`；拆分本岗与委托孕哺权限；拆分全院与局部 `nursing_dept` 财务/模板/绩效 `covered_ward_ids` 权限；全仓幂等缓存前 `authorize`；`trusted_employee_no` + 绑定码；加固全库 20 个 `SECURITY DEFINER` 函数；跨院区拒绝行隔离；BCC 无条件仅可更新 `read_at` |
+| 第一轮 第 2 批 | `af3f97f` | `P1-10`~`P1-18` | 迁移 `0025`；换班/开放班共享 `publish_roster_mutation`；手机实时签到时间；夜班费 `actual>adjusted>plan` 去重；听班已结月重同步 `no_op`；全局升序病区月份锁与防漏差额；5 类原单核验与调休 FIFO `remaining_minutes`；并发绩效原子认领；失租 worker `RETURNING` 释锁；打印版本严配与月表/月 Excel 听班 |
+| 第一轮 第 3 批 | `dadf1f3` | `P2-01`~`P2-05` | 迁移 `0026`；25 表有数据四维 RLS；屏蔽护士周期草稿头 + H5 意愿撤回；异步序号防竞态；门禁 16 字段摘要、拒绝流水部分唯一索引、绩效重放强制 `Idempotency-Key`、5 处 `.xlsx` 统一 `excel_safe`；`0012` `downgrade()` 拦截单主班持久 ID |
+| 第二轮 R2-A | `592a474` | 第二轮硬规则/回归清零 | 联合带教 `T08` 按实际服务病区统一计容（`PairingParams.ward_id` + 本区/外援共用 `FZ` 冻结别名）；跨区同码别名展开全部人员硬规则（含 `T13` `steps`）；落库独立复验门控采纳与 `publishable` + 锁定院区三值 `campus` 往返；旧班表无关换班从不可变 `solve_input` 还原 `is_night`；`_active_oncall_codes` 保留 `states`-only 选择器并跳过全部 `PairingParams`/`TransitionSequence`；`history.oncall_tail` 按冻结槽位校验；空轮转名单发布拦截；HR 并发调动 `WHERE archived_at IS NULL RETURNING id` 原子认领；旧 `/swaps` 保留完整 `assignments` 与同码外援隔离（Engine 3 + API 9 新增测试） |
+| 第二轮 R2-B | `a05e44b` | 第二轮迁移/权限/财务清零 | 修复 `0025` `GREATEST`/`LEAST` SQL 阻断并实跑预置真实存量业务数据的 `0022 -> 0026` 升级；`0024` 精准回填旧委托、同范围不覆盖本岗、不可无损状态降级守卫及恢复 `0014` 模板同步；局部护理部授权范围收敛（API + RLS）与模板写权；`staff` 幂等重放 `sanitize_replay` 剥离失权敏感字段；绑定码绑定目标 `binding_code_staff_id`；精确 20 个 `SECURITY DEFINER` 函数签名与 ACL 断言；分离导航祖先院区与 `app_campus_data_read/write_ids()`（补同院区兄弟病区拒绝行隔离）；门禁矛盾字段 `409` + 7/16 字段版本化摘要兼容；手工 `actual_attendance` 跨午夜对齐；外援夜班费归属 `staff_ward_id` 复合 FK 无 500；`correction_key` 409 优先于 422；`0012` `downgrade()` 逐条核对精确重建 ID（API 12 新增测试） |
+| 第二轮 R2-C（全量门禁提交） | 本次提交（`Check-Scope: full`） | 第二轮前端/导出/证据清零 + 本地全量门禁 | 修复 `useLoad` 首错永转圈；PC 听班默认实时与显式 Backfill 补录分离；`NightAllowanceTab` `approved` 态「退回重算」UI 恢复闭环；Mobile/PC 表单支持可选 `binding_code`；写后刷新范围 key 守卫；护士版本列表/详情 `is_head` 掩码；周班表与旧统计 Excel 全部接入 `excel_safe`；`explain.py` 未满足偏好原因 + 刷新 6 张 S39 PNG（默认 `os.tmpdir()` 无脏树）；在同一最终提交上串行跑通**全量四路门禁（`engine` + `api` + `web` + WSL `harness`）** |

@@ -544,17 +544,32 @@ export function NightAllowanceTab({
                     </>
                   )}
                   {isNursingDept && r.status === "approved" && (
-                    <Button
-                      size="small"
-                      type="primary"
-                      danger
-                      icon={<LockOutlined />}
-                      loading={busy}
-                      onClick={() => void handleSettleClaim(r)}
-                      data-testid={`night-claim-settle-btn-${r.settlement_month}`}
-                    >
-                      月结冻结
-                    </Button>
+                    <>
+                      <Button
+                        size="small"
+                        type="primary"
+                        danger
+                        icon={<LockOutlined />}
+                        loading={busy}
+                        onClick={() => void handleSettleClaim(r)}
+                        data-testid={`night-claim-settle-btn-${r.settlement_month}`}
+                      >
+                        月结冻结
+                      </Button>
+                      <Button
+                        size="small"
+                        danger
+                        icon={<CloseOutlined />}
+                        loading={busy}
+                        onClick={() => {
+                          setRejectTarget(r);
+                          setRejectNote("");
+                        }}
+                        data-testid={`night-claim-reject-btn-${r.settlement_month}`}
+                      >
+                        退回重算
+                      </Button>
+                    </>
                   )}
                   {canWriteClaim && r.status === "settled" && (
                     <Button

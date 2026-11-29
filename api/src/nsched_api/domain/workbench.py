@@ -21,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from nsched_api.db import Conn
 from nsched_api.domain.config import NON_COVERAGE_LABELS, load_staff
 from nsched_api.domain.diagnosis import STRUCTURAL_REASONS
+from nsched_api.domain.excel_safe import append_safe_row, set_safe_cell
 from nsched_api.domain.quality import staff_stats, violation_out
 from nsched_api.domain.rule_governance import resolve_effective_governance
 
@@ -942,10 +943,14 @@ def export_workbook(
     status = "草案，未发布" if draft else "已发布"  # S10 AC-05
     if hard_violations:
         status += f"，有 {hard_violations} 处违规，不可发布"
-    ws["A1"] = f"{ward_name} {dates[0].isoformat()} 至 {dates[-1].isoformat()} 排班表（{status}）"
+    set_safe_cell(
+        ws,
+        "A1",
+        f"{ward_name} {dates[0].isoformat()} 至 {dates[-1].isoformat()} 排班表（{status}）",
+    )
     ws["A1"].font = Font(bold=True, size=14, color="C00000" if draft else "000000")
     header = ["姓名", "代号"] + [f"{d.month}/{d.day} {WEEKDAYS[d.weekday()]}" for d in dates]
-    ws.append(header)
+    append_safe_row(ws, header)
     weekend_fill = PatternFill("solid", fgColor="FFF7E6")
     for col, d in enumerate(dates, start=3):
         cell = ws.cell(row=2, column=col)
@@ -954,8 +959,7 @@ def export_workbook(
             cell.fill = weekend_fill
         ws.column_dimensions[get_column_letter(col)].width = 7
     for staff in sorted(cells):
-        ws.append([names.get(staff, staff), staff, *cells[staff]])
-        row = ws.max_row
+        row = append_safe_row(ws, [names.get(staff, staff), staff, *cells[staff]])
         for col, code in enumerate(cells[staff], start=3):
             color = shift_colors.get(code)
             cell = ws.cell(row=row, column=col)

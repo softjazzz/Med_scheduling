@@ -84,6 +84,7 @@ def _set_gucs(
     actor_role: str | None = None,
     actor_user_id: uuid.UUID | None = None,
     actor_staff_id: uuid.UUID | None = None,
+    has_tenant_write_scope: bool | None = None,
 ) -> None:
     def _join(ids: list[uuid.UUID] | None) -> str:
         return ",".join(str(x) for x in (ids or ()))
@@ -120,6 +121,11 @@ def _set_gucs(
         conn.execute("SELECT set_config('app.actor_user_id', %s, true)", (str(actor_user_id),))
     if actor_staff_id is not None:
         conn.execute("SELECT set_config('app.actor_staff_id', %s, true)", (str(actor_staff_id),))
+    if has_tenant_write_scope is not None:
+        conn.execute(
+            "SELECT set_config('app.has_tenant_write_scope', %s, true)",
+            ("true" if has_tenant_write_scope else "false",),
+        )
 
 
 def _seed_staff(
@@ -616,6 +622,7 @@ def test_rls_prevents_self_escalation_and_enforces_specialist_scope_rules(
             tenant_id=org.tenant_a,
             actor_role="nursing_dept",
             actor_user_id=org.user_nursing_a,
+            has_tenant_write_scope=True,
         )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(
@@ -629,6 +636,7 @@ def test_rls_prevents_self_escalation_and_enforces_specialist_scope_rules(
             tenant_id=org.tenant_a,
             actor_role="nursing_dept",
             actor_user_id=org.user_nursing_a,
+            has_tenant_write_scope=True,
         )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("SELECT promote_specialist_role(%s)", (org.user_head_x1,))
@@ -654,6 +662,7 @@ def test_rls_prevents_self_escalation_and_enforces_specialist_scope_rules(
             tenant_id=org.tenant_a,
             actor_role="nursing_dept",
             actor_user_id=org.user_nursing_a,
+            has_tenant_write_scope=True,
         )
         conn.execute(
             "INSERT INTO user_org_scope "

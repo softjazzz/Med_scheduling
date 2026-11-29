@@ -69,8 +69,11 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
             and params_dumped.get("include_external_published_nights") is False
         ):
             params_dumped.pop("include_external_published_nights", None)
-        elif rule.template == "T08" and params_dumped.get("max_mentees_per_mentor") is None:
-            params_dumped.pop("max_mentees_per_mentor", None)
+        elif rule.template == "T08":
+            if params_dumped.get("max_mentees_per_mentor") is None:
+                params_dumped.pop("max_mentees_per_mentor", None)
+            if params_dumped.get("ward_id") is None:
+                params_dumped.pop("ward_id", None)
         elif rule.template == "T14" and params_dumped.get("ward_ids"):
             params_dumped["ward_ids"] = sorted(params_dumped["ward_ids"])
         dumped["params"] = params_dumped

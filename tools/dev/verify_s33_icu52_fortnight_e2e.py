@@ -211,7 +211,7 @@ def run_s33_icu52_fortnight_e2e(*, time_limit_s: int = 30) -> dict[str, Any]:
         cluster.init()
         cluster.start()
         cluster.create_database(db_name)
-        migrate.upgrade(cluster.url(OWNER_ROLE, db_name), "0018")
+        migrate.upgrade(cluster.url(OWNER_ROLE, db_name), "head")
 
         owner_dsn = cluster.dsn(OWNER_ROLE, db_name)
         app_dsn = cluster.dsn(APP_ROLE, db_name)

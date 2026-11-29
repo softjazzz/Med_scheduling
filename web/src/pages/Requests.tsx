@@ -47,6 +47,7 @@ interface NurseWishValues {
 interface BindFormValues {
   employee_no: string;
   name: string;
+  binding_code?: string;
 }
 
 const TARGET_TEXT = { work: "上班", rest: "休息", shifts: "指定班次" } as const;
@@ -167,10 +168,12 @@ export function Requests() {
     setBindBusy(true);
     setSubmitError(null);
     try {
+      const bindingCode = v.binding_code?.trim();
       await api.post("/me/bind-staff", {
         ward_id: session.ward.id,
         employee_no: v.employee_no.trim(),
         name: v.name.trim(),
+        ...(bindingCode ? { binding_code: bindingCode } : {}),
       });
       message.success("实名绑定成功");
       await session.refreshMe();
@@ -318,6 +321,13 @@ export function Requests() {
                         </Form.Item>
                         <Form.Item name="name" rules={[{ required: true, message: "请输入姓名" }]}>
                           <Input placeholder="姓名" aria-label="姓名" />
+                        </Form.Item>
+                        <Form.Item name="binding_code">
+                          <Input
+                            placeholder="一次性绑定码（院方发放，选填）"
+                            aria-label="一次性绑定码"
+                            data-testid="self-bind-code-input"
+                          />
                         </Form.Item>
                         <Button
                           type="primary"

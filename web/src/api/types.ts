@@ -589,7 +589,7 @@ export interface Explanation {
   date: string;
   shift_code: string | null;
   source: "auto" | "manual" | "locked";
-  reasons: { kind: "rule" | "fairness" | "none"; rule_id: string | null; text: string }[];
+  reasons: { kind: "rule" | "preference" | "fairness" | "none"; rule_id: string | null; text: string }[];
 }
 
 export interface ImportPreview {

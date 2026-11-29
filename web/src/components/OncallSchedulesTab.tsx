@@ -17,7 +17,7 @@ import {
   Typography,
 } from "antd";
 import type { Dayjs } from "dayjs";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api/client";
 import type {
@@ -83,6 +83,19 @@ export function OncallSchedulesTab({
   const [manualOpen, setManualOpen] = useState(false);
   const [manualForm] = Form.useForm<ManualScheduleForm>();
 
+  const scopeKey = `${tier}:${scopeLevel}:${scopeId ?? ""}`;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const isSameActiveScope = (originKey: string) =>
+    mountedRef.current && scopeKeyRef.current === originKey;
+
   useEffect(() => {
     if (!selectedDefId || !activeDefs.some((d) => d.id === selectedDefId)) {
       setSelectedDefId(activeDefs[0]?.id);
@@ -98,6 +111,7 @@ export function OncallSchedulesTab({
       message.warning("请先选择听班定义");
       return;
     }
+    const originScopeKey = scopeKeyRef.current;
     setBusy(true);
     try {
       const resp = await api.post<OncallGenerateSchedulesResponse>("/oncall/schedules/generate", {
@@ -107,16 +121,19 @@ export function OncallSchedulesTab({
         overwrite_drafts: false,
       });
       message.success(`已按轮转顺序生成 ${resp.generated_count} 条听班草案`);
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        await onReload();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handlePublish = async () => {
     if (!scopeId) return;
+    const originScopeKey = scopeKeyRef.current;
     setBusy(true);
     try {
       const resp = await api.post<OncallPublishSchedulesResponse>("/oncall/schedules/publish", {
@@ -130,11 +147,13 @@ export function OncallSchedulesTab({
       message.success(
         `已发布 ${resp.published_count} 条${ONCALL_TIER_TEXT[tier]}排班（第 ${resp.published_version} 版）并发送私发通知`,
       );
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        await onReload();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -149,6 +168,7 @@ export function OncallSchedulesTab({
   };
 
   const handleManualSave = async (values: ManualScheduleForm) => {
+    const originScopeKey = scopeKeyRef.current;
     setBusy(true);
     try {
       await api.post<OncallScheduleEntry>("/oncall/schedules", {
@@ -158,12 +178,14 @@ export function OncallSchedulesTab({
         note: values.note?.trim() || null,
       });
       message.success("已新增听班草案");
-      setManualOpen(false);
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        setManualOpen(false);
+        await onReload();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 

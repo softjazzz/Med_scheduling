@@ -273,7 +273,10 @@ class ModelBuilder:
         }
         for rule in self.rules:
             params = self.problem.params[rule.id]
-            if isinstance(params, DepartmentBalanceParams | PairingParams):
+            if isinstance(
+                params,
+                DepartmentBalanceParams | PairingParams | FairnessParams | StabilityParams,
+            ):
                 continue
             if isinstance(params, EligibilityParams) and params.mode == "deny":
                 continue

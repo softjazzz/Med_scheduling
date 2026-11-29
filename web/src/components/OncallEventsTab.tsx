@@ -12,6 +12,7 @@ import {
   Alert,
   App,
   Button,
+  Checkbox,
   Empty,
   Form,
   Input,
@@ -23,7 +24,7 @@ import {
   Typography,
 } from "antd";
 import dayjs from "dayjs";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError, download } from "../api/client";
 import type {
@@ -63,12 +64,14 @@ interface CallFormValues {
 }
 
 interface ArriveFormValues {
-  arrived_at: string;
+  backfill?: boolean;
+  arrived_at?: string;
   arrival_note?: string;
 }
 
 interface HandoverFormValues {
-  handed_over_at: string;
+  backfill?: boolean;
+  handed_over_at?: string;
   handover_note?: string;
 }
 
@@ -156,12 +159,27 @@ export function OncallEventsTab({
 
   const [arriveTarget, setArriveTarget] = useState<OncallEvent | null>(null);
   const [arriveForm] = Form.useForm<ArriveFormValues>();
+  const arriveBackfill = Boolean(Form.useWatch("backfill", arriveForm));
 
   const [handoverTarget, setHandoverTarget] = useState<OncallEvent | null>(null);
   const [handoverForm] = Form.useForm<HandoverFormValues>();
+  const handoverBackfill = Boolean(Form.useWatch("backfill", handoverForm));
 
   const [cancelTarget, setCancelTarget] = useState<OncallEvent | null>(null);
   const [cancelForm] = Form.useForm<CancelFormValues>();
+
+  const scopeKey = `${tier}:${scopeLevel}:${scopeId ?? ""}:${statusFilter ?? ""}`;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const isSameActiveScope = (originKey: string) =>
+    mountedRef.current && scopeKeyRef.current === originKey;
 
   const handleApiError = (err: unknown) => {
     const structured = formatConflictNotice(err);
@@ -198,6 +216,7 @@ export function OncallEventsTab({
       message.warning("请选择已发布的听班班次");
       return;
     }
+    const originScopeKey = scopeKeyRef.current;
     setBusy(true);
     setAlertError(null);
     try {
@@ -220,13 +239,15 @@ export function OncallEventsTab({
             };
       await api.post<OncallEvent>("/oncall/events", payload);
       message.success("已发起听班呼叫并发送私发通知");
-      setCallOpen(false);
       notifyInboxChanged();
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        setCallOpen(false);
+        await onReload();
+      }
     } catch (err) {
       handleApiError(err);
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -234,60 +255,75 @@ export function OncallEventsTab({
     setAlertError(null);
     setArriveTarget(ev);
     arriveForm.setFieldsValue({
-      arrived_at: dayjs(ev.called_at).add(15, "minute").format("YYYY-MM-DD HH:mm"),
+      backfill: false,
+      arrived_at: "",
       arrival_note: "",
     });
   };
 
   const handleArrive = async (values: ArriveFormValues) => {
     if (!arriveTarget) return;
+    const originScopeKey = scopeKeyRef.current;
     setBusy(true);
     setAlertError(null);
     try {
+      const customTime =
+        canManage && values.backfill && values.arrived_at?.trim()
+          ? toShanghaiIso(values.arrived_at)
+          : null;
       await api.post<OncallEvent>(`/oncall/events/${arriveTarget.id}/arrive`, {
-        arrived_at: toShanghaiIso(values.arrived_at),
+        arrived_at: customTime,
         arrival_note: values.arrival_note?.trim() || null,
         expected_version: arriveTarget.version,
       });
       message.success("签到到岗已记录");
-      setArriveTarget(null);
       notifyInboxChanged();
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        setArriveTarget(null);
+        await onReload();
+      }
     } catch (err) {
       handleApiError(err);
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const openHandoverModal = (ev: OncallEvent) => {
     setAlertError(null);
     setHandoverTarget(ev);
-    const baseTime = ev.arrived_at ?? ev.called_at;
     handoverForm.setFieldsValue({
-      handed_over_at: dayjs(baseTime).add(90, "minute").format("YYYY-MM-DD HH:mm"),
+      backfill: false,
+      handed_over_at: "",
       handover_note: "",
     });
   };
 
   const handleHandover = async (values: HandoverFormValues) => {
     if (!handoverTarget) return;
+    const originScopeKey = scopeKeyRef.current;
     setBusy(true);
     setAlertError(null);
     try {
+      const customTime =
+        canManage && values.backfill && values.handed_over_at?.trim()
+          ? toShanghaiIso(values.handed_over_at)
+          : null;
       const updated = await api.post<OncallEvent>(`/oncall/events/${handoverTarget.id}/handover`, {
-        handed_over_at: toShanghaiIso(values.handed_over_at),
+        handed_over_at: customTime,
         handover_note: values.handover_note?.trim() || null,
         expected_version: handoverTarget.version,
       });
       message.success(`交接完成，实到 ${updated.actual_on_duty_minutes ?? 0} 分钟`);
-      setHandoverTarget(null);
       notifyInboxChanged();
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        setHandoverTarget(null);
+        await onReload();
+      }
     } catch (err) {
       handleApiError(err);
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -299,6 +335,7 @@ export function OncallEventsTab({
 
   const handleCancel = async (values: CancelFormValues) => {
     if (!cancelTarget) return;
+    const originScopeKey = scopeKeyRef.current;
     setBusy(true);
     setAlertError(null);
     try {
@@ -307,12 +344,14 @@ export function OncallEventsTab({
         expected_version: cancelTarget.version,
       });
       message.success("已取消该听班呼叫");
-      setCancelTarget(null);
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        setCancelTarget(null);
+        await onReload();
+      }
     } catch (err) {
       handleApiError(err);
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -584,13 +623,31 @@ export function OncallEventsTab({
       >
         <div data-testid="oncall-arrive-modal">
           <Form form={arriveForm} layout="vertical" onFinish={(v) => void handleArrive(v)}>
-            <Form.Item
-              name="arrived_at"
-              label="到岗时刻（YYYY-MM-DD HH:mm）"
-              rules={[{ required: true, message: "请输入到岗时刻" }]}
-            >
-              <Input placeholder="2026-12-15 00:15" data-testid="arrive-at-input" />
-            </Form.Item>
+            {!arriveBackfill && (
+              <Alert
+                type="info"
+                showIcon
+                className="mb"
+                title="实时登记：默认按服务端当前时间记录到岗，不预填时间"
+                data-testid="arrive-realtime-hint"
+              />
+            )}
+            {canManage && (
+              <Form.Item name="backfill" valuePropName="checked" style={{ marginBottom: 12 }}>
+                <Checkbox data-testid="arrive-backfill-checkbox">
+                  补录历史时间（Backfill）
+                </Checkbox>
+              </Form.Item>
+            )}
+            {canManage && arriveBackfill && (
+              <Form.Item
+                name="arrived_at"
+                label="补录到岗时刻（YYYY-MM-DD HH:mm）"
+                rules={[{ required: true, message: "请输入补录到岗时刻" }]}
+              >
+                <Input placeholder="YYYY-MM-DD HH:mm" data-testid="arrive-at-input" />
+              </Form.Item>
+            )}
             <Form.Item name="arrival_note" label="签到备注">
               <Input placeholder="可选备注" data-testid="arrive-note-input" />
             </Form.Item>
@@ -610,13 +667,31 @@ export function OncallEventsTab({
       >
         <div data-testid="oncall-handover-modal">
           <Form form={handoverForm} layout="vertical" onFinish={(v) => void handleHandover(v)}>
-            <Form.Item
-              name="handed_over_at"
-              label="交接时刻（YYYY-MM-DD HH:mm）"
-              rules={[{ required: true, message: "请输入交接时刻" }]}
-            >
-              <Input placeholder="2026-12-15 02:30" data-testid="handover-at-input" />
-            </Form.Item>
+            {!handoverBackfill && (
+              <Alert
+                type="info"
+                showIcon
+                className="mb"
+                title="实时登记：默认按服务端当前时间记录交接，不预填时间"
+                data-testid="handover-realtime-hint"
+              />
+            )}
+            {canManage && (
+              <Form.Item name="backfill" valuePropName="checked" style={{ marginBottom: 12 }}>
+                <Checkbox data-testid="handover-backfill-checkbox">
+                  补录历史时间（Backfill）
+                </Checkbox>
+              </Form.Item>
+            )}
+            {canManage && handoverBackfill && (
+              <Form.Item
+                name="handed_over_at"
+                label="补录交接时刻（YYYY-MM-DD HH:mm）"
+                rules={[{ required: true, message: "请输入补录交接时刻" }]}
+              >
+                <Input placeholder="YYYY-MM-DD HH:mm" data-testid="handover-at-input" />
+              </Form.Item>
+            )}
             <Form.Item name="handover_note" label="交接备注">
               <Input placeholder="可选交接说明" data-testid="handover-note-input" />
             </Form.Item>

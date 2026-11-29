@@ -23,7 +23,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api/client";
 import type {
@@ -95,6 +95,21 @@ export function OncallDefinitionsTab({
   const [selectedStaffId, setSelectedStaffId] = useState<string | undefined>(undefined);
   const [savingRotation, setSavingRotation] = useState(false);
 
+  // P2-03: Guard post-write refresh callbacks against scope/tier/includeInactive switches or unmount
+  const scopeKey = `${tier}:${scopeLevel}:${scopeId ?? ""}:${includeInactive}`;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isSameActiveScope = (originKey: string) =>
+    mountedRef.current && scopeKeyRef.current === originKey;
+
   const openCreate = () => {
     setEditing(null);
     form.setFieldsValue({
@@ -126,6 +141,7 @@ export function OncallDefinitionsTab({
 
   const handleSaveDefinition = async (values: DefinitionFormValues) => {
     if (!scopeId) return;
+    const originScopeKey = scopeKeyRef.current;
     setSaving(true);
     try {
       const default_segments = [
@@ -156,16 +172,19 @@ export function OncallDefinitionsTab({
         });
         message.success("听班定义已创建");
       }
-      setModalOpen(false);
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        setModalOpen(false);
+        await onReload();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
   const handleToggleActive = async (def: OncallDefinition) => {
+    const originScopeKey = scopeKeyRef.current;
     setSaving(true);
     try {
       await api.patch<OncallDefinition>(`/oncall/definitions/${def.id}`, {
@@ -173,11 +192,13 @@ export function OncallDefinitionsTab({
         active: !def.active,
       });
       message.success(def.active ? "已停用听班定义" : "已重新启用听班定义");
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        await onReload();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -237,6 +258,7 @@ export function OncallDefinitionsTab({
 
   const saveRotation = async () => {
     if (!rotationDef) return;
+    const originScopeKey = scopeKeyRef.current;
     setSavingRotation(true);
     try {
       await api.put<OncallDefinition>(`/oncall/definitions/${rotationDef.id}/rotation`, {
@@ -250,12 +272,14 @@ export function OncallDefinitionsTab({
         })),
       });
       message.success("轮转顺序已保存");
-      setRotationDef(null);
-      await onReload();
+      if (isSameActiveScope(originScopeKey)) {
+        setRotationDef(null);
+        await onReload();
+      }
     } catch (err) {
       message.error(errorText(err));
     } finally {
-      setSavingRotation(false);
+      if (mountedRef.current) setSavingRotation(false);
     }
   };
 

@@ -15,7 +15,8 @@ from nsched_engine.check import evaluate
 from nsched_engine.check.checker import Violation
 from nsched_engine.index import ProblemIndex
 from nsched_engine.problem.validate import ValidatedProblem
-from nsched_engine.templates.params import CoverageParams
+from nsched_engine.selectors import resolve_dates, resolve_shifts, resolve_staff
+from nsched_engine.templates.params import CoverageParams, PreferenceParams
 
 from nsched_api.domain.diagnosis import STRUCTURAL_REASONS
 
@@ -43,8 +44,6 @@ def _label(problem: ValidatedProblem, rule_id: str) -> str:
 def _coverage_detail(
     problem: ValidatedProblem, roster: Mapping[tuple[str, date], str], rule_id: str, day: date
 ) -> str:
-    from nsched_engine.selectors import resolve_shifts, resolve_staff
-
     p = problem.params.get(rule_id)
     if not isinstance(p, CoverageParams) or p.min is None:
         return ""
@@ -52,6 +51,50 @@ def _coverage_detail(
     shifts = resolve_shifts(p.shifts, problem)
     count = sum(1 for s in staff if roster.get((s, day)) in shifts)
     return f"（当天 {count} 人，要求至少 {p.min} 人）"
+
+
+def _unmet_preference_reasons(
+    problem: ValidatedProblem,
+    staff: str,
+    day: date,
+    code: str | None,
+) -> list[dict[str, Any]]:
+    if code is None:
+        return []
+    shifts = {s.code: s for s in problem.shift_types}
+    out: list[dict[str, Any]] = []
+    for rule in problem.rules:
+        p = problem.params.get(rule.id)
+        if not isinstance(p, PreferenceParams):
+            continue
+        if staff not in resolve_staff(p.staff, problem) or day not in resolve_dates(
+            p.dates, problem
+        ):
+            continue
+        target = resolve_shifts(p.shifts, problem)
+        unmet = (p.kind == "avoid" and code in target) or (
+            p.kind == "prefer" and code not in target
+        )
+        if not unmet:
+            continue
+        mode_text = "不希望" if p.kind == "avoid" else "希望"
+        shift_states = set(p.shifts.states or ())
+        if not p.shifts.codes and shift_states == {"work"}:
+            target_text = "上班"
+        elif not p.shifts.codes and shift_states == {"rest"}:
+            target_text = "休息"
+        else:
+            target_text = "、".join(
+                shifts[c].display_name if c in shifts else c for c in sorted(target)
+            )
+        out.append(
+            {
+                "kind": "preference",
+                "rule_id": rule.id,
+                "text": f"未满足偏好（{_label(problem, rule.id)}：{mode_text}{target_text}）",
+            }
+        )
+    return out
 
 
 def explain(
@@ -114,7 +157,22 @@ def explain(
                             f"“{_label(problem, found[0])}”",
                         }
                     )
-    if not reasons:
+    unmet_prefs = _unmet_preference_reasons(problem, staff, day, code)
+    if unmet_prefs:
+        if reasons:
+            reasons = [unmet_prefs[0], reasons[0]]
+        else:
+            reasons = [
+                unmet_prefs[0],
+                {
+                    "kind": "none",
+                    "rule_id": None,
+                    "text": (
+                        "没有必须遵守的规则要求这一天必须这样排；这是满足全部规则前提下的一种安排"
+                    ),
+                },
+            ]
+    elif not reasons:
         reasons.append(
             {
                 "kind": "none",

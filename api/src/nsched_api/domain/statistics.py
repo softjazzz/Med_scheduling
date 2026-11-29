@@ -20,6 +20,7 @@ from openpyxl.styles import Font
 
 from nsched_api.db import Conn
 from nsched_api.domain.config import load_staff
+from nsched_api.domain.excel_safe import append_safe_row, set_safe_cell
 from nsched_api.domain.ledgers import balances, definitions
 from nsched_api.domain.quality import quality_report
 from nsched_api.domain.rosters import cells_to_roster
@@ -165,15 +166,16 @@ def export_statistics(
     summary = wb.active
     assert summary is not None
     summary.title = "汇总"
-    summary["A1"] = f"{ward} {stats['from']} 至 {stats['to']} 统计（{stats['note']}）"
+    set_safe_cell(summary, "A1", f"{ward} {stats['from']} 至 {stats['to']} 统计（{stats['note']}）")
     summary["A1"].font = Font(bold=True)
     keys = sorted(stats["ledgers"])
     codes = sorted(set(stats["staff"]) | {c for k in keys for c in stats["ledgers"][k]})
     shift_codes = sorted({c for s in stats["staff"].values() for c in s["shift_counts"]})
-    summary.append(
+    append_safe_row(
+        summary,
         ["姓名", "代号", hours_header, "上班天数", "休息天数", "夜班", "周末上班", "节假日上班"]
         + [f"{c}（次）" for c in shift_codes]
-        + [f"台账：{k}" for k in keys]
+        + [f"台账：{k}" for k in keys],
     )
     for code in codes:
         s = stats["staff"].get(code)
@@ -190,11 +192,13 @@ def export_statistics(
             if s
             else [None] * (6 + len(shift_codes))
         )
-        summary.append(
-            [names.get(code, code), code, *base, *(stats["ledgers"][k].get(code, 0) for k in keys)]
+        append_safe_row(
+            summary,
+            [names.get(code, code), code, *base, *(stats["ledgers"][k].get(code, 0) for k in keys)],
         )
     detail = wb.create_sheet("各周期")
-    detail.append(
+    append_safe_row(
+        detail,
         [
             "周期开始",
             "周期结束",
@@ -206,11 +210,12 @@ def export_statistics(
             "周末上班",
             "节假日上班",
             "休息天数",
-        ]
+        ],
     )
     for p in stats["periods"]:
         for code, s in sorted(p["staff"].items()):
-            detail.append(
+            append_safe_row(
+                detail,
                 [
                     p["start_date"],
                     p["end_date"],
@@ -222,7 +227,7 @@ def export_statistics(
                     s["weekends"],
                     s["holidays"],
                     s["rest_days"],
-                ]
+                ],
             )
     buf = io.BytesIO()
     wb.save(buf)

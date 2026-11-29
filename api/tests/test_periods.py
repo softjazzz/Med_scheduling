@@ -130,6 +130,7 @@ def test_leave_and_wishes(head: Api, world: World, nurse: Api) -> None:
         409,
         "VERSION_CONFLICT",
     )
+    # S35: unbound nurse posting to /requests gets STAFF_BINDING_REQUIRED.
     assert_problem(
         nurse.post(
             base,
@@ -141,5 +142,5 @@ def test_leave_and_wishes(head: Api, world: World, nurse: Api) -> None:
             },
         ),
         403,
-        "ROLE_FORBIDDEN",
+        "STAFF_BINDING_REQUIRED",
     )
