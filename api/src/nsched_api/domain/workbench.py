@@ -221,6 +221,243 @@ def _has_cross_ward_support(assignments: Sequence[Mapping[str, Any]] | None, war
     return False
 
 
+def _override_primary_shift_if_needed(
+    item: Mapping[str, Any],
+    *,
+    existing_shift_codes: set[str],
+    existing_shifts_by_code: dict[str, dict[str, Any]],
+    payload: dict[str, Any],
+    variant_cache: dict[tuple[Any, ...], str],
+    alias_meta: dict[str, tuple[str, bool, bool]],
+    prefix: str,
+    label_suffix: str,
+    preserve_local_fields: bool,
+) -> str | None:
+    """Inject or isolate a primary shift definition when frozen attributes differ from template.
+
+    Returns the effective shift code for ``eval_roster`` if overridden/injected, else ``None``.
+    """
+    shift_code = str(item["shift_code"])
+    segs = [
+        {
+            "start": str(seg["start"]),
+            "end": str(seg["end"]),
+            "day_offset": int(seg.get("day_offset") or 0),
+        }
+        for seg in (item.get("segments") or ())
+        if isinstance(seg, Mapping) and seg.get("start") and seg.get("end")
+    ]
+    item_is_night = item.get("is_night")
+    raw_pm = item.get("paid_minutes")
+
+    if shift_code not in existing_shift_codes:
+        eff_is_night = bool(item_is_night) if isinstance(item_is_night, bool) else False
+        eff_state = "work" if (segs or eff_is_night or int(raw_pm or 0) > 0) else "rest"
+        eff_segs = segs or (
+            [{"start": "08:00", "end": "16:00", "day_offset": 0}] if eff_state == "work" else []
+        )
+        new_st: dict[str, Any] = {
+            "code": shift_code,
+            "display_name": shift_code,
+            "state": eff_state,
+            "segments": eff_segs,
+            "paid_minutes": int(raw_pm or 0),
+            "tags": ["night"] if eff_is_night else [],
+        }
+        payload["shift_types"].append(new_st)
+        existing_shift_codes.add(shift_code)
+        existing_shifts_by_code[shift_code] = new_st
+        alias_meta[shift_code] = (shift_code, eff_is_night, True)
+        return shift_code
+
+    existing = existing_shifts_by_code[shift_code]
+    ex_segs = [
+        (
+            str(sg["start"])[:5],
+            str(sg["end"])[:5],
+            int(sg.get("day_offset") or 0),
+        )
+        for sg in (existing.get("segments") or ())
+        if isinstance(sg, Mapping) and sg.get("start") and sg.get("end")
+    ]
+    it_segs = [(sg["start"][:5], sg["end"][:5], sg["day_offset"]) for sg in segs]
+    ex_tags = [str(t) for t in (existing.get("tags") or ())]
+    ex_is_night = "night" in ex_tags
+    eff_is_night = bool(item_is_night) if isinstance(item_is_night, bool) else ex_is_night
+    segs_diff = bool(it_segs) and it_segs != ex_segs
+    night_diff = isinstance(item_is_night, bool) and eff_is_night != ex_is_night
+    ex_paid = int(existing.get("paid_minutes") or 0)
+    paid_min = int(raw_pm) if raw_pm is not None else ex_paid
+    paid_diff = raw_pm is not None and paid_min != ex_paid
+
+    if not (segs_diff or night_diff or paid_diff):
+        return None
+
+    vkey = (prefix, shift_code, tuple(it_segs), eff_is_night, paid_min)
+    temp_code = variant_cache.get(vkey)
+    if temp_code is None:
+        seq = 1
+        while True:
+            cand = f"{prefix}{seq}.{shift_code}"[:16]
+            if cand not in existing_shift_codes:
+                temp_code = cand
+                break
+            seq += 1
+        new_tags = [t for t in ex_tags if t != "night"]
+        if eff_is_night:
+            new_tags.append("night")
+        eff_segs = segs or list(existing.get("segments") or [])
+        eff_state = "work" if (eff_segs or eff_is_night) else str(existing.get("state") or "work")
+        new_st = {
+            "code": temp_code,
+            "display_name": f"{shift_code}({label_suffix})",
+            "state": eff_state,
+            "segments": eff_segs,
+            "paid_minutes": paid_min,
+            "tags": sorted(set(new_tags)),
+        }
+        if preserve_local_fields:
+            for field in ("site", "counts_as_work_day", "counts_as_rest_day"):
+                if existing.get(field) is not None:
+                    new_st[field] = existing[field]
+        payload["shift_types"].append(new_st)
+        existing_shift_codes.add(temp_code)
+        existing_shifts_by_code[temp_code] = new_st
+        variant_cache[vkey] = temp_code
+        alias_meta[temp_code] = (shift_code, eff_is_night, False)
+    return temp_code
+
+
+def _remap_rules_for_shift_aliases(
+    payload: dict[str, Any],
+    alias_meta: Mapping[str, tuple[str, bool, bool]],
+    existing_shifts_by_code: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Propagate frozen/float-out temp shift aliases into rule ShiftSelectors consistently."""
+    if not alias_meta:
+        return
+    from nsched_engine.problem.models import ShiftSelector
+    from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
+
+    def _expand_selector(
+        sel: Any,
+        *,
+        is_main_shifts: bool,
+        gov_kind: str | None,
+    ) -> None:
+        if not isinstance(sel, dict) or not isinstance(sel.get("codes"), list):
+            return
+        codes_list: list[str] = sel["codes"]
+        if is_main_shifts and gov_kind is not None:
+            for tcode, (_orig_code, eff_is_night, _is_new) in alias_meta.items():
+                st_obj = existing_shifts_by_code.get(tcode) or {}
+                st_tags = set(st_obj.get("tags") or ())
+                st_slot = str(st_obj.get("slot") or "primary")
+                if gov_kind == "restrict":
+                    include = eff_is_night or "high_risk" in st_tags or st_slot == "oncall_tier2"
+                elif gov_kind == "indep":
+                    include = eff_is_night or st_slot in ("oncall_tier2", "oncall_tier3")
+                else:
+                    include = eff_is_night
+                if include and tcode not in codes_list:
+                    codes_list.append(tcode)
+        else:
+            for tcode, (orig_code, _eff_is_night, is_new) in alias_meta.items():
+                if not is_new and orig_code in codes_list and tcode not in codes_list:
+                    codes_list.append(tcode)
+
+    for rule in payload.get("rules", []):
+        rid = str(rule.get("id") or "")
+        tmpl = str(rule.get("template") or "")
+        params = rule.get("params") or {}
+        if rid.startswith("gov-restrict-"):
+            gov_kind: str | None = "restrict"
+        elif rid == "gov-independent-duty":
+            gov_kind = "indep"
+        elif rid in (
+            "gov-night-interval",
+            "gov-monthly-night-max",
+            "gov-consecutive-night-max",
+        ):
+            gov_kind = "night"
+        else:
+            gov_kind = None
+
+        for field_name, kind in RAW_SELECTOR_FIELDS.get(tmpl, {}).items():
+            if kind is ShiftSelector:
+                _expand_selector(
+                    params.get(field_name),
+                    is_main_shifts=(field_name == "shifts"),
+                    gov_kind=gov_kind,
+                )
+        if tmpl == "T05" and isinstance(params.get("steps"), list):
+            for step in params["steps"]:
+                _expand_selector(step, is_main_shifts=False, gov_kind=None)
+        if tmpl == "T13" and isinstance(params.get("steps"), list):
+            for step in params["steps"]:
+                _expand_selector(step, is_main_shifts=False, gov_kind=None)
+
+
+def _evaluate_with_frozen_local_shifts(
+    problem: ValidatedProblem,
+    roster: Mapping[tuple[str, date], str],
+    assignments: Sequence[Mapping[str, Any]],
+    oncall: list[OncallAssignment],
+) -> tuple[Any, dict[str, str]] | None:
+    """Revalidate local primary shifts using their frozen segments/is_night/paid_minutes when any
+    item differs from the current shift template (P1-10)."""
+    payload = problem.model.model_dump(mode="json")
+    existing_shifts_by_code: dict[str, dict[str, Any]] = {
+        str(s["code"]): s for s in payload["shift_types"]
+    }
+    existing_shift_codes = set(existing_shifts_by_code)
+    variant_cache: dict[tuple[Any, ...], str] = {}
+    alias_meta: dict[str, tuple[str, bool, bool]] = {}
+    overrides: dict[tuple[str, date], str] = {}
+
+    for item in assignments:
+        if item.get("slot") != "primary" or item.get("is_external_support"):
+            continue
+        raw_day = item["date"]
+        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+        staff_code = str(item["staff"])
+        temp_code = _override_primary_shift_if_needed(
+            item,
+            existing_shift_codes=existing_shift_codes,
+            existing_shifts_by_code=existing_shifts_by_code,
+            payload=payload,
+            variant_cache=variant_cache,
+            alias_meta=alias_meta,
+            prefix="FZ",
+            label_suffix="冻结",
+            preserve_local_fields=True,
+        )
+        if temp_code is not None:
+            overrides[(staff_code, day)] = temp_code
+
+    if not overrides:
+        return None
+
+    _remap_rules_for_shift_aliases(payload, alias_meta, existing_shifts_by_code)
+    eval_roster = dict(roster)
+    for (s, d), tcode in overrides.items():
+        eval_roster[(s, d)] = tcode
+    if payload.get("fixed"):
+        for fx in payload["fixed"]:
+            fx_day = date.fromisoformat(str(fx["date"]))
+            ov = overrides.get((str(fx["staff_id"]), fx_day))
+            if ov is not None:
+                fx["shift_code"] = ov
+
+    parsed = parse_problem(payload)
+    assert parsed.problem is not None, parsed.issues
+    if oncall:
+        ev = evaluate_schedule(parsed.problem, eval_roster, oncall_assignments=tuple(oncall))
+    else:
+        ev = evaluate(parsed.problem, eval_roster)
+    return ev, {tcode: orig for tcode, (orig, _n, is_new) in alias_meta.items() if not is_new}
+
+
 def _evaluate_with_cross_ward_support(
     problem: ValidatedProblem,
     roster: Mapping[tuple[str, date], str],
@@ -229,9 +466,10 @@ def _evaluate_with_cross_ward_support(
     oncall: list[OncallAssignment],
     *,
     conn: Conn | None = None,
-) -> Any:
-    """S32-Q4 & P0-06/P1-09 single-ward revalidation: exclude float-out coverage, include
-    external support using trusted DB staff attributes and active support grants."""
+) -> tuple[Any, dict[str, str]]:
+    """S32-Q4 & P0-06/P1-07/P1-09/P1-10 single-ward revalidation: exclude float-out coverage,
+    include external support using trusted DB staff attributes and active support grants, and
+    enforce frozen segments & is_night across both float-out and local primary shifts."""
     from nsched_engine.problem.models import StaffSelector
     from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
 
@@ -242,13 +480,16 @@ def _evaluate_with_cross_ward_support(
         {"id": "EXT_OUT", "display_name": "外区支援"},
     ]
     local_ids = sorted(str(s["id"]) for s in payload["staff"])
-    existing_shifts_by_code = {str(s["code"]): s for s in payload["shift_types"]}
+    existing_shifts_by_code: dict[str, dict[str, Any]] = {
+        str(s["code"]): s for s in payload["shift_types"]
+    }
     existing_shift_codes = set(existing_shifts_by_code)
 
     # Collect float-outs & external support keyed by stable identity (never merge same-code!)
     float_out_keys: dict[tuple[str, date], str] = {}
-    float_out_shift_override: dict[tuple[str, date], str] = {}
-    float_out_variant_cache: dict[tuple[Any, ...], str] = {}
+    primary_shift_override: dict[tuple[str, date], str] = {}
+    variant_cache: dict[tuple[Any, ...], str] = {}
+    alias_meta: dict[str, tuple[str, bool, bool]] = {}
     ext_primary: dict[tuple[str, ...], dict[date, str]] = {}
     ext_meta: dict[tuple[str, ...], dict[str, Any]] = {}
 
@@ -266,7 +507,18 @@ def _evaluate_with_cross_ward_support(
                 ext_key = ("ward_code", str(item["home_ward_id"]), staff_code)
             else:
                 ext_key = ("code", staff_code)
-            ext_primary.setdefault(ext_key, {})[day] = shift_code
+            ext_override = _override_primary_shift_if_needed(
+                item,
+                existing_shift_codes=existing_shift_codes,
+                existing_shifts_by_code=existing_shifts_by_code,
+                payload=payload,
+                variant_cache=variant_cache,
+                alias_meta=alias_meta,
+                prefix="FZ",
+                label_suffix="冻结",
+                preserve_local_fields=True,
+            )
+            ext_primary.setdefault(ext_key, {})[day] = ext_override or shift_code
             ext_meta.setdefault(
                 ext_key,
                 {
@@ -277,91 +529,40 @@ def _evaluate_with_cross_ward_support(
             )
         else:
             scope = item.get("service_scope")
-            if (
+            is_float_out = bool(
                 ward_str
                 and isinstance(scope, Mapping)
                 and scope.get("level") == "ward"
                 and str(scope.get("id") or "") != ward_str
-            ):
+            )
+            if is_float_out:
+                assert isinstance(scope, Mapping)
                 float_out_keys[(staff_code, day)] = str(scope.get("id"))
-                # P1-07 / P1-C: Preserve frozen segments & is_night for float-out shifts even
-                # when the home ward has a different shift definition under the same shift_code.
-                segs = [
-                    {
-                        "start": str(seg["start"]),
-                        "end": str(seg["end"]),
-                        "day_offset": int(seg.get("day_offset") or 0),
-                    }
-                    for seg in (item.get("segments") or ())
-                    if isinstance(seg, Mapping) and seg.get("start") and seg.get("end")
-                ]
-                item_is_night = item.get("is_night")
-                if shift_code not in existing_shift_codes:
-                    eff_segs = segs or [{"start": "08:00", "end": "16:00", "day_offset": 0}]
-                    new_st = {
-                        "code": shift_code,
-                        "display_name": shift_code,
-                        "state": "work",
-                        "segments": eff_segs,
-                        "paid_minutes": int(item.get("paid_minutes") or 0),
-                        "tags": ["night"] if item_is_night else [],
-                    }
-                    payload["shift_types"].append(new_st)
-                    existing_shift_codes.add(shift_code)
-                    existing_shifts_by_code[shift_code] = new_st
-                else:
-                    existing = existing_shifts_by_code[shift_code]
-                    ex_segs = [
-                        (
-                            str(sg["start"])[:5],
-                            str(sg["end"])[:5],
-                            int(sg.get("day_offset") or 0),
-                        )
-                        for sg in (existing.get("segments") or ())
-                        if isinstance(sg, Mapping) and sg.get("start") and sg.get("end")
-                    ]
-                    it_segs = [(sg["start"][:5], sg["end"][:5], sg["day_offset"]) for sg in segs]
-                    ex_tags = [str(t) for t in (existing.get("tags") or ())]
-                    ex_is_night = "night" in ex_tags
-                    eff_is_night = (
-                        bool(item_is_night) if isinstance(item_is_night, bool) else ex_is_night
-                    )
-                    segs_diff = bool(it_segs) and it_segs != ex_segs
-                    night_diff = isinstance(item_is_night, bool) and eff_is_night != ex_is_night
-                    if segs_diff or night_diff:
-                        raw_pm = item.get("paid_minutes")
-                        paid_min = (
-                            int(raw_pm)
-                            if raw_pm is not None
-                            else int(existing.get("paid_minutes") or 0)
-                        )
-                        vkey = (shift_code, tuple(it_segs), eff_is_night, paid_min)
-                        temp_code = float_out_variant_cache.get(vkey)
-                        if temp_code is None:
-                            seq = 1
-                            while True:
-                                cand = f"FO{seq}.{shift_code}"[:16]
-                                if cand not in existing_shift_codes:
-                                    temp_code = cand
-                                    break
-                                seq += 1
-                            new_tags = [t for t in ex_tags if t != "night"]
-                            if eff_is_night:
-                                new_tags.append("night")
-                            eff_segs = segs or list(existing.get("segments") or [])
-                            new_st = {
-                                "code": temp_code,
-                                "display_name": f"{shift_code}(外派)",
-                                "state": "work",
-                                "segments": eff_segs,
-                                "paid_minutes": paid_min,
-                                "tags": sorted(set(new_tags)),
-                            }
-                            payload["shift_types"].append(new_st)
-                            existing_shift_codes.add(temp_code)
-                            existing_shifts_by_code[temp_code] = new_st
-                            float_out_variant_cache[vkey] = temp_code
-                        float_out_shift_override[(staff_code, day)] = temp_code
+                temp_code = _override_primary_shift_if_needed(
+                    item,
+                    existing_shift_codes=existing_shift_codes,
+                    existing_shifts_by_code=existing_shifts_by_code,
+                    payload=payload,
+                    variant_cache=variant_cache,
+                    alias_meta=alias_meta,
+                    prefix="FO",
+                    label_suffix="外派",
+                    preserve_local_fields=False,
+                )
+            else:
+                temp_code = _override_primary_shift_if_needed(
+                    item,
+                    existing_shift_codes=existing_shift_codes,
+                    existing_shifts_by_code=existing_shifts_by_code,
+                    payload=payload,
+                    variant_cache=variant_cache,
+                    alias_meta=alias_meta,
+                    prefix="FZ",
+                    label_suffix="冻结",
+                    preserve_local_fields=True,
+                )
+            if temp_code is not None:
+                primary_shift_override[(staff_code, day)] = temp_code
 
     # Load trusted external staff attributes & active support grants from DB when conn is available
     ext_profile_by_id: dict[str, dict[str, Any]] = {}
@@ -444,12 +645,12 @@ def _evaluate_with_cross_ward_support(
         )
 
     eval_roster = dict(roster)
-    for (s, d), override_code in float_out_shift_override.items():
+    for (s, d), override_code in primary_shift_override.items():
         eval_roster[(s, d)] = override_code
-    if float_out_shift_override and payload.get("fixed"):
+    if primary_shift_override and payload.get("fixed"):
         for fx in payload["fixed"]:
             fx_day = date.fromisoformat(str(fx["date"]))
-            ov = float_out_shift_override.get((str(fx["staff_id"]), fx_day))
+            ov = primary_shift_override.get((str(fx["staff_id"]), fx_day))
             if ov is not None:
                 fx["shift_code"] = ov
     ward_assignments: dict[tuple[str, date], str] = {}
@@ -537,6 +738,7 @@ def _evaluate_with_cross_ward_support(
                     sel["ids"] = local_ids
             if tmpl == "T08" and params.get("mode") == "mentor":
                 has_mentor_rule = True
+                params["ward_id"] = "CURRENT"
                 if ext_intern_ids and isinstance(params.get("staff_a"), dict):
                     a_ids = list(params["staff_a"].get("ids") or [])
                     for eid in ext_intern_ids:
@@ -559,6 +761,7 @@ def _evaluate_with_cross_ward_support(
                 "business_label": f"带教容量（1师最多带{mentor_cap}名实习生）",
                 "allow_empty": True,
                 "params": {
+                    "ward_id": "CURRENT",
                     "staff_a": {"ids": sorted(ext_intern_ids)},
                     "staff_b": {"ids": sorted(set(local_mentor_codes) | set(ext_mentor_ids))},
                     "shifts": {"codes": sorted(work_codes)},
@@ -568,14 +771,17 @@ def _evaluate_with_cross_ward_support(
             }
         )
 
+    _remap_rules_for_shift_aliases(payload, alias_meta, existing_shifts_by_code)
+
     parsed = parse_problem(payload)
     assert parsed.problem is not None, parsed.issues
-    return evaluate_schedule(
+    ev = evaluate_schedule(
         parsed.problem,
         eval_roster,
         oncall_assignments=tuple(oncall),
         ward_assignments=ward_assignments,
     )
+    return ev, {tcode: orig for tcode, (orig, _n, is_new) in alias_meta.items() if not is_new}
 
 
 def validation(
@@ -593,6 +799,7 @@ def validation(
     """
     non_primary = [a for a in (assignments or ()) if a.get("slot") != "primary"]
     cross_ward = _has_cross_ward_support(assignments, ward_id)
+    alias_display: dict[str, str] = {}
     if non_primary or cross_ward:
         eval_problem = _with_oncall_only_shift(problem) if non_primary else problem
         eval_roster = dict(roster)
@@ -621,15 +828,31 @@ def validation(
             if not eval_roster.get((staff_id, day)):
                 eval_roster[(staff_id, day)] = ONCALL_ONLY_CODE
         if cross_ward and assignments is not None:
-            evaluation = _evaluate_with_cross_ward_support(
+            evaluation, alias_display = _evaluate_with_cross_ward_support(
                 eval_problem, eval_roster, assignments, ward_id, oncall, conn=conn
             )
         else:
-            evaluation = evaluate_schedule(
-                eval_problem, eval_roster, oncall_assignments=tuple(oncall)
+            frozen_res = (
+                _evaluate_with_frozen_local_shifts(eval_problem, eval_roster, assignments, oncall)
+                if assignments is not None
+                else None
             )
+            if frozen_res is not None:
+                evaluation, alias_display = frozen_res
+            else:
+                evaluation = evaluate_schedule(
+                    eval_problem, eval_roster, oncall_assignments=tuple(oncall)
+                )
     else:
-        evaluation = evaluate(problem, roster)
+        frozen_res = (
+            _evaluate_with_frozen_local_shifts(problem, roster, assignments, [])
+            if assignments is not None
+            else None
+        )
+        if frozen_res is not None:
+            evaluation, alias_display = frozen_res
+        else:
+            evaluation = evaluate(problem, roster)
     labels = rule_labels(problem)
     horizon = (problem.horizon.start, problem.horizon.end)
     cell_marks: dict[str, dict[str, list[str]]] = {}
@@ -637,7 +860,10 @@ def validation(
     out = []
     for v in evaluation.violations:
         label = labels.get(v.rule_id, v.rule_id)
-        out.append(violation_out(v) | {"label": label})
+        v_dict = violation_out(v) | {"label": label}
+        if alias_display and v_dict.get("shifts"):
+            v_dict["shifts"] = [alias_display.get(s, s) for s in v_dict["shifts"]]
+        out.append(v_dict)
         for day in _span(v.dates):
             if not horizon[0] <= day <= horizon[1]:
                 continue

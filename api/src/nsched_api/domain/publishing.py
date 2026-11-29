@@ -31,10 +31,12 @@ from nsched_api.domain.notifications import dispatch_roster_published_bcc
 from nsched_api.domain.org import ward_topology, writable_ward_departments
 from nsched_api.domain.rosters import (
     SLOT_ORDER,
+    _assignment_staff_key,
     cells_to_roster,
     has_non_primary_or_multi,
     insert_version,
     load_version,
+    load_version_solve_input_shifts,
     move_head,
     period_dates,
     project_primary_cells,
@@ -86,12 +88,12 @@ def _assignment_signature(item: Mapping[str, Any]) -> tuple[Any, ...]:
 def changes_between_assignments(
     before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Compare two assignment lists by (staff, date, slot) including frozen attributes."""
-    before_map: dict[tuple[str, str, str], Mapping[str, Any]] = {
-        (str(a["staff"]), str(a["date"]), str(a.get("slot", "primary"))): a for a in before
+    """Compare two assignment lists by staff identity, date, slot and frozen attributes."""
+    before_map: dict[tuple[tuple[str, ...], str, str], Mapping[str, Any]] = {
+        (_assignment_staff_key(a), str(a["date"]), str(a.get("slot", "primary"))): a for a in before
     }
-    after_map: dict[tuple[str, str, str], Mapping[str, Any]] = {
-        (str(a["staff"]), str(a["date"]), str(a.get("slot", "primary"))): a for a in after
+    after_map: dict[tuple[tuple[str, ...], str, str], Mapping[str, Any]] = {
+        (_assignment_staff_key(a), str(a["date"]), str(a.get("slot", "primary"))): a for a in after
     }
     keys = sorted(
         set(before_map) | set(after_map),
@@ -103,9 +105,11 @@ def changes_between_assignments(
         a = after_map.get(key)
         if b is not None and a is not None and _assignment_signature(b) == _assignment_signature(a):
             continue
+        ref = b if b is not None else a
+        assert ref is not None
         out.append(
             {
-                "staff": key[0],
+                "staff": str(ref["staff"]),
                 "date": key[1],
                 "slot": key[2],
                 "before": str(b["shift_code"]) if b is not None else None,
@@ -574,6 +578,7 @@ def publish_roster_mutation(
     }
     topology = ward_topology(conn, scope.ward_id)
     ward_depts = writable_ward_departments(conn, scope.principal)
+    parent_input_shifts = load_version_solve_input_shifts(conn, base_row)
     resolved_assignments = resolve_assignments(
         raw_next_assignments,
         ward_id=scope.ward_id,
@@ -588,6 +593,7 @@ def publish_roster_mutation(
         period_start=period["start_date"],
         preserve_unchanged_parent=True,
         mutated_slots=mutated_slots,
+        parent_input_shifts=parent_input_shifts,
     )
     candidate_cells = project_primary_cells(
         resolved_assignments, dates, staff_codes=sorted(set(base_row["cells"]) | staff_codes)

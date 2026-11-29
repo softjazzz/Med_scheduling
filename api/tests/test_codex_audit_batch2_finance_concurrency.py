@@ -328,6 +328,16 @@ def test_p1_11_oncall_real_server_timestamp_and_exact_3min_ledger(
             "default_segments": [{"start": "18:00", "end": "08:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        dh.put(
+            f"/oncall/definitions/{d_res['id']}/rotation",
+            {
+                "expected_version": d_res["version"],
+                "members": [{"staff_id": str(env["s1"]), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     s_res = dh.post(
         "/oncall/schedules",
         {"definition_id": d_res["id"], "duty_date": "2026-11-10", "staff_id": str(env["s1"])},
@@ -636,6 +646,16 @@ def test_p1_13_settled_month_oncall_resync_is_strictly_noop(
             "default_segments": [{"start": "18:00", "end": "08:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        dh.put(
+            f"/oncall/definitions/{d_res['id']}/rotation",
+            {
+                "expected_version": d_res["version"],
+                "members": [{"staff_id": str(env["s1"]), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     s_res = dh.post(
         "/oncall/schedules",
         {"definition_id": d_res["id"], "duty_date": "2026-11-12", "staff_id": str(env["s1"])},
@@ -1440,6 +1460,16 @@ def test_golden_financial_conservation_end_to_end(
             "default_segments": [{"start": "18:00", "end": "08:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        dh.put(
+            f"/oncall/definitions/{d_res['id']}/rotation",
+            {
+                "expected_version": d_res["version"],
+                "members": [{"staff_id": str(env["s1"]), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     s_res = dh.post(
         "/oncall/schedules",
         {"definition_id": d_res["id"], "duty_date": "2026-11-12", "staff_id": str(env["s1"])},

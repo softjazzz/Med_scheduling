@@ -271,6 +271,66 @@ def locked_oncall_cells(conn: Conn, period: dict[str, Any]) -> list[dict[str, An
     return out
 
 
+def locked_oncall_scopes(conn: Conn, period: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Preserve original service_scope (campus tier-3 / dept tier-2) for locked on-call slots."""
+    if period["roster_version"] == 0:
+        return {}
+    head = conn.execute(
+        "SELECT locks, assignments FROM roster_version WHERE period_id = %s AND version = %s",
+        (period["id"], period["roster_version"]),
+    ).fetchone()
+    if head is None or not head.get("assignments"):
+        return {}
+    assignments = [a for a in head["assignments"] if isinstance(a, dict)]
+    by_aid = {str(a["assignment_id"]): a for a in assignments if a.get("assignment_id")}
+    by_cell_slot: dict[tuple[str, str, str], dict[str, Any]] = {}
+    by_cell_oncall: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for a in assignments:
+        slot = str(a.get("slot") or "primary")
+        if slot not in ("standby", "oncall_tier2", "oncall_tier3"):
+            continue
+        if a.get("is_external_support"):
+            continue
+        st = str(a["staff"])
+        d = str(a["date"])
+        by_cell_slot[(st, d, slot)] = a
+        by_cell_oncall.setdefault((st, d), []).append(a)
+
+    scopes: dict[str, dict[str, str]] = {}
+
+    def _record(item: dict[str, Any]) -> None:
+        raw_scope = item.get("service_scope")
+        if not isinstance(raw_scope, dict):
+            return
+        level = str(raw_scope.get("level") or "")
+        sid = str(raw_scope.get("id") or "")
+        if not level or not sid:
+            return
+        key = f"{item['staff']}|{item['date']}|{item['slot']}"
+        scopes.setdefault(key, {"level": level, "id": sid})
+
+    for lock in head["locks"]:
+        lock_aid = lock.get("assignment_id")
+        lock_slot = lock.get("slot")
+        if lock_aid:
+            matched = by_aid.get(str(lock_aid))
+            if (
+                matched is not None
+                and str(matched.get("slot") or "primary")
+                in ("standby", "oncall_tier2", "oncall_tier3")
+                and not matched.get("is_external_support")
+            ):
+                _record(matched)
+        elif lock_slot in ("standby", "oncall_tier2", "oncall_tier3"):
+            matched = by_cell_slot.get((str(lock["staff"]), str(lock["date"]), str(lock_slot)))
+            if matched is not None:
+                _record(matched)
+        elif lock_slot is None:
+            for item in by_cell_oncall.get((str(lock["staff"]), str(lock["date"])), ()):
+                _record(item)
+    return scopes
+
+
 def rotation_matrix_rules(
     conn: Conn,
     ward_id: uuid.UUID,
@@ -399,6 +459,9 @@ def create_job(
     if locked is None:
         raise ApiError(409, "JOB_ALREADY_ACTIVE", "这个周期已有正在进行的生成任务")
     options: dict[str, Any] = dict(time_budget(len(snap.problem["staff"]), requested_time_limit))
+    oc_scopes = locked_oncall_scopes(conn, period)
+    if oc_scopes:
+        options["locked_oncall_scopes"] = oc_scopes
     dep = resolve_prev_week_dependency(conn, ward_id, period)
     if dep is not None:
         options["week1_dependency"] = dep.to_dict()
@@ -462,6 +525,7 @@ def write_result(
     """Persist one engine result; a feasible roster becomes a new version (AC-12 .. AC-15)."""
     version = None
     adopted = False
+    hard_viol: int | None = None
     is_repair = job.get("kind") == "repair"
     if result.roster is not None and result.status in {"optimal", "feasible", "time_limit"}:
         # Global ascending lock order: ward -> schedule_period -> solve_period_lock
@@ -478,6 +542,15 @@ def write_result(
         staff_id_by_code = {str(s["code"]): str(s["id"]) for s in load_staff(conn, ward_id)}
         ward_scope = {"level": "ward", "id": str(ward_id)}
         assign_source = "repair" if is_repair else "auto"
+        raw_oc_scopes = (job.get("options") or {}).get("locked_oncall_scopes")
+        preserved_oc_scopes: dict[str, dict[str, str]] = (
+            dict(raw_oc_scopes) if isinstance(raw_oc_scopes, dict) else {}
+        )
+        if not preserved_oc_scopes and int(job.get("base_roster_version") or 0) > 0:
+            preserved_oc_scopes = locked_oncall_scopes(
+                conn,
+                {"id": job["period_id"], "roster_version": int(job["base_roster_version"])},
+            )
 
         full_assignments: list[dict[str, Any]] = []
         for (staff_code, day), code in sorted(cleaned_roster.items()):
@@ -511,7 +584,19 @@ def write_result(
 
         for oc in result.oncall_assignments:
             shift_meta = shift_by_code.get(oc.shift_code)
-            oc_scope = ward_scope
+            oc_key = f"{oc.staff_id}|{oc.date.isoformat()}|{oc.slot}"
+            preserved_scope = preserved_oc_scopes.get(oc_key)
+            if (
+                isinstance(preserved_scope, dict)
+                and preserved_scope.get("level")
+                and preserved_scope.get("id")
+            ):
+                oc_scope = {
+                    "level": str(preserved_scope["level"]),
+                    "id": str(preserved_scope["id"]),
+                }
+            else:
+                oc_scope = ward_scope
             oc_entry: dict[str, Any] = {
                 "assignment_id": str(uuid7()),
                 "staff": oc.staff_id,
@@ -582,8 +667,9 @@ def write_result(
             depends_on_published_version=dep.published_version if dep is not None else None,
             depends_on_fingerprint=dep.fingerprint if dep is not None else None,
         )
-        # repair results are candidates the head nurse confirms (S10 AC-08)
-        if not is_repair:
+        # repair results are candidates the head nurse confirms (S10 AC-08);
+        # hard-rule revalidation gates adoption (P0-02): never adopt a version with hard_viol > 0.
+        if not is_repair and hard_viol == 0:
             adopted = move_head(conn, job["period_id"], job["base_roster_version"], version)
             if adopted:
                 invalidate_active_approvals(
@@ -619,7 +705,7 @@ def write_result(
             ward_id,
             job["id"],
             result.status,
-            version is not None and result.publishable,
+            version is not None and result.publishable and hard_viol == 0,
             result.message,
             Jsonb(stages),
             Jsonb(result.measures),

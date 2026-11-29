@@ -396,6 +396,16 @@ def test_t2_tiered_schedule_generate_publish_pc_guard_bcc_and_standby_aggregatio
             "default_segments": [{"start": "18:00", "end": "08:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        nd_rw.put(
+            f"/oncall/definitions/{def3['id']}/rotation",
+            {
+                "expected_version": def3["version"],
+                "members": [{"staff_id": str(env["s1"]), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     r_entry = nd_rw.post(
         "/oncall/schedules",
         {

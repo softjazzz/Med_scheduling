@@ -223,6 +223,7 @@ class PairingParams(EngineModel):
     staff_b: StaffSelector
     shifts: ShiftSelector
     dates: DateSelector = DateSelector()
+    ward_id: Ident | None = None
     mode: Literal["apart", "together", "mentor"]
     max_mentees_per_mentor: int | None = Field(default=None, ge=1, le=5)
 

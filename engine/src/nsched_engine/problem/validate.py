@@ -44,6 +44,7 @@ from nsched_engine.templates.params import (
     CoverageParams,
     DepartmentBalanceParams,
     FairnessParams,
+    PairingParams,
     Selector,
     TemplateParams,
     WorkloadParams,
@@ -513,7 +514,7 @@ class _SemanticChecker:
 
     def _check_template_specific(self, params: TemplateParams, prefix: str) -> None:
         if (
-            isinstance(params, CoverageParams)
+            isinstance(params, CoverageParams | PairingParams)
             and params.ward_id is not None
             and (not self.ward_ids or params.ward_id not in self.ward_ids)
         ):
@@ -650,12 +651,6 @@ class _SemanticChecker:
             shift = self.shifts_by_code.get(item.shift_code)
             if item.segments:
                 self._check_segments(item.segments, base)
-                if shift is not None and shift.slot != item.slot:
-                    self.add(
-                        IssueCode.SHIFT_STATE_MISMATCH,
-                        f"{base}.slot",
-                        f"shift {item.shift_code} has slot {shift.slot}, expected {item.slot}",
-                    )
             elif shift is None:
                 self.add(
                     IssueCode.UNKNOWN_SHIFT, f"{base}.shift_code", f"unknown {item.shift_code}"

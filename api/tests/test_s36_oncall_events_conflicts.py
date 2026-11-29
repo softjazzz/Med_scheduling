@@ -55,6 +55,16 @@ def _seed_events_world(owner: psycopg.Connection, client) -> dict:
             "default_segments": [{"start": "22:00", "end": "08:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        dh_a.put(
+            f"/oncall/definitions/{def2['id']}/rotation",
+            {
+                "expected_version": def2["version"],
+                "members": [{"staff_id": str(s1), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     draft_entry = dh_a.post(
         "/oncall/schedules",
         {"definition_id": def2["id"], "duty_date": "2026-12-14", "staff_id": str(s1)},
@@ -89,6 +99,16 @@ def _seed_events_world(owner: psycopg.Connection, client) -> dict:
             "default_segments": [{"start": "18:00", "end": "08:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        nd_rw.put(
+            f"/oncall/definitions/{def3['id']}/rotation",
+            {
+                "expected_version": def3["version"],
+                "members": [{"staff_id": str(s1), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     entry3 = nd_rw.post(
         "/oncall/schedules",
         {"definition_id": def3["id"], "duty_date": "2026-12-14", "staff_id": str(s1)},
@@ -377,6 +397,16 @@ def test_t3_duty_conflicts_dual_oncall_and_published_primary_shift(
             "default_segments": [{"start": "00:00", "end": "12:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        nd_rw.put(
+            f"/oncall/definitions/{def3_day['id']}/rotation",
+            {
+                "expected_version": def3_day["version"],
+                "members": [{"staff_id": str(env["s1"]), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     e_18 = nd_rw.post(
         "/oncall/schedules",
         {"definition_id": def3_day["id"], "duty_date": "2026-12-18", "staff_id": str(env["s1"])},

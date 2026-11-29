@@ -191,7 +191,13 @@ class _Context:
         if self.code(staff_id, day) == code:
             return True
         if day < self.start:
-            return any(a.shift_code == code for a in self.index.oncall_tail_for(staff_id, day))
+            shift = self.index.shifts.get(code)
+            if shift is None:
+                return False
+            return any(
+                a.shift_code == code and a.slot == shift.slot
+                for a in self.index.oncall_tail_for(staff_id, day)
+            )
         return any(a.shift_code == code for a in self.oncall_by_cell.get((staff_id, day), ()))
 
 
@@ -909,7 +915,11 @@ def _counter(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
         if p.basis == "shifts":
             if day < ctx.start:
                 total += sum(
-                    1 for a in ctx.index.oncall_tail_for(staff_id, day) if a.shift_code in selected
+                    1
+                    for a in ctx.index.oncall_tail_for(staff_id, day)
+                    if a.shift_code in selected
+                    and (s := ctx.index.shifts.get(a.shift_code)) is not None
+                    and s.slot == a.slot
                 )
             else:
                 total += sum(
@@ -1043,6 +1053,7 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
     days = resolve_dates(p.dates, ctx.problem)
     work_codes = ctx.index.work_codes
     if p.mode == "mentor":
+        target_wards = (p.ward_id,) if p.ward_id is not None else ctx.index.ward_ids
         if p.max_mentees_per_mentor is not None:
             cap = p.max_mentees_per_mentor
             group_a_set = set(group_a)
@@ -1050,7 +1061,7 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
             for day in days:
                 for code in sorted(shifts):
                     if ctx.is_multi_ward and code in work_codes:
-                        for ward_id in ctx.index.ward_ids:
+                        for ward_id in target_wards:
                             mentee_cnt = sum(
                                 1
                                 for a in group_a
@@ -1092,10 +1103,14 @@ def _pairing(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[V
                     if ctx.is_multi_ward and code in work_codes:
                         if ctx.code(mentee, day) == code:
                             ward_id = ctx.service_ward(mentee, day)
-                            if ward_id is not None and not any(
-                                ctx.code(m, day) == code and ctx.service_ward(m, day) == ward_id
-                                for m in group_b
-                                if m != mentee
+                            if (
+                                ward_id is not None
+                                and (p.ward_id is None or ward_id == p.ward_id)
+                                and not any(
+                                    ctx.code(m, day) == code and ctx.service_ward(m, day) == ward_id
+                                    for m in group_b
+                                    if m != mentee
+                                )
                             ):
                                 yield _v(
                                     rule,

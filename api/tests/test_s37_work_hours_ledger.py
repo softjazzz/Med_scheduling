@@ -331,6 +331,15 @@ def test_overtime_comp_and_oncall_handover_and_supplement_hooks(
     )
     assert r_def.status_code == 201, r_def.text
     def_id = r_def.json()["id"]
+    r_rot = client.put(
+        f"/api/v1/oncall/definitions/{def_id}/rotation",
+        json={
+            "expected_version": r_def.json()["version"],
+            "members": [{"staff_id": env["s1"], "sort_order": 0}],
+        },
+        headers=_hdr(nd_token, idem=True),
+    )
+    assert r_rot.status_code == 200, r_rot.text
 
     r_sch = client.post(
         "/api/v1/oncall/schedules",

@@ -416,19 +416,26 @@ def approve_open_shift(
     slot = str(os_row["slot"])
     shift_code = str(os_row["shift_code"])
 
-    base_assignments = version_assignments(base_row, dates, scope.ward_id, shift_by_code)
+    claimant_id = os_row["claimed_by_staff_id"]
+    base_assignments = version_assignments(base_row, dates, scope.ward_id, shift_by_code, conn=conn)
     next_raw = [
         dict(a)
         for a in base_assignments
         if not (
-            str(a["staff"]) == claimant_code
+            not a.get("is_external_support")
             and str(a["date"]) == day_iso
             and str(a.get("slot", "primary")) == slot
+            and (
+                str(a["staff_id"]) == str(claimant_id)
+                if a.get("staff_id") is not None
+                else str(a["staff"]) == claimant_code
+            )
         )
     ]
     next_raw.append(
         {
             "staff": claimant_code,
+            "staff_id": str(claimant_id),
             "date": day_iso,
             "slot": slot,
             "shift_code": shift_code,

@@ -19,14 +19,21 @@ from nsched_api.auth import (
     require_pc_channel,
 )
 from nsched_api.db import Conn, Database
-from nsched_api.domain.changes import cover_candidates, swap_candidates, swap_problems
-from nsched_api.domain.publishing import publish
+from nsched_api.domain.changes import cover_candidates, swap_candidates
+from nsched_api.domain.config import load_shift_types, load_staff
+from nsched_api.domain.org import ward_topology, writable_ward_departments
+from nsched_api.domain.publishing import check_support_authorizations, publish
 from nsched_api.domain.rosters import (
     cells_to_roster,
+    has_non_primary_or_multi,
     insert_version,
     load_version,
+    load_version_solve_input_shifts,
     move_head,
     period_dates,
+    project_primary_cells,
+    resolve_assignments,
+    version_assignments,
 )
 from nsched_api.domain.snapshot import build
 from nsched_api.domain.wards import lock_config
@@ -312,14 +319,114 @@ def execute_swap(
             )
         _in_period(period, body.date)
         base = load_version(conn, period_id, published)
-        cells = {s: list(row) for s, row in base["cells"].items()}
-        if body.staff_a not in cells or body.staff_b not in cells or body.staff_a == body.staff_b:
+        base_cells = {s: list(row) for s, row in base["cells"].items()}
+        if (
+            body.staff_a not in base_cells
+            or body.staff_b not in base_cells
+            or body.staff_a == body.staff_b
+        ):
             raise ApiError(422, "VALIDATION_FAILED", "换班的两个人必须是班表中的不同人员")
+
+        dates = period_dates(period["start_date"], period["end_date"])
+        day_iso = body.date.isoformat()
+        active_staff = load_staff(conn, scope.ward_id, include_archived=False)
+        staff_codes = {str(s["code"]) for s in active_staff}
+        staff_id_by_code = {str(s["code"]): s["id"] for s in active_staff}
+        shift_by_code = {
+            str(s["code"]): s for s in load_shift_types(conn, scope.ward_id, include_archived=False)
+        }
+        base_assignments = version_assignments(base, dates, scope.ward_id, shift_by_code, conn=conn)
+        parent_input_shifts = load_version_solve_input_shifts(conn, base)
+
+        def _is_target_local_primary(item: dict[str, Any], scode: str) -> bool:
+            if item.get("is_external_support"):
+                return False
+            if str(item["date"]) != day_iso or str(item.get("slot", "primary")) != "primary":
+                return False
+            sid = staff_id_by_code.get(scode)
+            item_sid = item.get("staff_id")
+            if sid is not None and item_sid is not None:
+                return str(item_sid) == str(sid)
+            return str(item["staff"]) == scode
+
+        a_item = next(
+            (a for a in base_assignments if _is_target_local_primary(a, body.staff_a)), None
+        )
+        b_item = next(
+            (a for a in base_assignments if _is_target_local_primary(a, body.staff_b)), None
+        )
+        raw_next: list[dict[str, Any]] = [
+            dict(a)
+            for a in base_assignments
+            if not (
+                _is_target_local_primary(a, body.staff_a)
+                or _is_target_local_primary(a, body.staff_b)
+            )
+        ]
+        if b_item is not None:
+            swapped_a: dict[str, Any] = {
+                "staff": body.staff_a,
+                "date": day_iso,
+                "slot": "primary",
+                "shift_code": str(b_item["shift_code"]),
+                "service_scope": b_item.get("service_scope")
+                or {"level": "ward", "id": str(scope.ward_id)},
+            }
+            if body.staff_a in staff_id_by_code:
+                swapped_a["staff_id"] = str(staff_id_by_code[body.staff_a])
+            raw_next.append(swapped_a)
+        if a_item is not None:
+            swapped_b: dict[str, Any] = {
+                "staff": body.staff_b,
+                "date": day_iso,
+                "slot": "primary",
+                "shift_code": str(a_item["shift_code"]),
+                "service_scope": a_item.get("service_scope")
+                or {"level": "ward", "id": str(scope.ward_id)},
+            }
+            if body.staff_b in staff_id_by_code:
+                swapped_b["staff_id"] = str(staff_id_by_code[body.staff_b])
+            raw_next.append(swapped_b)
+
+        topology = ward_topology(conn, scope.ward_id)
+        ward_depts = writable_ward_departments(conn, scope.principal)
+        resolved_assignments = resolve_assignments(
+            raw_next,
+            ward_id=scope.ward_id,
+            dates=dates,
+            staff_codes=staff_codes | set(base_cells),
+            shift_by_code=shift_by_code,
+            principal=scope.principal,
+            topology=topology,
+            ward_departments=ward_depts,
+            parent_assignments=base_assignments,
+            source="swap",
+            period_start=period["start_date"],
+            preserve_unchanged_parent=True,
+            mutated_slots={
+                (body.staff_a, day_iso, "primary"),
+                (body.staff_b, day_iso, "primary"),
+            },
+            parent_input_shifts=parent_input_shifts,
+        )
+        cells = project_primary_cells(
+            resolved_assignments, dates, staff_codes=sorted(set(base_cells) | staff_codes)
+        )
+        check_support_authorizations(conn, scope.ward_id, {"assignments": resolved_assignments})
         snap = build(conn, scope.ward_id, period)
         problem = validated(snap, "请先修正配置")
-        roster = cells_to_roster(cells, period["start_date"])
-        problems = swap_problems(problem, roster, body.date, body.staff_a, body.staff_b)
-        if problems:
+        checked = validation(
+            problem,
+            cells_to_roster(cells, period["start_date"]),
+            assignments=resolved_assignments,
+            ward_id=scope.ward_id,
+            conn=conn,
+        )
+        if checked["hard_violations"]:
+            problems = [
+                f"{v['label']}：{v['staff'] or '全科'} {'、'.join(v['dates'])}"
+                for v in checked["violations"][:20]
+            ]
             raise ApiError(
                 422,
                 "SWAP_NOT_ALLOWED",
@@ -327,11 +434,6 @@ def execute_swap(
                 "；".join(problems),
                 [{"path": "swap", "message": p} for p in problems],
             )
-        i = (body.date - period["start_date"]).days
-        cells[body.staff_a][i], cells[body.staff_b][i] = (
-            cells[body.staff_b][i],
-            cells[body.staff_a][i],
-        )
         input_row = store_input(
             conn,
             tenant_id=scope.tenant_id,
@@ -342,13 +444,7 @@ def execute_swap(
         )
         sources = {s: dict(d) for s, d in base["cell_sources"].items()}
         for s in (body.staff_a, body.staff_b):
-            sources.setdefault(s, {})[body.date.isoformat()] = "swap"
-        checked = validation(
-            problem,
-            cells_to_roster(cells, period["start_date"]),
-            ward_id=scope.ward_id,
-            conn=conn,
-        )
+            sources.setdefault(s, {})[day_iso] = "swap"
         dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
         version = insert_version(
             conn,
@@ -366,11 +462,13 @@ def execute_swap(
             note=body.note,
             change_authorization={
                 "base_version": published,
-                "cells": [
-                    {"staff": staff, "date": body.date.isoformat()}
+                "assignments": [
+                    {"staff": staff, "date": day_iso, "slot": "primary"}
                     for staff in (body.staff_a, body.staff_b)
                 ],
             },
+            assignments=resolved_assignments,
+            has_multi_assignments=has_non_primary_or_multi(resolved_assignments),
             depends_on_period_id=dep.period_id if dep is not None else None,
             depends_on_version=dep.version if dep is not None else None,
             depends_on_published_version=dep.published_version if dep is not None else None,

@@ -64,6 +64,16 @@ def _seed_isolation_world(owner: psycopg.Connection, client) -> dict:
             "default_segments": [{"start": "22:00", "end": "08:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        dh_a.put(
+            f"/oncall/definitions/{def_a['id']}/rotation",
+            {
+                "expected_version": def_a["version"],
+                "members": [{"staff_id": str(s1), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     e_a = dh_a.post(
         "/oncall/schedules",
         {"definition_id": def_a["id"], "duty_date": "2026-12-14", "staff_id": str(s1)},
@@ -121,6 +131,16 @@ def _seed_isolation_world(owner: psycopg.Connection, client) -> dict:
             "default_segments": [{"start": "22:00", "end": "08:00", "day_offset": 0}],
         },
     ).json()
+    assert (
+        dh_b.put(
+            f"/oncall/definitions/{def_b['id']}/rotation",
+            {
+                "expected_version": def_b["version"],
+                "members": [{"staff_id": str(s2), "sort_order": 0}],
+            },
+        ).status_code
+        == 200
+    )
     e_b = dh_b.post(
         "/oncall/schedules",
         {"definition_id": def_b["id"], "duty_date": "2026-12-14", "staff_id": str(s2)},

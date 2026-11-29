@@ -243,11 +243,32 @@ def validate_change_request_payload(
     return norm
 
 
+def _matches_local_staff_slot(
+    item: Mapping[str, Any],
+    *,
+    staff_code: str,
+    staff_id: uuid.UUID | None,
+    day_iso: str,
+    slot: str,
+) -> bool:
+    """Match a local-ward assignment by true identity, never touching external support."""
+    if item.get("is_external_support"):
+        return False
+    if str(item["date"]) != day_iso or str(item.get("slot", "primary")) != slot:
+        return False
+    item_sid = item.get("staff_id")
+    if staff_id is not None and item_sid is not None:
+        return str(item_sid) == str(staff_id)
+    return str(item["staff"]) == staff_code
+
+
 def _apply_change_to_assignments(
     *,
     request_type: str,
     req_code: str,
+    req_staff_id: uuid.UUID | None = None,
     target_code: str | None,
+    target_staff_id: uuid.UUID | None = None,
     target_date: date,
     payload: Mapping[str, Any],
     base_assignments: list[dict[str, Any]],
@@ -264,22 +285,20 @@ def _apply_change_to_assignments(
         items = [
             a
             for a in items
-            if not (
-                str(a["staff"]) == req_code
-                and str(a["date"]) == day_iso
-                and str(a.get("slot", "primary")) == slot
+            if not _matches_local_staff_slot(
+                a, staff_code=req_code, staff_id=req_staff_id, day_iso=day_iso, slot=slot
             )
         ]
-        items.append(
-            {
-                "staff": req_code,
-                "date": day_iso,
-                "slot": slot,
-                "shift_code": shift_code,
-                "service_scope": payload.get("service_scope")
-                or {"level": "ward", "id": str(ward_id)},
-            }
-        )
+        new_entry: dict[str, Any] = {
+            "staff": req_code,
+            "date": day_iso,
+            "slot": slot,
+            "shift_code": shift_code,
+            "service_scope": payload.get("service_scope") or {"level": "ward", "id": str(ward_id)},
+        }
+        if req_staff_id is not None:
+            new_entry["staff_id"] = str(req_staff_id)
+        items.append(new_entry)
         affected.append({"staff": req_code, "date": day_iso, "slot": slot})
 
     elif request_type == "shift_swap":
@@ -289,9 +308,9 @@ def _apply_change_to_assignments(
             (
                 a
                 for a in items
-                if str(a["staff"]) == req_code
-                and str(a["date"]) == day_iso
-                and str(a.get("slot", "primary")) == "primary"
+                if _matches_local_staff_slot(
+                    a, staff_code=req_code, staff_id=req_staff_id, day_iso=day_iso, slot="primary"
+                )
             ),
             None,
         )
@@ -299,9 +318,13 @@ def _apply_change_to_assignments(
             (
                 a
                 for a in items
-                if str(a["staff"]) == target_code
-                and str(a["date"]) == day_b_iso
-                and str(a.get("slot", "primary")) == "primary"
+                if _matches_local_staff_slot(
+                    a,
+                    staff_code=target_code,
+                    staff_id=target_staff_id,
+                    day_iso=day_b_iso,
+                    slot="primary",
+                )
             ),
             None,
         )
@@ -309,40 +332,42 @@ def _apply_change_to_assignments(
             a
             for a in items
             if not (
-                (
-                    str(a["staff"]) == req_code
-                    and str(a["date"]) == day_iso
-                    and str(a.get("slot", "primary")) == "primary"
+                _matches_local_staff_slot(
+                    a, staff_code=req_code, staff_id=req_staff_id, day_iso=day_iso, slot="primary"
                 )
-                or (
-                    str(a["staff"]) == target_code
-                    and str(a["date"]) == day_b_iso
-                    and str(a.get("slot", "primary")) == "primary"
+                or _matches_local_staff_slot(
+                    a,
+                    staff_code=target_code,
+                    staff_id=target_staff_id,
+                    day_iso=day_b_iso,
+                    slot="primary",
                 )
             )
         ]
         if b_item is not None:
-            items.append(
-                {
-                    "staff": req_code,
-                    "date": day_iso,
-                    "slot": "primary",
-                    "shift_code": str(b_item["shift_code"]),
-                    "service_scope": b_item.get("service_scope")
-                    or {"level": "ward", "id": str(ward_id)},
-                }
-            )
+            swapped_a: dict[str, Any] = {
+                "staff": req_code,
+                "date": day_iso,
+                "slot": "primary",
+                "shift_code": str(b_item["shift_code"]),
+                "service_scope": b_item.get("service_scope")
+                or {"level": "ward", "id": str(ward_id)},
+            }
+            if req_staff_id is not None:
+                swapped_a["staff_id"] = str(req_staff_id)
+            items.append(swapped_a)
         if a_item is not None:
-            items.append(
-                {
-                    "staff": target_code,
-                    "date": day_b_iso,
-                    "slot": "primary",
-                    "shift_code": str(a_item["shift_code"]),
-                    "service_scope": a_item.get("service_scope")
-                    or {"level": "ward", "id": str(ward_id)},
-                }
-            )
+            swapped_b: dict[str, Any] = {
+                "staff": target_code,
+                "date": day_b_iso,
+                "slot": "primary",
+                "shift_code": str(a_item["shift_code"]),
+                "service_scope": a_item.get("service_scope")
+                or {"level": "ward", "id": str(ward_id)},
+            }
+            if target_staff_id is not None:
+                swapped_b["staff_id"] = str(target_staff_id)
+            items.append(swapped_b)
         affected.append({"staff": req_code, "date": day_iso, "slot": "primary"})
         affected.append({"staff": target_code, "date": day_b_iso, "slot": "primary"})
 
@@ -352,48 +377,51 @@ def _apply_change_to_assignments(
         a_items = [
             a
             for a in items
-            if str(a["staff"]) == req_code
-            and str(a["date"]) == day_iso
-            and str(a.get("slot", "primary")) == slot
+            if _matches_local_staff_slot(
+                a, staff_code=req_code, staff_id=req_staff_id, day_iso=day_iso, slot=slot
+            )
         ]
         b_items = [
             a
             for a in items
-            if str(a["staff"]) == target_code
-            and str(a["date"]) == day_iso
-            and str(a.get("slot", "primary")) == slot
+            if _matches_local_staff_slot(
+                a, staff_code=target_code, staff_id=target_staff_id, day_iso=day_iso, slot=slot
+            )
         ]
         items = [
             a
             for a in items
             if not (
-                str(a["date"]) == day_iso
-                and str(a.get("slot", "primary")) == slot
-                and str(a["staff"]) in (req_code, target_code)
+                _matches_local_staff_slot(
+                    a, staff_code=req_code, staff_id=req_staff_id, day_iso=day_iso, slot=slot
+                )
+                or _matches_local_staff_slot(
+                    a, staff_code=target_code, staff_id=target_staff_id, day_iso=day_iso, slot=slot
+                )
             )
         ]
         for b_it in b_items:
-            items.append(
-                {
-                    "staff": req_code,
-                    "date": day_iso,
-                    "slot": slot,
-                    "shift_code": str(b_it["shift_code"]),
-                    "service_scope": b_it.get("service_scope")
-                    or {"level": "ward", "id": str(ward_id)},
-                }
-            )
+            oc_a: dict[str, Any] = {
+                "staff": req_code,
+                "date": day_iso,
+                "slot": slot,
+                "shift_code": str(b_it["shift_code"]),
+                "service_scope": b_it.get("service_scope") or {"level": "ward", "id": str(ward_id)},
+            }
+            if req_staff_id is not None:
+                oc_a["staff_id"] = str(req_staff_id)
+            items.append(oc_a)
         for a_it in a_items:
-            items.append(
-                {
-                    "staff": target_code,
-                    "date": day_iso,
-                    "slot": slot,
-                    "shift_code": str(a_it["shift_code"]),
-                    "service_scope": a_it.get("service_scope")
-                    or {"level": "ward", "id": str(ward_id)},
-                }
-            )
+            oc_b: dict[str, Any] = {
+                "staff": target_code,
+                "date": day_iso,
+                "slot": slot,
+                "shift_code": str(a_it["shift_code"]),
+                "service_scope": a_it.get("service_scope") or {"level": "ward", "id": str(ward_id)},
+            }
+            if target_staff_id is not None:
+                oc_b["staff_id"] = str(target_staff_id)
+            items.append(oc_b)
         affected.append({"staff": req_code, "date": day_iso, "slot": slot})
         affected.append({"staff": target_code, "date": day_iso, "slot": slot})
 
@@ -403,22 +431,20 @@ def _apply_change_to_assignments(
         items = [
             a
             for a in items
-            if not (
-                str(a["staff"]) == req_code
-                and str(a["date"]) == day_iso
-                and str(a.get("slot", "primary")) == slot
+            if not _matches_local_staff_slot(
+                a, staff_code=req_code, staff_id=req_staff_id, day_iso=day_iso, slot=slot
             )
         ]
-        items.append(
-            {
-                "staff": req_code,
-                "date": day_iso,
-                "slot": slot,
-                "shift_code": shift_code,
-                "service_scope": payload.get("service_scope")
-                or {"level": "ward", "id": str(ward_id)},
-            }
-        )
+        standalone_entry: dict[str, Any] = {
+            "staff": req_code,
+            "date": day_iso,
+            "slot": slot,
+            "shift_code": shift_code,
+            "service_scope": payload.get("service_scope") or {"level": "ward", "id": str(ward_id)},
+        }
+        if req_staff_id is not None:
+            standalone_entry["staff_id"] = str(req_staff_id)
+        items.append(standalone_entry)
         affected.append({"staff": req_code, "date": day_iso, "slot": slot})
 
     return items, affected
@@ -548,11 +574,13 @@ def approve_change_request(
             raise ApiError(422, "VALIDATION_FAILED", "换班对象已不在本科室在册名单中")
         target_code = str(tgt_staff["code"])
 
-    base_assignments = version_assignments(base_row, dates, scope.ward_id, shift_by_code)
+    base_assignments = version_assignments(base_row, dates, scope.ward_id, shift_by_code, conn=conn)
     raw_next_assignments, affected_slots = _apply_change_to_assignments(
         request_type=req_type,
         req_code=str(req_staff["code"]),
+        req_staff_id=req["requester_staff_id"],
         target_code=target_code,
+        target_staff_id=req["target_staff_id"],
         target_date=req["target_date"],
         payload=req["payload"] or {},
         base_assignments=base_assignments,

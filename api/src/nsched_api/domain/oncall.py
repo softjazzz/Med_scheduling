@@ -807,7 +807,10 @@ def _validate_oncall_entry_eligibility(
         "WHERE tenant_id = %s AND definition_id = %s",
         (principal.tenant_id, defn["id"]),
     ).fetchall()
-    if rot_rows:
+    requires_rotation = defn.get("tier") in ("oncall_tier2", "oncall_tier3") and bool(
+        defn.get("rotation_enabled", True)
+    )
+    if rot_rows or requires_rotation:
         rot_by_staff = {r["staff_id"]: r for r in rot_rows}
         member_row = rot_by_staff.get(staff_id)
         if member_row is None or not member_row["active"] or not member_row["qualified"]:

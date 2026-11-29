@@ -327,6 +327,16 @@ export async function verifyS36TieredOncallLedger(args) {
     s36.dept_head_nurse_token,
   );
   assert.ok(mobileDefRes.ok, `create mobile realtime def: ${mobileDefRes.status}`);
+  const mobileRotRes = await apiCall(
+    "PUT",
+    `/oncall/definitions/${mobileDefRes.data.id}/rotation`,
+    {
+      expected_version: mobileDefRes.data.version,
+      members: [{ staff_id: s36.nurse_staff_id, sort_order: 0 }],
+    },
+    s36.dept_head_nurse_token,
+  );
+  assert.ok(mobileRotRes.ok, `set mobile realtime rotation: ${mobileRotRes.status}`);
   const mobileSchedRes = await apiCall(
     "POST",
     "/oncall/schedules",

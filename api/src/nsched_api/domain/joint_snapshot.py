@@ -26,7 +26,7 @@ from nsched_api.domain.rosters import _normalize_segments, period_dates
 from nsched_api.domain.snapshot import Snapshot, build
 from nsched_api.domain.workbench import ONCALL_ONLY_CODE
 from nsched_api.errors import ApiError
-from nsched_api.jobs import locked_cells, locked_oncall_cells
+from nsched_api.jobs import locked_cells, locked_oncall_cells, locked_oncall_scopes
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,7 @@ class JointSnapshot:
     shift_catalog: dict[str, dict[str, Any]] = field(default_factory=dict)
     support_auth_fingerprint: str = ""
     ward_support_fingerprints: dict[uuid.UUID, str] = field(default_factory=dict)
+    locked_oncall_scopes: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def compute_support_auth_fingerprint(rows: Sequence[Mapping[str, Any]]) -> str:
@@ -248,6 +249,7 @@ def _allocate_joint_shifts(
                 "is_night": first_night,
                 "slot": str(es_out.get("slot") or "primary"),
                 "state": str(es_out.get("state") or "work"),
+                "tags": sorted(str(t) for t in (es_out.get("tags") or ())),
             }
             shift_catalog[ecode] = cat_meta
             for wid, s_row, _bd, _es, _in, _sg in entries:
@@ -279,6 +281,7 @@ def _allocate_joint_shifts(
                 "is_night": is_night,
                 "slot": str(es_out.get("slot") or "primary"),
                 "state": str(es_out.get("state") or "work"),
+                "tags": sorted(str(t) for t in (es_out.get("tags") or ())),
             }
             shift_catalog[ecode] = cat_meta
             bdates_set = frozenset(bdates)
@@ -335,19 +338,35 @@ def _remap_shift_selector(
     ward_code_variants: Mapping[
         tuple[uuid.UUID, str], list[tuple[str, frozenset[date], dict[str, Any]]]
     ],
+    *,
+    support_wids: Sequence[uuid.UUID] = (),
+    extra_codes: Sequence[str] = (),
 ) -> dict[str, Any]:
     out = copy.deepcopy(selector)
     if isinstance(out.get("codes"), list):
         mapped: list[str] = []
         for orig in out["codes"]:
-            variants = ward_code_variants.get((wid, str(orig)))
+            orig_s = str(orig)
+            variants = ward_code_variants.get((wid, orig_s))
             if variants:
                 for ecode, _bdates, _meta in variants:
                     if ecode not in mapped:
                         mapped.append(ecode)
             else:
-                if str(orig) not in mapped:
-                    mapped.append(str(orig))
+                if orig_s not in mapped:
+                    mapped.append(orig_s)
+            for swid in support_wids:
+                if swid == wid:
+                    continue
+                svariants = ward_code_variants.get((swid, orig_s))
+                if not svariants:
+                    continue
+                for ecode, _bdates, meta in svariants:
+                    if meta.get("state") == "work" and ecode not in mapped:
+                        mapped.append(ecode)
+        for ecode in extra_codes:
+            if ecode not in mapped:
+                mapped.append(ecode)
         out["codes"] = mapped
     return out
 
@@ -386,6 +405,7 @@ def _assemble_joint_problem(
     department_load_balance_enabled: bool,
     max_spread: int,
     split_mode: str,
+    locked_oncall_scopes_map: dict[str, dict[str, str]] | None = None,
 ) -> JointSnapshot:
     support_rows = conn.execute(
         """
@@ -409,11 +429,13 @@ def _assemble_joint_problem(
     }
 
     support_by_staff_uuid: dict[uuid.UUID, set[str]] = {}
+    support_ward_uuids_by_staff: dict[uuid.UUID, set[uuid.UUID]] = {}
     supporters_to_ward: dict[uuid.UUID, set[uuid.UUID]] = {wid: set() for wid in ordered_ward_ids}
     for sr in support_rows:
         target_wid = sr["support_ward_id"]
         target_code = ward_by_id[target_wid]["code"]
         support_by_staff_uuid.setdefault(sr["staff_id"], set()).add(target_code)
+        support_ward_uuids_by_staff.setdefault(sr["staff_id"], set()).add(target_wid)
         supporters_to_ward.setdefault(target_wid, set()).add(sr["staff_id"])
 
     raw_staff_by_ward: dict[uuid.UUID, list[dict[str, Any]]] = {}
@@ -441,6 +463,7 @@ def _assemble_joint_problem(
     ward_joint_ids_by_ward: dict[uuid.UUID, list[str]] = {}
     jid_by_staff_uuid: dict[uuid.UUID, str] = {}
     mentor_staff_uuids: set[uuid.UUID] = set()
+    intern_staff_uuids: set[uuid.UUID] = set()
     staff_origin: dict[str, tuple[uuid.UUID, str, str, uuid.UUID]] = {}
     combined_wards: list[dict[str, Any]] = []
     combined_staff: list[dict[str, Any]] = []
@@ -466,7 +489,10 @@ def _assemble_joint_problem(
             ward_joint_ids.append(jid)
             jid_by_staff_uuid[s["id"]] = jid
             staff_origin[jid] = (wid, wcode, orig, s["id"])
-            if s.get("mentor_qualified") and not (set(s.get("labels") or ()) & NON_COVERAGE_LABELS):
+            is_non_cov = bool(set(s.get("labels") or ()) & NON_COVERAGE_LABELS)
+            if is_non_cov:
+                intern_staff_uuids.add(s["id"])
+            elif s.get("mentor_qualified"):
                 mentor_staff_uuids.add(s["id"])
 
             es = engine_staff(s)
@@ -496,6 +522,30 @@ def _assemble_joint_problem(
         rule["id"] = _safe_rule_id("SEASON", str(rule["id"]), used_rule_ids)
         combined_rules.append(rule)
 
+    ward_work_ecodes: dict[uuid.UUID, list[str]] = {wid: [] for wid in ordered_ward_ids}
+    ward_night_ecodes: dict[uuid.UUID, set[str]] = {wid: set() for wid in ordered_ward_ids}
+    ward_high_risk_ecodes: dict[uuid.UUID, set[str]] = {wid: set() for wid in ordered_ward_ids}
+    ward_tier2_ecodes: dict[uuid.UUID, set[str]] = {wid: set() for wid in ordered_ward_ids}
+    ward_tier3_ecodes: dict[uuid.UUID, set[str]] = {wid: set() for wid in ordered_ward_ids}
+    for (v_wid, _orig), variants in ward_code_variants.items():
+        for ecode, _bdates, meta in variants:
+            if (
+                meta.get("state") == "work"
+                and meta.get("slot") == "primary"
+                and ecode not in ward_work_ecodes[v_wid]
+            ):
+                ward_work_ecodes[v_wid].append(ecode)
+            if meta.get("is_night"):
+                ward_night_ecodes[v_wid].add(ecode)
+            if "high_risk" in (meta.get("tags") or ()):
+                ward_high_risk_ecodes[v_wid].add(ecode)
+            if meta.get("slot") == "oncall_tier2":
+                ward_tier2_ecodes[v_wid].add(ecode)
+            if meta.get("slot") == "oncall_tier3":
+                ward_tier3_ecodes[v_wid].add(ecode)
+    for v_wid in ward_work_ecodes:
+        ward_work_ecodes[v_wid].sort()
+
     for wid in ordered_ward_ids:
         w = ward_by_id[wid]
         wcode = str(w["code"])
@@ -515,31 +565,14 @@ def _assemble_joint_problem(
             rule = copy.deepcopy(raw_rule)
             tmpl = str(rule.get("template", ""))
             orig_rid = str(rule["id"])
+            # P0-06: Governance mentor capacity is emitted once per service ward (below)
+            # so a mentor supporting ward B is never double-counted across WA and WB rules.
+            if tmpl == "T08" and orig_rid == "gov-mentor-capacity":
+                continue
             rule["id"] = _safe_rule_id(wcode, orig_rid, used_rule_ids)
             params = rule.get("params") or {}
 
-            # Remap ShiftSelector fields
-            for field_name, kind in RAW_SELECTOR_FIELDS.get(tmpl, {}).items():
-                if kind is ShiftSelector and isinstance(params.get(field_name), dict):
-                    params[field_name] = _remap_shift_selector(
-                        params[field_name], wid, ward_code_variants
-                    )
-            if tmpl == "T05" and isinstance(params.get("steps"), list):
-                params["steps"] = [
-                    _remap_shift_selector(st, wid, ward_code_variants)
-                    if isinstance(st, dict)
-                    else st
-                    for st in params["steps"]
-                ]
-            if tmpl == "T13" and isinstance(params.get("pattern"), list):
-                params["pattern"] = [
-                    _remap_shift_selector(st, wid, ward_code_variants)
-                    if isinstance(st, dict)
-                    else st
-                    for st in params["pattern"]
-                ]
-
-            # Remap StaffSelector fields
+            # Remap StaffSelector fields first so we know which wards the rule's staff may serve
             if tmpl == "T02":
                 params["ward_id"] = wcode
                 if isinstance(params.get("staff"), dict):
@@ -557,22 +590,136 @@ def _assemble_joint_problem(
                         )
                     else:
                         params[field_name] = {"ids": list(ward_joint_ids)}
-                # Allow authorized external mentors to mentor interns in this ward (T08 mentor)
-                if (
-                    tmpl == "T08"
-                    and params.get("mode") == "mentor"
-                    and ext_mentor_jids
-                    and isinstance(params.get("staff_b"), dict)
-                    and isinstance(params["staff_b"].get("ids"), list)
-                ):
-                    b_ids = list(params["staff_b"]["ids"])
-                    for m_jid in ext_mentor_jids:
-                        if m_jid not in b_ids:
-                            b_ids.append(m_jid)
-                    params["staff_b"]["ids"] = b_ids
+                # Allow authorized external mentors to mentor interns in this service ward (T08)
+                if tmpl == "T08" and params.get("mode") == "mentor":
+                    params["ward_id"] = wcode
+                    if (
+                        ext_mentor_jids
+                        and isinstance(params.get("staff_b"), dict)
+                        and isinstance(params["staff_b"].get("ids"), list)
+                    ):
+                        b_ids = list(params["staff_b"]["ids"])
+                        for m_jid in ext_mentor_jids:
+                            if m_jid not in b_ids:
+                                b_ids.append(m_jid)
+                        params["staff_b"]["ids"] = b_ids
+
+            # P1-07: For staff-scoped rules (not ward-scoped T02/T08-mentor), expand shift
+            # aliases across all wards those staff are authorized to support.
+            rule_support_wids: list[uuid.UUID] = []
+            extra_shift_codes: list[str] = []
+            if tmpl != "T02" and not (tmpl == "T08" and params.get("mode") == "mentor"):
+                staff_sel = params.get("staff")
+                if isinstance(staff_sel, dict) and isinstance(staff_sel.get("ids"), list):
+                    selected_jids = [str(j) for j in staff_sel["ids"]]
+                else:
+                    selected_jids = list(ward_joint_ids)
+                sup_set: set[uuid.UUID] = set()
+                for jid in selected_jids:
+                    ori = staff_origin.get(jid)
+                    if ori is not None:
+                        sup_set.update(support_ward_uuids_by_staff.get(ori[3], ()))
+                sup_set.discard(wid)
+                rule_support_wids = sorted(sup_set)
+                if rule_support_wids:
+                    extra_set: set[str] = set()
+                    if orig_rid.startswith("gov-restrict-"):
+                        for swid in rule_support_wids:
+                            extra_set.update(ward_night_ecodes[swid])
+                            extra_set.update(ward_high_risk_ecodes[swid])
+                            extra_set.update(ward_tier2_ecodes[swid])
+                    elif orig_rid == "gov-independent-duty":
+                        for swid in rule_support_wids:
+                            extra_set.update(ward_night_ecodes[swid])
+                            extra_set.update(ward_tier2_ecodes[swid])
+                            extra_set.update(ward_tier3_ecodes[swid])
+                    elif orig_rid in (
+                        "gov-night-interval",
+                        "gov-monthly-night-max",
+                        "gov-consecutive-night-max",
+                    ):
+                        for swid in rule_support_wids:
+                            extra_set.update(ward_night_ecodes[swid])
+                    extra_shift_codes = sorted(extra_set)
+
+            # Remap ShiftSelector fields
+            for field_name, kind in RAW_SELECTOR_FIELDS.get(tmpl, {}).items():
+                if kind is ShiftSelector and isinstance(params.get(field_name), dict):
+                    params[field_name] = _remap_shift_selector(
+                        params[field_name],
+                        wid,
+                        ward_code_variants,
+                        support_wids=rule_support_wids,
+                        extra_codes=extra_shift_codes if field_name == "shifts" else (),
+                    )
+            if tmpl == "T05" and isinstance(params.get("steps"), list):
+                params["steps"] = [
+                    _remap_shift_selector(
+                        st, wid, ward_code_variants, support_wids=rule_support_wids
+                    )
+                    if isinstance(st, dict)
+                    else st
+                    for st in params["steps"]
+                ]
+            if tmpl == "T13" and isinstance(params.get("steps"), list):
+                params["steps"] = [
+                    _remap_shift_selector(
+                        st, wid, ward_code_variants, support_wids=rule_support_wids
+                    )
+                    if isinstance(st, dict)
+                    else st
+                    for st in params["steps"]
+                ]
 
             rule["params"] = params
             combined_rules.append(rule)
+
+        # P0-06: Unified service-ward mentor capacity rule counting ALL interns (local + external
+        # supporters) against ALL qualified mentors (local + external supporters) serving in `wid`.
+        service_intern_jids = sorted(
+            {
+                jid_by_staff_uuid[s["id"]]
+                for s in raw_staff_by_ward[wid]
+                if s["id"] in intern_staff_uuids and s["id"] in jid_by_staff_uuid
+            }
+            | {
+                jid_by_staff_uuid[sid]
+                for sid in supporters_to_ward.get(wid, set())
+                if sid in intern_staff_uuids and sid in jid_by_staff_uuid
+            }
+        )
+        service_mentor_jids = sorted(
+            {
+                jid_by_staff_uuid[s["id"]]
+                for s in raw_staff_by_ward[wid]
+                if s["id"] in mentor_staff_uuids and s["id"] in jid_by_staff_uuid
+            }
+            | {
+                jid_by_staff_uuid[sid]
+                for sid in supporters_to_ward.get(wid, set())
+                if sid in mentor_staff_uuids and sid in jid_by_staff_uuid
+            }
+        )
+        w_work_ecodes = ward_work_ecodes.get(wid, [])
+        if service_intern_jids and w_work_ecodes:
+            mentor_cap = int(single_snap.governance_effective.get("mentor_capacity", 1))
+            combined_rules.append(
+                {
+                    "id": _safe_rule_id(wcode, "gov-mentor-capacity", used_rule_ids),
+                    "template": "T08",
+                    "priority": "hard",
+                    "business_label": f"带教容量（1师最多带{mentor_cap}名实习生）",
+                    "allow_empty": True,
+                    "params": {
+                        "ward_id": wcode,
+                        "staff_a": {"ids": service_intern_jids},
+                        "staff_b": {"ids": service_mentor_jids},
+                        "shifts": {"codes": w_work_ecodes},
+                        "mode": "mentor",
+                        "max_mentees_per_mentor": mentor_cap,
+                    },
+                }
+            )
 
         # Remap fixed primary cells
         for fx in single_snap.problem.get("fixed", []):
@@ -748,6 +895,7 @@ def _assemble_joint_problem(
         shift_catalog=shift_catalog,
         support_auth_fingerprint=support_auth_fp,
         ward_support_fingerprints=ward_support_fps,
+        locked_oncall_scopes=dict(locked_oncall_scopes_map or {}),
     )
 
 
@@ -839,10 +987,13 @@ def build_joint_snapshot(
     ordered_ward_ids = [wid for wid, _pid in ordered_pairs]
     ward_snaps: dict[uuid.UUID, Snapshot] = {}
     ward_period_metas: list[tuple[uuid.UUID, dict[str, Any], int]] = []
+    locked_oc_scopes_all: dict[str, dict[str, str]] = {}
     for wid, pid in ordered_pairs:
         p = period_by_id[pid]
         fixed_local = locked_cells(conn, p)
         oc_fixed_local = locked_oncall_cells(conn, p)
+        for k, sc in locked_oncall_scopes(conn, p).items():
+            locked_oc_scopes_all[f"{wid}|{k}"] = sc
         ward_snaps[wid] = build(
             conn,
             wid,
@@ -867,6 +1018,7 @@ def build_joint_snapshot(
         department_load_balance_enabled=department_load_balance_enabled,
         max_spread=max_spread,
         split_mode="single_period",
+        locked_oncall_scopes_map=locked_oc_scopes_all,
     )
 
 
@@ -982,6 +1134,7 @@ def build_fortnight_joint_snapshot(
     ordered_ward_ids = [wid for wid, _p1, _p2 in ordered_wards]
     ward_snaps: dict[uuid.UUID, Snapshot] = {}
     ward_period_metas: list[tuple[uuid.UUID, dict[str, Any], int]] = []
+    locked_oc_scopes_all: dict[str, dict[str, str]] = {}
     for wid, p1_id, p2_id in ordered_wards:
         p1 = period_by_id[p1_id]
         p2 = period_by_id[p2_id]
@@ -995,6 +1148,9 @@ def build_fortnight_joint_snapshot(
         }
         fixed_local = locked_cells(conn, p1) + locked_cells(conn, p2)
         oc_fixed_local = locked_oncall_cells(conn, p1) + locked_oncall_cells(conn, p2)
+        for p_part in (p1, p2):
+            for k, sc in locked_oncall_scopes(conn, p_part).items():
+                locked_oc_scopes_all[f"{wid}|{k}"] = sc
         ward_snaps[wid] = build(
             conn,
             wid,
@@ -1021,4 +1177,5 @@ def build_fortnight_joint_snapshot(
         department_load_balance_enabled=department_load_balance_enabled,
         max_spread=max_spread,
         split_mode="fortnight_split",
+        locked_oncall_scopes_map=locked_oc_scopes_all,
     )

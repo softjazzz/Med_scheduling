@@ -849,11 +849,18 @@ def sync_hr_master(
             old_ward_id = matched["ward_id"]
             old_ward_code = ward_code_by_id.get(old_ward_id, "")
             before_snap = _desensitized_staff_snapshot(matched, old_ward_code, archived=True)
-            conn.execute(
+            claimed = conn.execute(
                 "UPDATE staff SET archived_at = now(), updated_at = now() "
-                "WHERE tenant_id = %s AND ward_id = %s AND id = %s",
+                "WHERE tenant_id = %s AND ward_id = %s AND id = %s AND archived_at IS NULL "
+                "RETURNING id",
                 (principal.tenant_id, old_ward_id, matched["id"]),
-            )
+            ).fetchone()
+            if claimed is None:
+                raise ApiError(
+                    409,
+                    "HR_CONCURRENT_TRANSFER",
+                    f"工号 {rec['external_emp_no']} 的原档案已被并发调动归档，请刷新后核对",
+                )
             new_id = uuid7()
             new_code = rec["staff_code"] or _next_staff_code(
                 conn, principal.tenant_id, target_ward_id

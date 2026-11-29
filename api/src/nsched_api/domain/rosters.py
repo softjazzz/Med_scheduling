@@ -148,6 +148,8 @@ def _parent_index(
 ) -> dict[tuple[str, str, str, str], str]:
     idx: dict[tuple[str, str, str, str], str] = {}
     for item in parent_assignments or ():
+        if item.get("is_external_support"):
+            continue
         key = (
             str(item["staff"]),
             str(item["date"]),
@@ -160,6 +162,56 @@ def _parent_index(
     return idx
 
 
+def load_version_solve_input_shifts(
+    conn: Conn, row: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """Load frozen shift definitions from a roster version's immutable solve_input snapshot."""
+    input_id = row.get("input_id")
+    if input_id is None:
+        return {}
+    si = conn.execute("SELECT problem FROM solve_input WHERE id = %s", (input_id,)).fetchone()
+    if si is None or not isinstance(si.get("problem"), Mapping):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for st in si["problem"].get("shift_types") or ():
+        if isinstance(st, Mapping) and st.get("code"):
+            out[str(st["code"])] = dict(st)
+    return out
+
+
+def _infer_frozen_is_night(
+    item: Mapping[str, Any],
+    *,
+    input_shift: Mapping[str, Any] | None,
+    current_shift: Mapping[str, Any] | None,
+) -> bool | None:
+    """Resolve frozen is_night via 0023 precedence without fabricating False."""
+    raw = item.get("is_night")
+    if isinstance(raw, bool):
+        return raw
+    if input_shift is not None:
+        in_raw = input_shift.get("is_night")
+        if isinstance(in_raw, bool):
+            return in_raw
+        in_tags = set(input_shift.get("tags") or ())
+        if "night" in in_tags:
+            return True
+        if (
+            current_shift is not None
+            and bool(current_shift.get("is_night"))
+            and "night" not in (current_shift.get("tags") or ())
+            and "day" not in in_tags
+        ):
+            in_segs = _normalize_segments(input_shift.get("segments"))
+            cur_segs = _normalize_segments(current_shift.get("segments"))
+            if not in_segs or not cur_segs or in_segs == cur_segs:
+                return True
+        return False
+    if current_shift is not None:
+        return bool(current_shift.get("is_night") or "night" in (current_shift.get("tags") or ()))
+    return None
+
+
 def assignments_from_cells(
     cells: Mapping[str, list[str]],
     dates: list[date],
@@ -170,6 +222,7 @@ def assignments_from_cells(
     parent_assignments: Sequence[Mapping[str, Any]] | None = None,
     deterministic_ids: bool = False,
     period_start: date | None = None,
+    input_shifts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[Assignment]:
     """Build normalized primary assignments from a legacy ``cells`` grid."""
     effective_date = period_start if period_start is not None else (dates[0] if dates else None)
@@ -183,6 +236,7 @@ def assignments_from_cells(
                 continue
             day_iso = dates[i].isoformat()
             shift = shift_by_code.get(code)
+            in_shift = (input_shifts or {}).get(code)
             key = (staff, day_iso, "primary", code)
             if key in reused:
                 aid = reused[key]
@@ -190,29 +244,38 @@ def assignments_from_cells(
                 aid = f"legacy:{staff}:{day_iso}:primary"
             else:
                 aid = str(uuid7())
-            items.append(
-                {
-                    "assignment_id": aid,
-                    "staff": staff,
-                    "date": day_iso,
-                    "slot": "primary",
-                    "shift_code": code,
-                    "shift_version": shift.get("version") if shift else None,
-                    "service_scope": ward_scope,
-                    "segments": (
-                        _normalize_segments(effective_shift_segments(shift, effective_date))
-                        if shift
-                        else []
-                    ),
-                    "paid_minutes": int(shift.get("paid_minutes", 0)) if shift else 0,
-                    "is_night": (
-                        bool(shift.get("is_night") or "night" in (shift.get("tags") or ()))
-                        if shift
-                        else False
-                    ),
-                    "source": source,
-                }
+            in_segs = _normalize_segments(in_shift.get("segments")) if in_shift else []
+            segs = (
+                in_segs
+                if in_segs
+                else (
+                    _normalize_segments(effective_shift_segments(shift, effective_date))
+                    if shift
+                    else []
+                )
             )
+            if in_shift is not None and in_shift.get("paid_minutes") is not None:
+                paid_min = int(in_shift["paid_minutes"])
+            elif shift is not None:
+                paid_min = int(shift.get("paid_minutes", 0))
+            else:
+                paid_min = 0
+            inferred_night = _infer_frozen_is_night({}, input_shift=in_shift, current_shift=shift)
+            entry: Assignment = {
+                "assignment_id": aid,
+                "staff": staff,
+                "date": day_iso,
+                "slot": "primary",
+                "shift_code": code,
+                "shift_version": shift.get("version") if shift else None,
+                "service_scope": ward_scope,
+                "segments": segs,
+                "paid_minutes": paid_min,
+                "source": source,
+            }
+            if inferred_night is not None:
+                entry["is_night"] = inferred_night
+            items.append(entry)
     items.sort(key=_assignment_sort_key)
     return items
 
@@ -222,11 +285,17 @@ def version_assignments(
     dates: list[date],
     ward_id: uuid.UUID,
     shift_by_code: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    conn: Conn | None = None,
+    input_shifts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[Assignment]:
     """Return stored assignments, or deterministically project legacy single-shift rows."""
     stored = row.get("assignments")
     if stored is not None:
         return list(stored)
+    resolved_input_shifts = input_shifts
+    if resolved_input_shifts is None and conn is not None:
+        resolved_input_shifts = load_version_solve_input_shifts(conn, row)
     source = "auto" if row.get("source") == "solve" else "manual"
     return assignments_from_cells(
         row["cells"],
@@ -235,6 +304,7 @@ def version_assignments(
         shift_by_code or {},
         source=source,
         deterministic_ids=True,
+        input_shifts=resolved_input_shifts,
     )
 
 
@@ -253,6 +323,7 @@ def resolve_assignments(
     period_start: date | None = None,
     preserve_unchanged_parent: bool = False,
     mutated_slots: set[tuple[str, str, str]] | None = None,
+    parent_input_shifts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[Assignment]:
     """Validate and enrich client assignments from trusted server templates and org scopes."""
     effective_date = period_start if period_start is not None else (dates[0] if dates else None)
@@ -490,7 +561,14 @@ def resolve_assignments(
         seen_slot_code.add(dup_key)
 
         aid = raw.get("assignment_id") or reused.get((staff, day_iso, slot, code)) or str(uuid7())
+        in_shift = (parent_input_shifts or {}).get(code)
         if parent_joint_item is not None:
+            p_segs = _normalize_segments(parent_joint_item.get("segments"))
+            if not p_segs and in_shift is not None:
+                p_segs = _normalize_segments(in_shift.get("segments"))
+            p_night = _infer_frozen_is_night(
+                parent_joint_item, input_shift=in_shift, current_shift=shift
+            )
             entry_out: Assignment = {
                 "assignment_id": str(parent_joint_item.get("assignment_id") or aid),
                 "staff": staff,
@@ -499,14 +577,21 @@ def resolve_assignments(
                 "shift_code": code,
                 "shift_version": parent_joint_item.get("shift_version"),
                 "service_scope": scope_out,
-                "segments": _normalize_segments(parent_joint_item.get("segments")),
+                "segments": p_segs,
                 "paid_minutes": int(parent_joint_item.get("paid_minutes", 0)),
-                "is_night": bool(parent_joint_item.get("is_night", False)),
                 "source": "joint_solve",
             }
+            if p_night is not None:
+                entry_out["is_night"] = p_night
             if parent_joint_item.get("staff_id") is not None:
                 entry_out["staff_id"] = str(parent_joint_item["staff_id"])
         elif preserved_parent_item is not None:
+            p_segs = _normalize_segments(preserved_parent_item.get("segments"))
+            if not p_segs and in_shift is not None:
+                p_segs = _normalize_segments(in_shift.get("segments"))
+            p_night = _infer_frozen_is_night(
+                preserved_parent_item, input_shift=in_shift, current_shift=shift
+            )
             entry_out = {
                 "assignment_id": str(preserved_parent_item.get("assignment_id") or aid),
                 "staff": staff,
@@ -515,11 +600,12 @@ def resolve_assignments(
                 "shift_code": code,
                 "shift_version": preserved_parent_item.get("shift_version"),
                 "service_scope": scope_out,
-                "segments": _normalize_segments(preserved_parent_item.get("segments")),
+                "segments": p_segs,
                 "paid_minutes": int(preserved_parent_item.get("paid_minutes", 0)),
-                "is_night": bool(preserved_parent_item.get("is_night", False)),
                 "source": str(preserved_parent_item.get("source") or source),
             }
+            if p_night is not None:
+                entry_out["is_night"] = p_night
             if preserved_parent_item.get("staff_id") is not None:
                 entry_out["staff_id"] = str(preserved_parent_item["staff_id"])
         else:
@@ -537,6 +623,8 @@ def resolve_assignments(
                 "is_night": bool(shift.get("is_night") or "night" in (shift.get("tags") or ())),
                 "source": source,
             }
+            if raw.get("staff_id") is not None:
+                entry_out["staff_id"] = str(raw["staff_id"])
         if is_ext:
             entry_out["is_external_support"] = True
             if home_ward_id_raw is not None:

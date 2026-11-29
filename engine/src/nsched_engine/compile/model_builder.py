@@ -231,10 +231,13 @@ class ModelBuilder:
             day = self.index.ext_date(pos)
             code = self.index.tail_code(staff_id, day)
             found: list[Term] = [1] if code in codes else []
-            if self.oncall_codes:
-                found.extend(
-                    1 for oc in self.index.oncall_tail_for(staff_id, day) if oc.shift_code in codes
-                )
+            found.extend(
+                1
+                for oc in self.index.oncall_tail_for(staff_id, day)
+                if oc.shift_code in codes
+                and (s := self.index.shifts.get(oc.shift_code)) is not None
+                and s.slot == oc.slot
+            )
             return found
         return list(self.vars_for(staff_id, pos, codes))
 
@@ -270,18 +273,24 @@ class ModelBuilder:
         }
         for rule in self.rules:
             params = self.problem.params[rule.id]
+            if isinstance(params, DepartmentBalanceParams | PairingParams):
+                continue
             if isinstance(params, EligibilityParams) and params.mode == "deny":
                 continue
-            if isinstance(params, TransitionForbid):
+            if isinstance(
+                params, TransitionForbid | TransitionMinShiftInterval | TransitionSequence
+            ):
                 continue
-            if isinstance(params, PairingParams) and params.mode == "apart":
+            if isinstance(params, CoverageParams) and (params.min is None or params.min == 0):
+                continue
+            if isinstance(params, CounterParams) and (params.min is None or params.min == 0):
+                continue
+            if isinstance(params, RunLengthParams) and params.min_run is None:
                 continue
             if isinstance(params, PreferenceParams) and params.kind == "avoid":
                 continue
             for _name, sel in params.selectors():
                 if not isinstance(sel, ShiftSelector):
-                    continue
-                if sel.codes is None and sel.tags_any is None and sel.sites is None:
                     continue
                 active.update(resolve_shifts(sel, self.problem) & oncall_set)
         return tuple(c for c in self.oncall_codes if c in active)
@@ -579,8 +588,10 @@ class ModelBuilder:
                         hist_seg_lists.append(t_segs)
                 for oc in self.index.oncall_tail_for(staff_id, hist_day):
                     oc_segs: Sequence[Segment] = oc.segments
-                    if not oc_segs and oc.shift_code in self.index.shifts:
-                        oc_segs = self.index.shifts[oc.shift_code].segments
+                    if not oc_segs:
+                        oshift = self.index.shifts.get(oc.shift_code)
+                        if oshift is not None and oshift.slot == oc.slot:
+                            oc_segs = oshift.segments
                     if oc_segs:
                         hist_seg_lists.append(oc_segs)
                 if not hist_seg_lists:
@@ -1052,6 +1063,7 @@ def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     days = [b.index.day(d) for d in resolve_dates(p.dates, b.problem)]
     work_codes = b.index.work_codes
     if p.mode == "mentor":
+        target_wards = (p.ward_id,) if p.ward_id is not None else b.ward_ids
         if p.max_mentees_per_mentor is not None:
             cap = p.max_mentees_per_mentor
             group_a_set = set(group_a)
@@ -1059,7 +1071,7 @@ def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
             for i in days:
                 for code in shifts:
                     if b.is_multi_ward and code in work_codes:
-                        for ward_id in b.ward_ids:
+                        for ward_id in target_wards:
                             mentee_terms = [
                                 v
                                 for a in group_a
@@ -1105,6 +1117,8 @@ def _pairing(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
                 for code in shifts:
                     if b.is_multi_ward and code in work_codes:
                         for ward_id in b.allowed_wards[mentee]:
+                            if p.ward_id is not None and ward_id != p.ward_id:
+                                continue
                             own_var = b.ward_var(mentee, i, ward_id, code)
                             if own_var is None:
                                 continue

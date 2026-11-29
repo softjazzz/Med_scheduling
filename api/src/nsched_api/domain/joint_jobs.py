@@ -213,6 +213,8 @@ def create_joint_job(
     options["ward_support_fingerprints"] = {
         str(k): v for k, v in snap.ward_support_fingerprints.items()
     }
+    if snap.locked_oncall_scopes:
+        options["locked_oncall_scopes"] = snap.locked_oncall_scopes
 
     job_row = conn.execute(
         f"""
@@ -337,6 +339,8 @@ def create_fortnight_joint_job(
     options["ward_support_fingerprints"] = {
         str(k): v for k, v in snap.ward_support_fingerprints.items()
     }
+    if snap.locked_oncall_scopes:
+        options["locked_oncall_scopes"] = snap.locked_oncall_scopes
 
     job_row = conn.execute(
         f"""
@@ -462,6 +466,11 @@ def write_joint_result(
     ward_code_by_id: dict[str, str] = options.get("ward_code_by_id") or {}
     shift_catalog: dict[str, dict[str, Any]] = options.get("shift_catalog") or {}
     saved_ward_support_fps: dict[str, str] = options.get("ward_support_fingerprints") or {}
+    locked_oc_scopes: dict[str, dict[str, str]] = (
+        dict(options.get("locked_oncall_scopes") or {})
+        if isinstance(options.get("locked_oncall_scopes"), dict)
+        else {}
+    )
     ward_id_by_code: dict[str, uuid.UUID] = {
         code: uuid.UUID(wid) for wid, code in ward_code_by_id.items()
     }
@@ -496,6 +505,7 @@ def write_joint_result(
         "feasible",
         "time_limit",
     }
+    all_persisted_clean = feasible
 
     if feasible and result.roster is not None:
         all_dates = period_dates(job["start_date"], job["end_date"])
@@ -673,7 +683,18 @@ def write_joint_result(
             orig_shift_code, sver, segs, paid_min, is_night = _resolve_shift_fields(
                 oc.shift_code, home_wid, home_wid, oc.date
             )
-            if oc.slot == "oncall_tier2":
+            oc_scope_key = f"{home_wid}|{orig_code}|{oc.date.isoformat()}|{oc.slot}"
+            preserved_oc_scope = locked_oc_scopes.get(oc_scope_key)
+            if (
+                isinstance(preserved_oc_scope, dict)
+                and preserved_oc_scope.get("level")
+                and preserved_oc_scope.get("id")
+            ):
+                oc_scope = {
+                    "level": str(preserved_oc_scope["level"]),
+                    "id": str(preserved_oc_scope["id"]),
+                }
+            elif oc.slot == "oncall_tier2":
                 oc_scope = {"level": "department", "id": str(job["department_id"])}
             else:
                 oc_scope = {"level": "ward", "id": str(home_wid)}
@@ -745,7 +766,6 @@ def write_joint_result(
             )
 
             # P0-02: Independently validate every split (ward, week) on its full assignments
-            hard_viol = len(result.violations)
             parsed_w = parse_problem(single_snap.problem)
             if parsed_w.problem is not None:
                 val_w = validation(
@@ -756,6 +776,8 @@ def write_joint_result(
                     conn=conn,
                 )
                 hard_viol = int(val_w["hard_violations"])
+            else:
+                hard_viol = max(1, len(result.violations))
 
             dep_pid: uuid.UUID | None = None
             dep_ver: int | None = None
@@ -794,9 +816,11 @@ def write_joint_result(
                 and p_cur["requests_version"] == jw["requests_version"]
                 and support_fp_ok
             )
+            if hard_viol > 0:
+                all_persisted_clean = False
             adopted = False
-            stale_rejected = not no_drift
-            if no_drift:
+            stale_rejected = (not no_drift) or (hard_viol > 0)
+            if no_drift and hard_viol == 0:
                 adopted = move_head(conn, pid, jw["base_roster_version"], version)
                 stale_rejected = not adopted
                 if adopted:
@@ -858,7 +882,7 @@ def write_joint_result(
         """,
         (
             result.status,
-            feasible and result.publishable,
+            feasible and result.publishable and all_persisted_clean,
             result.message,
             Jsonb(stages),
             Jsonb(result.measures),
