@@ -75,6 +75,7 @@ def _seed_roles(owner: psycopg.Connection, world: World) -> dict[str, tuple[uuid
         (dept, world.ward, world.sibling_ward),
     )
     nursing = admin.create_user(owner, world.tenant, "合成护理部", "nursing_dept")
+    admin.grant_org_scope(owner, world.tenant, nursing, "tenant", world.tenant, "write")
     dept_head = admin.create_user(owner, world.tenant, "合成科护长", "dept_head_nurse")
     admin.grant_org_scope(
         owner, world.tenant, dept_head, "department", dept, "read", granted_by=nursing
@@ -84,6 +85,9 @@ def _seed_roles(owner: psycopg.Connection, world: World) -> dict[str, tuple[uuid
         owner, world.tenant, spec, "ward", world.ward, "write", granted_by=nursing
     )
     foreign_nursing = admin.create_user(owner, world.other_tenant, "乙院护理部", "nursing_dept")
+    admin.grant_org_scope(
+        owner, world.other_tenant, foreign_nursing, "tenant", world.other_tenant, "write"
+    )
     return {
         "nursing": (nursing, admin.issue_token(owner, nursing)),
         "dept_head": (dept_head, admin.issue_token(owner, dept_head)),

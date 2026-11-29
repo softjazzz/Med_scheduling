@@ -1119,6 +1119,30 @@ def _infer_is_night(
     return in_sh.hour >= 20 or in_sh.hour < 5
 
 
+def _attendance_punch_digest_v1(
+    *,
+    external_punch_id: str,
+    external_emp_no: str | None,
+    staff_code: str | None,
+    punch_type: str,
+    shift_code: str | None,
+    clock_in_at: datetime,
+    clock_out_at: datetime,
+) -> str:
+    """Legacy 7-field SHA-256 digest used before P2-04 (for upgrade-compatible idempotency)."""
+    return canonical_sha256(
+        {
+            "external_punch_id": external_punch_id,
+            "external_emp_no": external_emp_no,
+            "staff_code": staff_code,
+            "punch_type": punch_type,
+            "shift_code": shift_code,
+            "clock_in_at": clock_in_at.isoformat(),
+            "clock_out_at": clock_out_at.isoformat(),
+        }
+    )
+
+
 def _attendance_punch_digest(
     *,
     external_punch_id: str,
@@ -1159,6 +1183,56 @@ def _attendance_punch_digest(
             "night_allowance_eligible": night_allowance_eligible,
         }
     )
+
+
+def _matches_existing_punch(
+    conn: Conn,
+    ex: Mapping[str, Any],
+    *,
+    tenant_id: uuid.UUID,
+    punch_sha: str,
+    punch_sha_v1: str,
+    staff_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    gate_device_id: str,
+    worked_minutes: int,
+    is_cross: bool,
+    attr_date: date,
+    settle_month: str,
+    is_night_flag: bool,
+    night_elig: bool,
+) -> bool:
+    """Match an incoming punch against an accepted row (v2 16-field OR legacy v1 7-field)."""
+    stored = str(ex["payload_sha256"])
+    if stored == punch_sha:
+        return True
+    if stored != punch_sha_v1:
+        return False
+    # Legacy v1 7-field row matched; verify all remaining persisted accounting fields too
+    # so tampering with gate_device_id/ward/is_night/night_allowance_eligible still yields 409.
+    if (
+        ex.get("staff_id") != staff_id
+        or ex.get("ward_id") != ward_id
+        or str(ex.get("gate_device_id") or "") != gate_device_id
+        or int(ex["worked_minutes"]) != worked_minutes
+        or bool(ex["is_cross_midnight"]) != is_cross
+        or ex["attributed_work_date"] != attr_date
+        or str(ex["settlement_month"]).strip() != settle_month
+    ):
+        return False
+    whe_id = ex.get("work_hour_entry_id")
+    if whe_id is not None:
+        whe = conn.execute(
+            "SELECT is_night, night_allowance_eligible FROM work_hour_entry "
+            "WHERE tenant_id = %s AND id = %s",
+            (tenant_id, whe_id),
+        ).fetchone()
+        if whe is not None and (
+            bool(whe["is_night"]) != is_night_flag
+            or bool(whe["night_allowance_eligible"]) != night_elig
+        ):
+            return False
+    return True
 
 
 def ingest_attendance_punches(
@@ -1370,7 +1444,29 @@ def ingest_attendance_punches(
                             409, "ATTENDANCE_IDENTITY_CONFLICT", reject_reason
                         )
                     elif len(emp_cands) == 1:
-                        matched_staff = emp_cands[0]
+                        cand = emp_cands[0]
+                        if p["staff_code"] and str(cand["code"]) != p["staff_code"]:
+                            reject_code = "ATTENDANCE_IDENTITY_CONFLICT"
+                            reject_reason = (
+                                f"工号 {p['external_emp_no']} 对应人员代号为 {cand['code']}，"
+                                f"与请求 staff_code={p['staff_code']} 矛盾"
+                            )
+                            conflict_error = conflict_error or ApiError(
+                                409, "ATTENDANCE_IDENTITY_CONFLICT", reject_reason
+                            )
+                        elif p["ward_code"] and (
+                            ward_by_code.get(p["ward_code"]) != cand["ward_id"]
+                        ):
+                            reject_code = "ATTENDANCE_IDENTITY_CONFLICT"
+                            reject_reason = (
+                                f"工号 {p['external_emp_no']} 所属病区与请求 "
+                                f"ward_code={p['ward_code']} 矛盾"
+                            )
+                            conflict_error = conflict_error or ApiError(
+                                409, "ATTENDANCE_IDENTITY_CONFLICT", reject_reason
+                            )
+                        else:
+                            matched_staff = cand
                 if reject_code is None and matched_staff is None and p["staff_code"]:
                     if hint_ward_id is not None:
                         matched_staff = staff_by_ward_code.get((hint_ward_id, p["staff_code"]))
@@ -1453,10 +1549,21 @@ def ingest_attendance_punches(
             is_night=is_night_flag,
             night_allowance_eligible=night_elig,
         )
+        punch_sha_v1 = _attendance_punch_digest_v1(
+            external_punch_id=ext_pid,
+            external_emp_no=p["external_emp_no"],
+            staff_code=p["staff_code"],
+            punch_type=p["punch_type"],
+            shift_code=p["shift_code"],
+            clock_in_at=in_sh,
+            clock_out_at=out_sh,
+        )
 
-        # Check existing non-rejected punch by external_punch_id (P2-04: rejected rows never block)
+        # Check existing non-rejected punch by external_punch_id (P2-04: rejected rows never block).
+        # If an accepted row already exists with this external_punch_id, a mutated payload
+        # (including mutated ward_code/staff_code) is an idempotency conflict (409).
         existing_punch: dict[str, Any] | None = None
-        if reject_code is None:
+        if ext_pid and (reject_code is None or reject_code == "ATTENDANCE_IDENTITY_CONFLICT"):
             ex = conn.execute(
                 "SELECT * FROM attendance_punch_record "
                 "WHERE tenant_id = %s AND external_punch_id = %s "
@@ -1464,10 +1571,29 @@ def ingest_attendance_punches(
                 (principal.tenant_id, ext_pid),
             ).fetchone()
             if ex is not None:
-                if str(ex["payload_sha256"]) != punch_sha:
+                if (
+                    reject_code is not None
+                    or matched_staff is None
+                    or not _matches_existing_punch(
+                        conn,
+                        ex,
+                        tenant_id=principal.tenant_id,
+                        punch_sha=punch_sha,
+                        punch_sha_v1=punch_sha_v1,
+                        staff_id=matched_staff["id"],
+                        ward_id=matched_staff["ward_id"],
+                        gate_device_id=p["gate_device_id"],
+                        worked_minutes=worked_minutes,
+                        is_cross=is_cross,
+                        attr_date=attr_date,
+                        settle_month=settle_month,
+                        is_night_flag=is_night_flag,
+                        night_elig=night_elig,
+                    )
+                ):
                     reject_code = "INTEGRATION_IDEMPOTENCY_CONFLICT"
                     reject_reason = f"打卡流水号 {ext_pid} 已存在但载荷不一致"
-                    conflict_error = conflict_error or ApiError(
+                    conflict_error = ApiError(
                         409, "INTEGRATION_IDEMPOTENCY_CONFLICT", reject_reason
                     )
                 else:
@@ -1488,6 +1614,7 @@ def ingest_attendance_punches(
                     "row_no": idx,
                     "punch": p,
                     "punch_sha": punch_sha,
+                    "punch_sha_v1": punch_sha_v1,
                     "worked_minutes": worked_minutes,
                     "is_cross": is_cross,
                     "attributed_date": attr_date,
@@ -1513,6 +1640,7 @@ def ingest_attendance_punches(
                 "row_no": idx,
                 "punch": p,
                 "punch_sha": punch_sha,
+                "punch_sha_v1": punch_sha_v1,
                 "worked_minutes": worked_minutes,
                 "is_cross": is_cross,
                 "attributed_date": attr_date,
@@ -1960,7 +2088,22 @@ def ingest_attendance_punches(
                 "AND routing_mode <> 'rejected'",
                 (principal.tenant_id, ext_pid),
             ).fetchone()
-            if ex is None or str(ex["payload_sha256"]) != item["punch_sha"]:
+            if ex is None or not _matches_existing_punch(
+                conn,
+                ex,
+                tenant_id=principal.tenant_id,
+                punch_sha=item["punch_sha"],
+                punch_sha_v1=item["punch_sha_v1"],
+                staff_id=staff_id,
+                ward_id=ward_id,
+                gate_device_id=p["gate_device_id"],
+                worked_minutes=worked_minutes,
+                is_cross=is_cross,
+                attr_date=attr_date,
+                settle_month=settle_month,
+                is_night_flag=is_night_flag,
+                night_elig=night_elig,
+            ):
                 raise ApiError(
                     409,
                     "INTEGRATION_IDEMPOTENCY_CONFLICT",

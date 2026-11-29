@@ -96,6 +96,7 @@ def create_user(
     job_title: str | None = None,
     trusted_employee_no: str | None = None,
     binding_code: str | None = None,
+    binding_code_staff_id: uuid.UUID | None = None,
     binding_code_expires_at: datetime | None = None,
 ) -> uuid.UUID:
     user_id = uuid7()
@@ -106,12 +107,13 @@ def create_user(
         and job_title is None
         and trusted_employee_no is None
         and code_hash is None
+        and binding_code_staff_id is None
     ):
         conn.execute(
             "INSERT INTO app_user (id, tenant_id, display_name, role) VALUES (%s, %s, %s, %s)",
             (user_id, tenant_id, display_name, role),
         )
-    elif trusted_employee_no is None and code_hash is None:
+    elif trusted_employee_no is None and code_hash is None and binding_code_staff_id is None:
         conn.execute(
             "INSERT INTO app_user "
             "(id, tenant_id, display_name, role, staff_id, employee_no, job_title) "
@@ -122,8 +124,9 @@ def create_user(
         conn.execute(
             "INSERT INTO app_user "
             "(id, tenant_id, display_name, role, staff_id, employee_no, job_title, "
-            "trusted_employee_no, binding_code_hash, binding_code_expires_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "trusted_employee_no, binding_code_hash, binding_code_staff_id, "
+            "binding_code_expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 user_id,
                 tenant_id,
@@ -134,6 +137,7 @@ def create_user(
                 job_title,
                 trusted_employee_no.strip() if trusted_employee_no else None,
                 code_hash,
+                binding_code_staff_id,
                 binding_code_expires_at,
             ),
         )
@@ -150,14 +154,16 @@ def issue_binding_code(
     user_id: uuid.UUID,
     binding_code: str,
     *,
+    staff_id: uuid.UUID,
     expires_at: datetime | None = None,
 ) -> None:
-    """Provision or rotate a single-use binding code hash for an active nurse account."""
+    """Provision or rotate a single-use binding code bound to a specific target staff_id."""
     conn.execute(
         "UPDATE app_user "
-        "SET binding_code_hash = %s, binding_code_expires_at = %s, binding_code_used_at = NULL "
+        "SET binding_code_hash = %s, binding_code_staff_id = %s, "
+        "binding_code_expires_at = %s, binding_code_used_at = NULL "
         "WHERE id = %s",
-        (hash_token(binding_code.strip()), expires_at, user_id),
+        (hash_token(binding_code.strip()), staff_id, expires_at, user_id),
     )
 
 

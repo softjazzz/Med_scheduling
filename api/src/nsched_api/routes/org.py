@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from nsched_api import audit
-from nsched_api.auth import CurrentPrincipal, NursingDeptScope, database
+from nsched_api.auth import CurrentPrincipal, NursingDeptScope, Principal, database
 from nsched_api.db import Conn, Database
 from nsched_api.domain.org import (
     grant_out,
@@ -104,6 +104,19 @@ def list_specialist_grants(
     return [grant_out(r) for r in rows]
 
 
+def _caller_covers_grant_scope(principal: Principal, scope_level: str, scope_id: uuid.UUID) -> bool:
+    """Return True iff the caller holds active write authority covering (scope_level, scope_id)."""
+    if scope_level == "tenant":
+        return principal.has_tenant_write_scope and scope_id == principal.tenant_id
+    if scope_level == "campus":
+        return principal.has_tenant_write_scope or scope_id in principal.campus_data_write_ids
+    if scope_level == "department":
+        return principal.has_tenant_write_scope or scope_id in principal.write_department_ids
+    if scope_level == "ward":
+        return principal.has_tenant_write_scope or scope_id in principal.write_ward_ids
+    return False
+
+
 @router.post("/admin/specialist-grants", status_code=201)
 def create_specialist_grants(
     request: Request,
@@ -112,6 +125,16 @@ def create_specialist_grants(
     body: SpecialistGrantCreate,
 ) -> JSONResponse:
     """Grant one or more org scopes to an active same-tenant user (promotes nurse to specialist)."""
+
+    def _authorize_grant(_conn: Conn) -> None:
+        for item in body.scopes:
+            if not _caller_covers_grant_scope(scope.principal, item.scope_level, item.scope_id):
+                raise ApiError(
+                    403,
+                    "ORG_SCOPE_FORBIDDEN",
+                    "当前账号没有该组织范围的授权写权",
+                    "局部护理部或无全院写权账号不可授予超出自身有效写权限范围的组织授权",
+                )
 
     def operation(conn: Conn) -> tuple[int, Any]:
         target = conn.execute(
@@ -146,12 +169,19 @@ def create_specialist_grants(
                     "组织范围不存在或不属于当前医院",
                     "不能授权跨院区租户或不存在的组织范围",
                 )
+            if not _caller_covers_grant_scope(scope.principal, item.scope_level, item.scope_id):
+                raise ApiError(
+                    403,
+                    "ORG_SCOPE_FORBIDDEN",
+                    "当前账号没有该组织范围的授权写权",
+                    "局部护理部或无全院写权账号不可授予超出自身有效写权限范围的组织授权",
+                )
 
         granted_rows: list[dict[str, Any]] = []
         for item in body.scopes:
             existing = conn.execute(
                 """
-                SELECT id FROM user_org_scope
+                SELECT id, grant_kind FROM user_org_scope
                 WHERE tenant_id = %s AND user_id = %s
                   AND scope_level = %s AND scope_id = %s
                   AND revoked_at IS NULL
@@ -160,12 +190,16 @@ def create_specialist_grants(
                 (scope.tenant_id, body.user_id, item.scope_level, item.scope_id),
             ).fetchone()
             if existing is not None:
+                # Never overwrite/downgrade an existing org_assignment grant_kind (P1-01).
                 row = conn.execute(
                     """
                     UPDATE user_org_scope
                        SET access_mode = %s,
                            allow_cross_ward_copy = %s,
-                           grant_kind = 'specialist_delegation',
+                           grant_kind = CASE
+                               WHEN grant_kind = 'org_assignment' THEN 'org_assignment'
+                               ELSE 'specialist_delegation'
+                           END,
                            granted_by = %s,
                            granted_at = now()
                      WHERE id = %s AND tenant_id = %s
@@ -241,7 +275,14 @@ def create_specialist_grants(
             "grants": [grant_out(g) for g in granted_rows],
         }
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_authorize_grant,
+    )
 
 
 @router.post("/admin/specialist-grants/{grant_id}/revoke")
@@ -252,6 +293,20 @@ def revoke_specialist_grant(
     grant_id: uuid.UUID,
 ) -> JSONResponse:
     """Soft-revoke a scope grant and auto-demote promoted nurse specialists with no grants left."""
+
+    def _authorize_revoke(conn: Conn) -> None:
+        existing = conn.execute(
+            "SELECT scope_level, scope_id FROM user_org_scope WHERE id = %s AND tenant_id = %s",
+            (grant_id, scope.tenant_id),
+        ).fetchone()
+        if existing is not None and not _caller_covers_grant_scope(
+            scope.principal, existing["scope_level"], existing["scope_id"]
+        ):
+            raise ApiError(
+                403,
+                "ORG_SCOPE_FORBIDDEN",
+                "当前账号没有撤销该组织范围授权的权限",
+            )
 
     def operation(conn: Conn) -> tuple[int, Any]:
         row = conn.execute(
@@ -266,6 +321,12 @@ def revoke_specialist_grant(
         ).fetchone()
         if row is None:
             raise ApiError(404, "GRANT_NOT_FOUND", "没有找到这条授权记录")
+        if not _caller_covers_grant_scope(scope.principal, row["scope_level"], row["scope_id"]):
+            raise ApiError(
+                403,
+                "ORG_SCOPE_FORBIDDEN",
+                "当前账号没有撤销该组织范围授权的权限",
+            )
 
         if row["revoked_at"] is None:
             updated_row = conn.execute(
@@ -317,4 +378,11 @@ def revoke_specialist_grant(
             "role": role_after,
         }
 
-    return run_write(request, scope, key, {"grant_id": str(grant_id)}, operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        {"grant_id": str(grant_id)},
+        operation,
+        authorize=_authorize_revoke,
+    )

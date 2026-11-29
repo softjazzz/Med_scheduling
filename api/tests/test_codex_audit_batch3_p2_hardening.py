@@ -61,12 +61,15 @@ def _seed_rls_world(owner: psycopg.Connection) -> dict:
     da = admin.create_department(owner, ta, "DA", "A内科大科", ca)
     db_dept = admin.create_department(owner, ta, "DB", "A外科大科", cb)
     wa = admin.create_ward(owner, ta, "WA", "A心内一区", [ca], department_id=da)
+    wa2 = admin.create_ward(owner, ta, "WA2", "A心内二区", [ca], department_id=da)
     wb = admin.create_ward(owner, ta, "WB", "A神外一区", [cb], department_id=db_dept)
 
     ha_uid = admin.create_user(owner, ta, "A心内护长", "head_nurse", [wa])
     hb_uid = admin.create_user(owner, ta, "A神外护长", "head_nurse", [wb])
     nd_ca_uid = admin.create_user(owner, ta, "A本部护理部", "nursing_dept")
     admin.grant_org_scope(owner, ta, nd_ca_uid, "campus", ca, "write")
+    nd_wa1_uid = admin.create_user(owner, ta, "A心内一区单病区护理部", "nursing_dept")
+    admin.grant_org_scope(owner, ta, nd_wa1_uid, "ward", wa, "write")
     nd_cb_uid = admin.create_user(owner, ta, "A分院护理部", "nursing_dept")
     admin.grant_org_scope(owner, ta, nd_cb_uid, "campus", cb, "write")
 
@@ -267,12 +270,33 @@ def _seed_rls_world(owner: psycopg.Connection) -> dict:
         (uuid7(), ta, pb_id, wa, staff_id, wa, str(whe_id), _sha256("item-rls-1")),
     )
 
+    # Rejected rows (ward_id IS NULL) in same-campus Campus A batch (for sibling ward A2)
+    owner.execute(
+        "INSERT INTO hr_sync_record (id, tenant_id, batch_id, row_no, external_emp_no, "
+        "staff_code, target_ward_id, target_ward_code, action, reject_code, reject_reason) "
+        "VALUES (%s, %s, %s, 2, 'EMP-REJ-A2', 'S999', NULL, 'WA2', 'rejected', "
+        "'VALIDATION_FAILED', '同院区兄弟病区A2拒绝行')",
+        (uuid7(), ta, deliv_id),
+    )
+    owner.execute(
+        "INSERT INTO attendance_punch_record (id, tenant_id, batch_id, external_punch_id, "
+        "external_emp_no, staff_code, staff_id, staff_ward_id, ward_id, punch_type, shift_code, "
+        "clock_in_at, clock_out_at, worked_minutes, attributed_work_date, settlement_month, "
+        "payload_sha256, routing_mode, reject_code, reject_reason, created_by) "
+        "VALUES (%s, %s, %s, 'P-RLS-REJ-A2', 'EMP-REJ-A2', 'S999', NULL, NULL, NULL, 'work', "
+        "'N', '2026-11-05T22:00:00+08:00', '2026-11-06T06:00:00+08:00', 480, '2026-11-05', "
+        "'2026-11', %s, 'rejected', 'VALIDATION_FAILED', '同院区兄弟病区A2拒绝打卡', %s)",
+        (uuid7(), ta, deliv_id, _sha256("P-RLS-REJ-A2"), nd_ca_uid),
+    )
+
     return {
         "ta": ta,
         "wa": wa,
+        "wa2": wa2,
         "ha_uid": ha_uid,
         "hb_uid": hb_uid,
         "nd_ca_uid": nd_ca_uid,
+        "nd_wa1_uid": nd_wa1_uid,
         "nd_cb_uid": nd_cb_uid,
         "hx_uid": hx_uid,
         "nd_b_uid": nd_b_uid,
@@ -283,12 +307,14 @@ def test_p2_01_rls_positive_and_four_dimensional_negative_isolation(
     owner: psycopg.Connection,
     app_dsn: str,
 ) -> None:
-    """P2-01: Data-populated RLS verification with positive control (>= 1 row) AND 4D negative
-    controls: (a) empty GUC, (b) cross-tenant, (c) same-tenant different ward/campus, (d) revoked.
+    """P2-01: 25-table data-populated 4D RLS verification (16 ward-scoped + 9 campus/interface
+    tables with positive control >= 1 row AND 4D negative controls: empty GUC, cross-tenant,
+    same-tenant different ward/campus + same-campus sibling-ward rejected rows, revoked auth +
+    direct SQL BCC revocation) paired with 51-table catalog-wide RLS metadata verification.
     """
     env = _seed_rls_world(owner)
 
-    # Tables verified under head_nurse (Ward A) vs nursing_dept (Campus A)
+    # 25 data-populated tables verified under head_nurse (Ward A) vs nursing_dept (Campus A)
     ward_head_tables = [
         "staff",
         "shift_type",
@@ -318,6 +344,23 @@ def test_p2_01_rls_positive_and_four_dimensional_negative_isolation(
         "performance_push_batch",
         "performance_push_item",
     ]
+    assert len(ward_head_tables) + len(campus_nd_tables) == 25
+
+    # Catalog-wide RLS metadata check across all public business tables (51 RLS-enabled tables)
+    rls_meta_rows = owner.execute(
+        """
+        SELECT c.relname, c.relrowsecurity
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relkind = 'r'
+           AND c.relname NOT IN ('alembic_version', 'tenant', 'app_user', 'api_token', 'user_ward')
+         ORDER BY c.relname
+        """
+    ).fetchall()
+    assert len(rls_meta_rows) >= 50
+    for relname, relrowsecurity in rls_meta_rows:
+        assert relrowsecurity is True, f"Table public.{relname} must have RLS enabled"
 
     db = Database(app_dsn)
     db.open()
@@ -327,9 +370,10 @@ def test_p2_01_rls_positive_and_four_dimensional_negative_isolation(
             p_hb = load_principal(conn, env["hb_uid"])
             p_hx = load_principal(conn, env["hx_uid"])
             p_nd_ca = load_principal(conn, env["nd_ca_uid"])
+            p_nd_wa1 = load_principal(conn, env["nd_wa1_uid"])
             p_nd_cb = load_principal(conn, env["nd_cb_uid"])
             p_nd_b = load_principal(conn, env["nd_b_uid"])
-        assert p_ha and p_hb and p_hx and p_nd_ca and p_nd_cb and p_nd_b
+        assert p_ha and p_hb and p_hx and p_nd_ca and p_nd_wa1 and p_nd_cb and p_nd_b
 
         def _count_as(principal, table: str) -> int:
             with db.tx_for_principal(principal) as c:
@@ -339,12 +383,36 @@ def test_p2_01_rls_positive_and_four_dimensional_negative_isolation(
                 assert row is not None
                 return int(row["n"])
 
-        # 1. Positive controls (>= 1 row)
+        # 1. Positive controls (>= 1 row across all 25 data-populated tables)
         for tbl in ward_head_tables:
             assert _count_as(p_ha, tbl) >= 1, f"Positive control failed for {tbl} under head_nurse"
         for tbl in campus_nd_tables:
             assert _count_as(p_nd_ca, tbl) >= 1, (
                 f"Positive control failed for {tbl} under campus-A nursing_dept"
+            )
+
+        # 1b. Same-campus single-ward A1 nursing_dept cannot see Campus A rejected rows (P1-06)
+        with db.tx_for_principal(p_nd_ca) as c:
+            r_hr_ca = c.execute(
+                "SELECT count(*) AS n FROM public.hr_sync_record WHERE target_ward_id IS NULL"
+            ).fetchone()
+            assert r_hr_ca is not None and int(r_hr_ca["n"]) == 1
+            r_att_ca = c.execute(
+                "SELECT count(*) AS n FROM public.attendance_punch_record WHERE ward_id IS NULL"
+            ).fetchone()
+            assert r_att_ca is not None and int(r_att_ca["n"]) == 1
+        with db.tx_for_principal(p_nd_wa1) as c:
+            r_hr_wa1 = c.execute(
+                "SELECT count(*) AS n FROM public.hr_sync_record WHERE target_ward_id IS NULL"
+            ).fetchone()
+            assert r_hr_wa1 is not None and int(r_hr_wa1["n"]) == 0, (
+                "Single-ward A1 account leaked same-campus rejected hr_sync_record row"
+            )
+            r_att_wa1 = c.execute(
+                "SELECT count(*) AS n FROM public.attendance_punch_record WHERE ward_id IS NULL"
+            ).fetchone()
+            assert r_att_wa1 is not None and int(r_att_wa1["n"]) == 0, (
+                "Single-ward A1 account leaked same-campus rejected attendance_punch_record row"
             )
 
         # 2. Negative control (a): empty GUC context -> 0 rows for every table
@@ -369,8 +437,6 @@ def test_p2_01_rls_positive_and_four_dimensional_negative_isolation(
             assert _count_as(p_nd_cb, tbl) == 0, f"Same-tenant sibling-campus leak on {tbl}"
 
         # 5. Negative control (d): revoke authorization for ha_uid & nd_ca_uid -> 0 rows
-        #    (ward/org scope revocation zeroes every ward & campus/interface table;
-        #     disabling app_user zeroes personal recipient-bound bcc_notification access)
         owner.execute("DELETE FROM user_ward WHERE user_id = %s", (env["ha_uid"],))
         owner.execute(
             "UPDATE user_org_scope SET revoked_at = now() WHERE user_id = %s",
@@ -387,7 +453,12 @@ def test_p2_01_rls_positive_and_four_dimensional_negative_isolation(
         for tbl in campus_nd_tables:
             assert _count_as(p_nd_ca_revoked, tbl) == 0, f"Revoked-auth leak on {tbl}"
 
-        # Account revocation blocks principal loading completely (closing personal inbox too)
+        # Direct nsched_app SQL check on bcc_notification under cleared/revoked actor GUC
+        # (even with tenant_id still populated, empty actor_user_id yields strictly 0 rows)
+        with db.tx(env["ta"], actor_role="head_nurse", actor_user_id=None) as c:
+            bcc_cleared = c.execute("SELECT count(*) AS n FROM public.bcc_notification").fetchone()
+            assert bcc_cleared is not None and int(bcc_cleared["n"]) == 0
+        # Account deactivation blocks principal loading completely
         owner.execute("UPDATE app_user SET active = false WHERE id = %s", (env["ha_uid"],))
         with db.tx() as conn:
             assert load_principal(conn, env["ha_uid"]) is None

@@ -42,6 +42,7 @@ IdempotencyKey = Annotated[str, Depends(require_key)]
 
 Operation = Callable[[Conn], tuple[int, Any]]
 Authorizer = Callable[[Conn], None]
+ReplaySanitizer = Callable[[Conn, Any], Any]
 
 
 def _key_reused() -> ApiError:
@@ -68,12 +69,15 @@ def run_write(
     *,
     private_response: bool = False,
     authorize: Authorizer | None = None,
+    sanitize_replay: ReplaySanitizer | None = None,
 ) -> JSONResponse:
     """Run ``operation`` once per (user, key) inside a tenant-scoped transaction.
 
     ``authorize`` (when provided) runs inside the scoped transaction BEFORE any cached
     idempotency record is queried or returned, ensuring revoked permissions are always
     enforced even on Idempotency-Key replay (P1-03).
+    ``sanitize_replay`` (when provided) transforms a replayed cached response using the
+    caller's live permissions before returning it (e.g., stripping pregnancy summaries).
     """
     db: Database = request.app.state.db
     digest = request_hash(request, payload)
@@ -132,6 +136,8 @@ def run_write(
                 if private["request_hash"] != digest:
                     raise _key_reused()
                 cached = private["response"]
+            if sanitize_replay is not None:
+                cached = sanitize_replay(conn, cached)
             return JSONResponse(
                 cached,
                 status_code=record["status_code"],

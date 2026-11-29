@@ -702,6 +702,7 @@ def test_p1_04_nurse_self_bind_requires_trusted_employee_no_or_one_time_code(
         owner,
         code_uid,
         code_plain,
+        staff_id=sa2_id,
         expires_at=datetime.now(UTC) - timedelta(minutes=5),
     )
     code_api = Api(client, admin.issue_token(owner, code_uid))
@@ -723,6 +724,7 @@ def test_p1_04_nurse_self_bind_requires_trusted_employee_no_or_one_time_code(
         owner,
         code_uid,
         code_plain,
+        staff_id=sa2_id,
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     assert (
@@ -764,23 +766,68 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
     """P1-05: Every SECURITY DEFINER function in public schema enforces
     search_path = pg_catalog, public, and rejects NULL/empty/unbound identities.
     """
-    # 1. Dynamic catalog check: ALL SECURITY DEFINER functions in public have pg_catalog, public
+    # 1. Dynamic catalog check: EXACT 20 SECURITY DEFINER functions in public schema,
+    #    each with exact argument signature, search_path=pg_catalog, public, and execute ACLs.
     secdef_rows = owner.execute(
         """
-        SELECT p.proname, p.proconfig
+        SELECT p.proname,
+               pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
+               p.proconfig,
+               pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') AS pub_exec,
+               pg_catalog.has_function_privilege('nsched_app', p.oid, 'EXECUTE') AS app_exec
           FROM pg_proc p
           JOIN pg_namespace n ON n.oid = p.pronamespace
          WHERE n.nspname = 'public'
            AND p.prosecdef = true
-         ORDER BY p.proname
+         ORDER BY p.proname, identity_args
         """
     ).fetchall()
-    assert len(secdef_rows) >= 15
-    for proname, proconfig in secdef_rows:
+    expected_trigger_secdef = {
+        "guard_settled_claim_immutability()",
+        "guard_settled_claim_item_immutability()",
+        "guard_settled_delta_immutability()",
+        "guard_settled_work_hour_immutability()",
+    }
+    expected_callable_secdef = {
+        "bind_self_staff(p_ward_id uuid, p_employee_no text, p_name text, "
+        "p_binding_code_hash text)",
+        "bump_period_requests_version(p_period_id uuid)",
+        "check_staff_oncall_duty_conflict(p_staff_id uuid, "
+        "p_check_at timestamp with time zone, p_exclude_event_id uuid)",
+        "claim_ai_events(p_limit integer, p_retry_seconds integer)",
+        "claim_joint_solve_job(p_worker text, p_lease_seconds integer)",
+        "claim_solve_job(p_worker text, p_lease_seconds integer)",
+        "demote_specialist_if_no_grants(p_target_user_id uuid)",
+        "effective_ward_restriction_windows(p_ward_id uuid, p_start date, p_end date)",
+        "external_support_staff_profiles(p_target_ward_id uuid)",
+        "promote_specialist_role(p_target_user_id uuid)",
+        "published_external_night_assignments(p_ward_id uuid, p_range_start date, "
+        "p_range_end date)",
+        "resolve_ai_session(p_dsh_session_id text)",
+        "resolve_user_org_scopes(p_user_id uuid)",
+        "sync_hospital_shift_template_to_wards(p_template_id uuid, p_ward_ids uuid[])",
+        "sync_oncall_handover_work_hours(p_event_id uuid)",
+        "transfer_staff_continuations(p_old_ward_id uuid, p_old_staff_id uuid, "
+        "p_new_ward_id uuid, p_new_staff_id uuid)",
+    }
+    expected_all_secdef = expected_trigger_secdef | expected_callable_secdef
+    assert len(expected_all_secdef) == 20
+    actual_sigs = {f"{proname}({identity_args})" for proname, identity_args, *_ in secdef_rows}
+    assert actual_sigs == expected_all_secdef, (
+        f"Unexpected SECURITY DEFINER set diff: "
+        f"extra={actual_sigs - expected_all_secdef}, missing={expected_all_secdef - actual_sigs}"
+    )
+    for proname, identity_args, proconfig, pub_exec, app_exec in secdef_rows:
+        sig = f"{proname}({identity_args})"
         cfg = list(proconfig or ())
         assert "search_path=pg_catalog, public" in cfg, (
-            f"SECURITY DEFINER function public.{proname} has unsafe proconfig={cfg}"
+            f"SECURITY DEFINER function public.{sig} has unsafe proconfig={cfg}"
         )
+        assert pub_exec is False, f"PUBLIC must NOT have EXECUTE on public.{sig}"
+        if sig in expected_callable_secdef:
+            assert app_exec is True, f"nsched_app must have EXECUTE on public.{sig}"
+        else:
+            assert app_exec is False, f"Trigger function public.{sig} should not grant EXECUTE"
 
     # 2. Seed an active oncall_event, period, and pregnancy record for adversarial calls
     env = _seed_two_campus_world(owner, client, "P1-05函数加固医院")
@@ -1146,6 +1193,7 @@ def test_0024_lossless_downgrade_and_reupgrade(cluster: LocalCluster) -> None:
             "SELECT count(*) FROM pg_proc WHERE proname IN "
             "('app_pregnancy_read_ward_ids', 'app_pregnancy_write_ward_ids', "
             "'app_has_tenant_read_scope', 'app_has_tenant_write_scope', "
+            "'app_campus_data_read_ids', 'app_campus_data_write_ids', "
             "'guard_bcc_notification_immutable_columns')"
         ).fetchone() == (0,)
 

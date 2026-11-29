@@ -74,7 +74,7 @@ BEGIN
         END IF;
         IF v_acc_id IS NOT NULL THEN
             UPDATE public.comp_leave_ledger
-               SET remaining_minutes = pg_catalog.greatest(
+               SET remaining_minutes = GREATEST(
                    0, coalesce(remaining_minutes, 0) + v_exp.delta_minutes
                )
              WHERE id = v_acc_id
@@ -107,7 +107,7 @@ BEGIN
              ORDER BY (expires_at IS NULL) ASC, expires_at ASC, created_at ASC, id ASC
         LOOP
             EXIT WHEN v_rem_consume <= 0;
-            v_take := pg_catalog.least(v_acc.remaining_minutes, v_rem_consume);
+            v_take := LEAST(v_acc.remaining_minutes, v_rem_consume);
             UPDATE public.comp_leave_ledger
                SET remaining_minutes = remaining_minutes - v_take
              WHERE id = v_acc.id;
@@ -140,6 +140,65 @@ $$;
 CREATE TRIGGER trg_init_comp_leave_remaining_minutes
     BEFORE INSERT ON public.comp_leave_ledger
     FOR EACH ROW EXECUTE FUNCTION public.init_comp_leave_remaining_minutes();
+
+-- External-support night allowance attribution (R2-B #10a):
+-- Allow a nurse's home ward claim to reference her external-support work_hour_entry
+-- (where work_hour_entry.ward_id is the receiving ward and staff_ward_id is her home ward),
+-- while keeping a strict 3-column composite FK on (tenant_id, staff_ward_id, work_hour_entry_id).
+ALTER TABLE public.work_hour_entry
+    ADD CONSTRAINT work_hour_entry_tenant_id_staff_ward_id_id_key
+    UNIQUE (tenant_id, staff_ward_id, id);
+
+DO $$
+DECLARE
+    v_conname text;
+BEGIN
+    SELECT c.conname
+      INTO v_conname
+      FROM pg_catalog.pg_constraint c
+      JOIN pg_catalog.pg_class rel ON rel.oid = c.conrelid
+      JOIN pg_catalog.pg_namespace nsp ON nsp.oid = rel.relnamespace
+      JOIN pg_catalog.pg_class refrel ON refrel.oid = c.confrelid
+     WHERE nsp.nspname = 'public'
+       AND rel.relname = 'night_allowance_claim_item'
+       AND refrel.relname = 'work_hour_entry'
+       AND c.contype = 'f'
+     LIMIT 1;
+    IF v_conname IS NOT NULL THEN
+        EXECUTE pg_catalog.format(
+            'ALTER TABLE public.night_allowance_claim_item DROP CONSTRAINT %I',
+            v_conname
+        );
+    END IF;
+END;
+$$;
+
+ALTER TABLE public.night_allowance_claim_item
+    ADD CONSTRAINT night_allowance_claim_item_tenant_staff_ward_whe_fkey
+    FOREIGN KEY (tenant_id, staff_ward_id, work_hour_entry_id)
+    REFERENCES public.work_hour_entry (tenant_id, staff_ward_id, id);
+
+-- Allow home-ward managers to read their own staff's external-support work_hour_entry rows
+-- so home-ward monthly night allowance settlement captures external-support night shifts.
+DROP POLICY IF EXISTS org_work_hour_entry_select ON public.work_hour_entry;
+CREATE POLICY org_work_hour_entry_select ON public.work_hour_entry FOR SELECT
+    USING (
+        tenant_id = public.app_current_tenant()
+        AND (
+            (
+                public.app_actor_role() <> 'nurse'
+                AND (
+                    ward_id = ANY(public.app_read_ward_ids())
+                    OR staff_ward_id = ANY(public.app_read_ward_ids())
+                )
+            )
+            OR (
+                public.app_actor_role() = 'nurse'
+                AND public.app_actor_staff_id() IS NOT NULL
+                AND staff_id = public.app_actor_staff_id()
+            )
+        )
+    );
 """
 
 FUNCTIONS_UP = """
@@ -770,6 +829,44 @@ GRANT EXECUTE ON FUNCTION public.sync_oncall_handover_work_hours(uuid) TO nsched
 
 DROP TRIGGER IF EXISTS trg_init_comp_leave_remaining_minutes ON public.comp_leave_ledger;
 DROP FUNCTION IF EXISTS public.init_comp_leave_remaining_minutes();
+
+LOCK TABLE public.night_allowance_claim_item, public.work_hour_entry IN ACCESS EXCLUSIVE MODE;
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM public.night_allowance_claim_item ci
+          JOIN public.work_hour_entry whe
+            ON whe.tenant_id = ci.tenant_id
+           AND whe.id = ci.work_hour_entry_id
+         WHERE whe.ward_id <> ci.ward_id
+    ) THEN
+        RAISE EXCEPTION
+            'Cannot downgrade 0025->0024: cross-ward external-support night_allowance_claim_item '
+            'rows exist; restore a compatible backup instead';
+    END IF;
+END $$;
+
+DROP POLICY IF EXISTS org_work_hour_entry_select ON public.work_hour_entry;
+CREATE POLICY org_work_hour_entry_select ON work_hour_entry FOR SELECT
+    USING (
+        tenant_id = app_current_tenant()
+        AND (
+            (app_actor_role() <> 'nurse' AND ward_id = ANY(app_read_ward_ids()))
+            OR (app_actor_role() = 'nurse'
+                AND app_actor_staff_id() IS NOT NULL
+                AND staff_id = app_actor_staff_id())
+        )
+    );
+
+ALTER TABLE public.night_allowance_claim_item
+    DROP CONSTRAINT IF EXISTS night_allowance_claim_item_tenant_staff_ward_whe_fkey;
+
+ALTER TABLE public.night_allowance_claim_item
+    ADD FOREIGN KEY (tenant_id, ward_id, work_hour_entry_id)
+    REFERENCES public.work_hour_entry (tenant_id, ward_id, id);
+
+ALTER TABLE public.work_hour_entry
+    DROP CONSTRAINT IF EXISTS work_hour_entry_tenant_id_staff_ward_id_id_key;
 
 ALTER TABLE public.comp_leave_ledger
     DROP CONSTRAINT IF EXISTS comp_leave_ledger_remaining_minutes_check;

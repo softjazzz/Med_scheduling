@@ -397,13 +397,42 @@ def patch_staff(
             summary = pregnancy_summary(preg_rows, today)
         return 200, staff_out(row, viewer=scope.principal, ward_id=scope.ward_id, pregnancy=summary)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    def _sanitize_replay(_conn: Conn, cached: Any) -> Any:
+        if not isinstance(cached, dict):
+            return cached
+        cleaned = dict(cached)
+        is_self = scope.principal.staff_id is not None and scope.principal.staff_id == staff_id
+        if not scope.principal.can_view_pregnancy(scope.ward_id, staff_id):
+            cleaned.pop("pregnancy_lactation", None)
+        if not (scope.principal.is_manager or is_self):
+            cleaned.pop("phone", None)
+        return cleaned
+
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        sanitize_replay=_sanitize_replay,
+    )
 
 
 @router.post("/wards/{ward_id}/staff/{staff_id}/archive")
 def archive_staff(
     request: Request, scope: WriteScope, key: IdempotencyKey, staff_id: uuid.UUID, body: Expected
 ) -> JSONResponse:
+    def _sanitize_replay(_conn: Conn, cached: Any) -> Any:
+        if not isinstance(cached, dict):
+            return cached
+        cleaned = dict(cached)
+        is_self = scope.principal.staff_id is not None and scope.principal.staff_id == staff_id
+        if not scope.principal.can_view_pregnancy(scope.ward_id, staff_id):
+            cleaned.pop("pregnancy_lactation", None)
+        if not (scope.principal.is_manager or is_self):
+            cleaned.pop("phone", None)
+        return cleaned
+
     def operation(conn: Conn) -> tuple[int, Any]:
         lock_config(conn, scope.ward_id)
         row = update_staff(conn, scope.ward_id, staff_id, body.expected_version, {})
@@ -417,7 +446,14 @@ def archive_staff(
         audit.record(conn, request, scope, "staff.archive", "staff", str(staff_id))
         return 200, staff_out(row, viewer=scope.principal, ward_id=scope.ward_id)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        sanitize_replay=_sanitize_replay,
+    )
 
 
 # -- pregnancy / lactation lifecycle (S27 AC-07, AC-08) --------------------------------------

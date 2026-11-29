@@ -616,7 +616,9 @@ def test_pregnancy_lactation_lifecycle_expiry_terminate_overlap_and_auth(
         )
 
 
-def test_pregnancy_visibility_matrix_and_me_restrictions(privacy_world: PrivacyWorld) -> None:
+def test_pregnancy_visibility_matrix_and_me_restrictions(
+    privacy_world: PrivacyWorld, owner: psycopg.Connection
+) -> None:
     """AC-08: pregnancy visibility matrix across all 5 roles, cross-org, and /me/restrictions."""
     today = datetime.now(WARD_TZ).date()
     s1_url = f"/wards/{privacy_world.ward_a1}/staff/{privacy_world.staff_s1}/pregnancy-lactation"
@@ -673,6 +675,16 @@ def test_pregnancy_visibility_matrix_and_me_restrictions(privacy_world: PrivacyW
     me_unbound = privacy_world.nursing_a.get("/me/restrictions")
     assert me_unbound.status_code == 200, me_unbound.text
     assert me_unbound.json() == {"bound": False, "pregnancy_lactation": []}
+
+    # Grant tenant write scope to nursing_a before delegating specialist scope (P1-02).
+    admin.grant_org_scope(
+        owner,
+        privacy_world.tenant_a,
+        privacy_world.user_nursing_a,
+        "tenant",
+        privacy_world.tenant_a,
+        "write",
+    )
 
     # Promote nurse_self (S001) to scheduler_specialist on ward_a2 ONLY (not even ward_a1):
     # she can STILL read her own restrictions via GET /me/restrictions!

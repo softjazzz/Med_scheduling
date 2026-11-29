@@ -47,7 +47,11 @@ def _set_gucs(
     write_depts: list[uuid.UUID] | None = None,
     read_campuses: list[uuid.UUID] | None = None,
     write_campuses: list[uuid.UUID] | None = None,
+    campus_data_read: list[uuid.UUID] | None = None,
+    campus_data_write: list[uuid.UUID] | None = None,
 ) -> None:
+    eff_campus_data_read = read_campuses if campus_data_read is None else campus_data_read
+    eff_campus_data_write = write_campuses if campus_data_write is None else campus_data_write
     conn.execute(
         "SELECT "
         "set_config('app.tenant_id', %s, true), "
@@ -59,7 +63,9 @@ def _set_gucs(
         "set_config('app.read_department_ids', %s, true), "
         "set_config('app.write_department_ids', %s, true), "
         "set_config('app.read_campus_ids', %s, true), "
-        "set_config('app.write_campus_ids', %s, true)",
+        "set_config('app.write_campus_ids', %s, true), "
+        "set_config('app.campus_data_read_ids', %s, true), "
+        "set_config('app.campus_data_write_ids', %s, true)",
         (
             "" if tenant_id is None else str(tenant_id),
             role,
@@ -71,6 +77,8 @@ def _set_gucs(
             ",".join(str(x) for x in (write_depts or [])),
             ",".join(str(x) for x in (read_campuses or [])),
             ",".join(str(x) for x in (write_campuses or [])),
+            ",".join(str(x) for x in (eff_campus_data_read or [])),
+            ",".join(str(x) for x in (eff_campus_data_write or [])),
         ),
     )
 

@@ -686,6 +686,10 @@ def create_supplement_or_actual_entry(
         )
 
     eff_perf_min = performance_minutes if perf_eligible else 0
+    # P1-12: Align manual actual_attendance work_date with gate actual_attendance
+    # (both persist attributed_work_date so cross-midnight shift_end_date entries
+    # deduplicate cleanly across plan / manual actual_attendance / gate punches).
+    stored_work_date = attr_date if source_kind == "actual_attendance" else work_date
     idem = (
         idempotency_key.strip()
         if idempotency_key and idempotency_key.strip()
@@ -716,7 +720,7 @@ def create_supplement_or_actual_entry(
             ward_id,
             staff_id,
             ward_id,
-            work_date,
+            stored_work_date,
             s_month,
             caliber,
             source_kind,

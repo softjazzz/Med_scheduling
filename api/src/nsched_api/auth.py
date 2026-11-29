@@ -49,6 +49,8 @@ class Principal:
     pregnancy_write_ward_ids: frozenset[uuid.UUID] = frozenset()
     has_tenant_read_scope: bool = False
     has_tenant_write_scope: bool = False
+    campus_data_read_ids: frozenset[uuid.UUID] = frozenset()
+    campus_data_write_ids: frozenset[uuid.UUID] = frozenset()
 
     @property
     def ward_ids(self) -> frozenset[uuid.UUID]:
@@ -218,7 +220,8 @@ def load_principal(conn: Conn, user_id: uuid.UUID) -> Principal | None:
         "SELECT read_ward_ids, write_ward_ids, read_department_ids, write_department_ids, "
         "read_campus_ids, write_campus_ids, cross_ward_copy_ward_ids, "
         "pregnancy_read_ward_ids, pregnancy_write_ward_ids, "
-        "has_tenant_read_scope, has_tenant_write_scope "
+        "has_tenant_read_scope, has_tenant_write_scope, "
+        "campus_data_read_ids, campus_data_write_ids "
         "FROM resolve_user_org_scopes(%s)",
         (user_id,),
     ).fetchone()
@@ -241,6 +244,8 @@ def load_principal(conn: Conn, user_id: uuid.UUID) -> Principal | None:
         pregnancy_write_ward_ids=frozenset(scopes["pregnancy_write_ward_ids"] or ()),
         has_tenant_read_scope=bool(scopes["has_tenant_read_scope"]),
         has_tenant_write_scope=bool(scopes["has_tenant_write_scope"]),
+        campus_data_read_ids=frozenset(scopes["campus_data_read_ids"] or ()),
+        campus_data_write_ids=frozenset(scopes["campus_data_write_ids"] or ()),
     )
 
 

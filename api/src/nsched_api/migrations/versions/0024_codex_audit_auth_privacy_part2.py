@@ -33,6 +33,42 @@ ALTER TABLE public.user_org_scope
     ADD COLUMN grant_kind text NOT NULL DEFAULT 'org_assignment'
         CHECK (grant_kind IN ('org_assignment', 'specialist_delegation'));
 
+-- Backfill legacy scheduling delegations so upgrading from <=0022 never grants
+-- pregnancy read access to managers who only held delegated ward scheduling scopes.
+UPDATE public.user_org_scope s
+   SET grant_kind = 'specialist_delegation'
+  FROM public.app_user u
+ WHERE u.id = s.user_id
+   AND u.tenant_id = s.tenant_id
+   AND (
+       u.role = 'scheduler_specialist'
+       OR (
+           s.scope_level = 'ward'
+           AND s.granted_by IS NOT NULL
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM public.user_ward uw
+                WHERE uw.tenant_id = s.tenant_id
+                  AND uw.user_id = s.user_id
+                  AND uw.ward_id = s.scope_id
+           )
+       )
+       OR (
+           u.role = 'head_nurse'
+           AND s.granted_by IS NOT NULL
+           AND NOT (
+               s.scope_level = 'ward'
+               AND EXISTS (
+                   SELECT 1
+                     FROM public.user_ward uw
+                    WHERE uw.tenant_id = s.tenant_id
+                      AND uw.user_id = s.user_id
+                      AND uw.ward_id = s.scope_id
+               )
+           )
+       )
+   );
+
 -- 2. Solidify covered ward set on performance_push_batch (P1-02)
 ALTER TABLE public.performance_push_batch
     ADD COLUMN covered_ward_ids uuid[] NOT NULL DEFAULT '{}'::uuid[];
@@ -89,10 +125,14 @@ UPDATE public.performance_push_batch b
 ALTER TABLE public.app_user
     ADD COLUMN trusted_employee_no text,
     ADD COLUMN binding_code_hash text,
+    ADD COLUMN binding_code_staff_id uuid,
     ADD COLUMN binding_code_expires_at timestamptz,
-    ADD COLUMN binding_code_used_at timestamptz;
+    ADD COLUMN binding_code_used_at timestamptz,
+    ADD CONSTRAINT app_user_tenant_binding_code_staff_fkey
+        FOREIGN KEY (tenant_id, binding_code_staff_id)
+        REFERENCES public.staff (tenant_id, id);
 
--- 4. Dedicated GUC helper functions for pregnancy privacy & tenant scope (P1-01, P1-02)
+-- 4. Dedicated GUC helper functions for pregnancy privacy, tenant & campus data scopes
 CREATE FUNCTION public.app_pregnancy_read_ward_ids() RETURNS uuid[]
 LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
     SELECT public.app_uuid_list('app.pregnancy_read_ward_ids');
@@ -126,6 +166,22 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
 $$;
 REVOKE ALL ON FUNCTION public.app_has_tenant_write_scope() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.app_has_tenant_write_scope() TO nsched_app;
+
+-- Explicit campus-level data scopes (strictly scope_level IN ('tenant', 'campus'),
+-- never ancestor campuses inferred for org-tree navigation from ward/dept grants) (P1-06).
+CREATE FUNCTION public.app_campus_data_read_ids() RETURNS uuid[]
+LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
+    SELECT public.app_uuid_list('app.campus_data_read_ids');
+$$;
+REVOKE ALL ON FUNCTION public.app_campus_data_read_ids() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.app_campus_data_read_ids() TO nsched_app;
+
+CREATE FUNCTION public.app_campus_data_write_ids() RETURNS uuid[]
+LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
+    SELECT public.app_uuid_list('app.campus_data_write_ids');
+$$;
+REVOKE ALL ON FUNCTION public.app_campus_data_write_ids() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.app_campus_data_write_ids() TO nsched_app;
 """
 
 RLS_POLICIES_UP = """
@@ -277,7 +333,7 @@ CREATE POLICY org_integration_batch_select ON public.integration_delivery_batch 
              AND public.app_has_tenant_read_scope())
             OR (scope_level = 'campus'
                 AND public.app_actor_role() = 'nursing_dept'
-                AND campus_id = ANY(public.app_read_campus_ids()))
+                AND campus_id = ANY(public.app_campus_data_read_ids()))
             OR (scope_level = 'department'
                 AND public.app_actor_role() IN ('nursing_dept', 'dept_head_nurse')
                 AND department_id = ANY(public.app_read_department_ids()))
@@ -292,7 +348,8 @@ CREATE POLICY org_integration_batch_insert ON public.integration_delivery_batch 
             (public.app_actor_role() = 'nursing_dept'
              AND (
                  (scope_level = 'tenant' AND public.app_has_tenant_write_scope())
-                 OR (scope_level = 'campus' AND campus_id = ANY(public.app_write_campus_ids()))
+                 OR (scope_level = 'campus'
+                     AND campus_id = ANY(public.app_campus_data_write_ids()))
                  OR (scope_level = 'department'
                      AND department_id = ANY(public.app_write_department_ids()))
                  OR (scope_level = 'ward' AND ward_id = ANY(public.app_write_ward_ids()))
@@ -311,7 +368,8 @@ CREATE POLICY org_integration_batch_update ON public.integration_delivery_batch 
             (public.app_actor_role() = 'nursing_dept'
              AND (
                  (scope_level = 'tenant' AND public.app_has_tenant_write_scope())
-                 OR (scope_level = 'campus' AND campus_id = ANY(public.app_write_campus_ids()))
+                 OR (scope_level = 'campus'
+                     AND campus_id = ANY(public.app_campus_data_write_ids()))
                  OR (scope_level = 'department'
                      AND department_id = ANY(public.app_write_department_ids()))
                  OR (scope_level = 'ward' AND ward_id = ANY(public.app_write_ward_ids()))
@@ -328,7 +386,8 @@ CREATE POLICY org_integration_batch_update ON public.integration_delivery_batch 
             (public.app_actor_role() = 'nursing_dept'
              AND (
                  (scope_level = 'tenant' AND public.app_has_tenant_write_scope())
-                 OR (scope_level = 'campus' AND campus_id = ANY(public.app_write_campus_ids()))
+                 OR (scope_level = 'campus'
+                     AND campus_id = ANY(public.app_campus_data_write_ids()))
                  OR (scope_level = 'department'
                      AND department_id = ANY(public.app_write_department_ids()))
                  OR (scope_level = 'ward' AND ward_id = ANY(public.app_write_ward_ids()))
@@ -341,6 +400,7 @@ CREATE POLICY org_integration_batch_update ON public.integration_delivery_batch 
     );
 
 -- P1-06: hr_sync_record rejected rows (target_ward_id IS NULL) inherit parent batch scope
+-- using explicit campus data scopes (never org-tree ancestor campuses).
 DROP POLICY IF EXISTS org_hr_sync_record_select ON public.hr_sync_record;
 DROP POLICY IF EXISTS org_hr_sync_record_insert ON public.hr_sync_record;
 
@@ -363,7 +423,7 @@ CREATE POLICY org_hr_sync_record_select ON public.hr_sync_record FOR SELECT
                             AND public.app_has_tenant_read_scope())
                            OR (b.scope_level = 'campus'
                                AND public.app_actor_role() = 'nursing_dept'
-                               AND b.campus_id = ANY(public.app_read_campus_ids()))
+                               AND b.campus_id = ANY(public.app_campus_data_read_ids()))
                            OR (b.scope_level = 'department'
                                AND public.app_actor_role() IN ('nursing_dept', 'dept_head_nurse')
                                AND b.department_id = ANY(public.app_read_department_ids()))
@@ -394,7 +454,7 @@ CREATE POLICY org_hr_sync_record_insert ON public.hr_sync_record FOR INSERT
                             AND public.app_has_tenant_write_scope())
                            OR (b.scope_level = 'campus'
                                AND public.app_actor_role() = 'nursing_dept'
-                               AND b.campus_id = ANY(public.app_write_campus_ids()))
+                               AND b.campus_id = ANY(public.app_campus_data_write_ids()))
                            OR (b.scope_level = 'department'
                                AND public.app_actor_role() IN ('nursing_dept', 'dept_head_nurse')
                                AND b.department_id = ANY(public.app_write_department_ids()))
@@ -407,6 +467,7 @@ CREATE POLICY org_hr_sync_record_insert ON public.hr_sync_record FOR INSERT
     );
 
 -- P1-06: attendance_punch_record rejected rows (ward_id IS NULL) inherit parent batch scope
+-- using explicit campus data scopes (never org-tree ancestor campuses).
 DROP POLICY IF EXISTS org_attendance_punch_select ON public.attendance_punch_record;
 DROP POLICY IF EXISTS org_attendance_punch_insert ON public.attendance_punch_record;
 
@@ -432,7 +493,7 @@ CREATE POLICY org_attendance_punch_select ON public.attendance_punch_record FOR 
                             AND public.app_has_tenant_read_scope())
                            OR (b.scope_level = 'campus'
                                AND public.app_actor_role() = 'nursing_dept'
-                               AND b.campus_id = ANY(public.app_read_campus_ids()))
+                               AND b.campus_id = ANY(public.app_campus_data_read_ids()))
                            OR (b.scope_level = 'department'
                                AND public.app_actor_role() IN ('nursing_dept', 'dept_head_nurse')
                                AND b.department_id = ANY(public.app_read_department_ids()))
@@ -463,7 +524,7 @@ CREATE POLICY org_attendance_punch_insert ON public.attendance_punch_record FOR 
                             AND public.app_has_tenant_write_scope())
                            OR (b.scope_level = 'campus'
                                AND public.app_actor_role() = 'nursing_dept'
-                               AND b.campus_id = ANY(public.app_write_campus_ids()))
+                               AND b.campus_id = ANY(public.app_campus_data_write_ids()))
                            OR (b.scope_level = 'department'
                                AND public.app_actor_role() IN ('nursing_dept', 'dept_head_nurse')
                                AND b.department_id = ANY(public.app_write_department_ids()))
@@ -490,7 +551,8 @@ CREATE POLICY org_perf_push_batch_select ON public.performance_push_batch FOR SE
                 pg_catalog.cardinality(covered_ward_ids) > 0
                 AND covered_ward_ids <@ public.app_read_ward_ids()
                 AND (
-                    (scope_level = 'campus' AND campus_id = ANY(public.app_read_campus_ids()))
+                    (scope_level = 'campus'
+                     AND campus_id = ANY(public.app_campus_data_read_ids()))
                     OR (scope_level = 'department'
                         AND department_id = ANY(public.app_read_department_ids()))
                     OR (scope_level = 'ward' AND ward_id = ANY(public.app_read_ward_ids()))
@@ -509,7 +571,8 @@ CREATE POLICY org_perf_push_batch_insert ON public.performance_push_batch FOR IN
                 pg_catalog.cardinality(covered_ward_ids) > 0
                 AND covered_ward_ids <@ public.app_write_ward_ids()
                 AND (
-                    (scope_level = 'campus' AND campus_id = ANY(public.app_write_campus_ids()))
+                    (scope_level = 'campus'
+                     AND campus_id = ANY(public.app_campus_data_write_ids()))
                     OR (scope_level = 'department'
                         AND department_id = ANY(public.app_write_department_ids()))
                     OR (scope_level = 'ward' AND ward_id = ANY(public.app_write_ward_ids()))
@@ -528,7 +591,8 @@ CREATE POLICY org_perf_push_batch_update ON public.performance_push_batch FOR UP
                 pg_catalog.cardinality(covered_ward_ids) > 0
                 AND covered_ward_ids <@ public.app_write_ward_ids()
                 AND (
-                    (scope_level = 'campus' AND campus_id = ANY(public.app_write_campus_ids()))
+                    (scope_level = 'campus'
+                     AND campus_id = ANY(public.app_campus_data_write_ids()))
                     OR (scope_level = 'department'
                         AND department_id = ANY(public.app_write_department_ids()))
                     OR (scope_level = 'ward' AND ward_id = ANY(public.app_write_ward_ids()))
@@ -545,7 +609,8 @@ CREATE POLICY org_perf_push_batch_update ON public.performance_push_batch FOR UP
                 pg_catalog.cardinality(covered_ward_ids) > 0
                 AND covered_ward_ids <@ public.app_write_ward_ids()
                 AND (
-                    (scope_level = 'campus' AND campus_id = ANY(public.app_write_campus_ids()))
+                    (scope_level = 'campus'
+                     AND campus_id = ANY(public.app_campus_data_write_ids()))
                     OR (scope_level = 'department'
                         AND department_id = ANY(public.app_write_department_ids()))
                     OR (scope_level = 'ward' AND ward_id = ANY(public.app_write_ward_ids()))
@@ -637,10 +702,145 @@ CREATE POLICY org_rule_governance_update ON public.rule_governance_switch FOR UP
             )
         )
     );
+
+-- P1-02 (R2-B #3a): user_org_scope write policies strictly require caller's own active
+-- write scope to cover the target (scope_level, scope_id); localized nursing_dept cannot
+-- grant tenant or cross-campus scopes, and dept_head_nurse may only manage wards in own dept.
+DROP POLICY IF EXISTS org_user_scope_insert ON public.user_org_scope;
+DROP POLICY IF EXISTS org_user_scope_update ON public.user_org_scope;
+
+CREATE POLICY org_user_scope_insert ON public.user_org_scope FOR INSERT
+    WITH CHECK (
+        tenant_id = public.app_current_tenant()
+        AND (
+            (
+                public.app_actor_role() = 'nursing_dept'
+                AND (
+                    (scope_level = 'tenant'
+                     AND scope_id = public.app_current_tenant()
+                     AND public.app_has_tenant_write_scope())
+                    OR (scope_level = 'campus'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_campus_data_write_ids())))
+                    OR (scope_level = 'department'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_write_department_ids())))
+                    OR (scope_level = 'ward'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_write_ward_ids())))
+                )
+            )
+            OR (
+                public.app_actor_role() = 'dept_head_nurse'
+                AND scope_level = 'ward'
+                AND scope_id = ANY(public.app_write_ward_ids())
+                AND EXISTS (
+                    SELECT 1
+                      FROM public.ward w
+                     WHERE w.tenant_id = public.app_current_tenant()
+                       AND w.id = user_org_scope.scope_id
+                       AND w.department_id = ANY(public.app_write_department_ids())
+                )
+            )
+        )
+    );
+
+CREATE POLICY org_user_scope_update ON public.user_org_scope FOR UPDATE
+    USING (
+        tenant_id = public.app_current_tenant()
+        AND (
+            (
+                public.app_actor_role() = 'nursing_dept'
+                AND (
+                    (scope_level = 'tenant'
+                     AND scope_id = public.app_current_tenant()
+                     AND public.app_has_tenant_write_scope())
+                    OR (scope_level = 'campus'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_campus_data_write_ids())))
+                    OR (scope_level = 'department'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_write_department_ids())))
+                    OR (scope_level = 'ward'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_write_ward_ids())))
+                )
+            )
+            OR (
+                public.app_actor_role() = 'dept_head_nurse'
+                AND scope_level = 'ward'
+                AND scope_id = ANY(public.app_write_ward_ids())
+                AND EXISTS (
+                    SELECT 1
+                      FROM public.ward w
+                     WHERE w.tenant_id = public.app_current_tenant()
+                       AND w.id = user_org_scope.scope_id
+                       AND w.department_id = ANY(public.app_write_department_ids())
+                )
+            )
+        )
+    )
+    WITH CHECK (
+        tenant_id = public.app_current_tenant()
+        AND (
+            (
+                public.app_actor_role() = 'nursing_dept'
+                AND (
+                    (scope_level = 'tenant'
+                     AND scope_id = public.app_current_tenant()
+                     AND public.app_has_tenant_write_scope())
+                    OR (scope_level = 'campus'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_campus_data_write_ids())))
+                    OR (scope_level = 'department'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_write_department_ids())))
+                    OR (scope_level = 'ward'
+                        AND (public.app_has_tenant_write_scope()
+                             OR scope_id = ANY(public.app_write_ward_ids())))
+                )
+            )
+            OR (
+                public.app_actor_role() = 'dept_head_nurse'
+                AND scope_level = 'ward'
+                AND scope_id = ANY(public.app_write_ward_ids())
+                AND EXISTS (
+                    SELECT 1
+                      FROM public.ward w
+                     WHERE w.tenant_id = public.app_current_tenant()
+                       AND w.id = user_org_scope.scope_id
+                       AND w.department_id = ANY(public.app_write_department_ids())
+                )
+            )
+        )
+    );
+
+-- P1-02 (R2-B #3b): hospital_shift_template writes require tenant-level write scope
+DROP POLICY IF EXISTS org_hospital_shift_template_insert ON public.hospital_shift_template;
+DROP POLICY IF EXISTS org_hospital_shift_template_update ON public.hospital_shift_template;
+
+CREATE POLICY org_hospital_shift_template_insert ON public.hospital_shift_template FOR INSERT
+    WITH CHECK (
+        tenant_id = public.app_current_tenant()
+        AND public.app_actor_role() = 'nursing_dept'
+        AND public.app_has_tenant_write_scope()
+    );
+
+CREATE POLICY org_hospital_shift_template_update ON public.hospital_shift_template FOR UPDATE
+    USING (
+        tenant_id = public.app_current_tenant()
+        AND public.app_actor_role() = 'nursing_dept'
+        AND public.app_has_tenant_write_scope()
+    )
+    WITH CHECK (
+        tenant_id = public.app_current_tenant()
+        AND public.app_actor_role() = 'nursing_dept'
+        AND public.app_has_tenant_write_scope()
+    );
 """
 
 FUNCTIONS_UP = """
--- 1. resolve_user_org_scopes (P1-01, P1-02, P1-05)
+-- 1. resolve_user_org_scopes (P1-01, P1-02, P1-05, P1-06)
 DROP FUNCTION IF EXISTS public.resolve_user_org_scopes(uuid);
 CREATE FUNCTION public.resolve_user_org_scopes(p_user_id uuid)
 RETURNS TABLE (
@@ -654,7 +854,9 @@ RETURNS TABLE (
     pregnancy_read_ward_ids uuid[],
     pregnancy_write_ward_ids uuid[],
     has_tenant_read_scope boolean,
-    has_tenant_write_scope boolean
+    has_tenant_write_scope boolean,
+    campus_data_read_ids uuid[],
+    campus_data_write_ids uuid[]
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 DECLARE
@@ -672,6 +874,8 @@ DECLARE
     v_preg_write_wards uuid[] := '{}';
     v_has_tenant_read boolean := false;
     v_has_tenant_write boolean := false;
+    v_campus_data_read uuid[] := '{}';
+    v_campus_data_write uuid[] := '{}';
 BEGIN
     IF p_user_id IS NULL THEN
         RETURN;
@@ -715,7 +919,8 @@ BEGIN
         RETURN QUERY SELECT
             v_read_wards, '{}'::uuid[], v_read_depts, '{}'::uuid[],
             v_read_campuses, '{}'::uuid[], '{}'::uuid[],
-            '{}'::uuid[], '{}'::uuid[], false, false;
+            '{}'::uuid[], '{}'::uuid[], false, false,
+            '{}'::uuid[], '{}'::uuid[];
         RETURN;
     END IF;
 
@@ -847,6 +1052,7 @@ BEGIN
           FROM public.department d WHERE d.tenant_id = v_tenant_id;
         SELECT coalesce(pg_catalog.array_agg(w.id), '{}') INTO v_read_wards
           FROM public.ward w WHERE w.tenant_id = v_tenant_id;
+        v_campus_data_read := v_read_campuses;
     ELSE
         -- Readable wards from explicit scopes (+ user_ward for head_nurse only).
         SELECT coalesce(pg_catalog.array_agg(DISTINCT wid), '{}')
@@ -902,18 +1108,23 @@ BEGIN
                  AND w.department_id IS NOT NULL
           ) rd;
 
+        -- Explicit campus-level data read scope (strictly tenant/campus grants, never ancestors).
+        SELECT coalesce(pg_catalog.array_agg(DISTINCT st.id), '{}')
+          INTO v_campus_data_read
+          FROM public.user_org_scope s
+          JOIN public.site st ON st.tenant_id = v_tenant_id
+         WHERE s.tenant_id = v_tenant_id AND s.user_id = p_user_id
+           AND s.revoked_at IS NULL
+           AND (
+               (s.scope_level = 'tenant' AND s.scope_id = v_tenant_id)
+               OR (s.scope_level = 'campus' AND st.id = s.scope_id)
+           );
+
+        -- Org-tree navigation campuses (explicit grants UNION ancestor campuses of readable wards).
         SELECT coalesce(pg_catalog.array_agg(DISTINCT cid), '{}')
           INTO v_read_campuses
           FROM (
-              SELECT st.id AS cid
-                FROM public.user_org_scope s
-                JOIN public.site st ON st.tenant_id = v_tenant_id
-               WHERE s.tenant_id = v_tenant_id AND s.user_id = p_user_id
-                 AND s.revoked_at IS NULL
-                 AND (
-                     (s.scope_level = 'tenant' AND s.scope_id = v_tenant_id)
-                     OR (s.scope_level = 'campus' AND st.id = s.scope_id)
-                 )
+              SELECT pg_catalog.unnest(v_campus_data_read) AS cid
               UNION
               SELECT ws.site_id AS cid
                 FROM public.ward_site ws
@@ -925,6 +1136,9 @@ BEGIN
                  AND d.campus_id IS NOT NULL
           ) rc;
     END IF;
+
+    -- Explicit campus-level data write scope (already strictly tenant/campus write grants).
+    v_campus_data_write := v_write_campuses;
 
     -- P1-01: Pregnancy privacy read/write ward scopes strictly exclude specialist delegations.
     IF v_role = 'head_nurse' THEN
@@ -1003,7 +1217,9 @@ BEGIN
         v_preg_read_wards,
         v_preg_write_wards,
         v_has_tenant_read,
-        v_has_tenant_write;
+        v_has_tenant_write,
+        v_campus_data_read,
+        v_campus_data_write;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.resolve_user_org_scopes(uuid) FROM PUBLIC;
@@ -1171,6 +1387,12 @@ BEGIN
        OR v_actor IS NULL
        OR p_target_user_id IS NULL
        OR (public.app_actor_role() = 'nursing_dept') IS NOT TRUE
+       OR (
+           public.app_has_tenant_write_scope()
+           OR pg_catalog.cardinality(public.app_write_ward_ids()) > 0
+           OR pg_catalog.cardinality(public.app_write_department_ids()) > 0
+           OR pg_catalog.cardinality(public.app_campus_data_write_ids()) > 0
+       ) IS NOT TRUE
     THEN
         RAISE EXCEPTION 'Missing actor context for specialist promotion'
             USING ERRCODE = '42501';
@@ -1214,6 +1436,12 @@ BEGIN
        OR v_actor IS NULL
        OR p_target_user_id IS NULL
        OR (public.app_actor_role() = 'nursing_dept') IS NOT TRUE
+       OR (
+           public.app_has_tenant_write_scope()
+           OR pg_catalog.cardinality(public.app_write_ward_ids()) > 0
+           OR pg_catalog.cardinality(public.app_write_department_ids()) > 0
+           OR pg_catalog.cardinality(public.app_campus_data_write_ids()) > 0
+       ) IS NOT TRUE
     THEN
         RAISE EXCEPTION 'Missing actor context for specialist demotion'
             USING ERRCODE = '42501';
@@ -1253,7 +1481,7 @@ $$;
 REVOKE ALL ON FUNCTION public.demote_specialist_if_no_grants(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.demote_specialist_if_no_grants(uuid) TO nsched_app;
 
--- 8. sync_hospital_shift_template_to_wards (P1-05)
+-- 8. sync_hospital_shift_template_to_wards (P1-02, P1-05)
 CREATE OR REPLACE FUNCTION public.sync_hospital_shift_template_to_wards(
     p_template_id uuid,
     p_ward_ids uuid[] DEFAULT NULL
@@ -1263,7 +1491,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 DECLARE
     v_tenant uuid := public.app_current_tenant();
     v_actor uuid := public.app_actor_user_id();
-    v_has_tenant_scope boolean := (public.app_has_tenant_read_scope() IS TRUE);
+    v_has_tenant_scope boolean := (public.app_has_tenant_write_scope() IS TRUE);
     v_write_wards uuid[] := public.app_write_ward_ids();
     v_tmpl public.hospital_shift_template%ROWTYPE;
     v_wid uuid;
@@ -1568,6 +1796,7 @@ DECLARE
     v_existing_staff uuid;
     v_trusted_emp_no text;
     v_stored_code_hash text;
+    v_code_staff_id uuid;
     v_code_expires_at timestamptz;
     v_code_used_at timestamptz;
     v_req_emp_no text;
@@ -1591,12 +1820,14 @@ BEGIN
            staff_id,
            nullif(pg_catalog.btrim(coalesce(trusted_employee_no, '')), ''),
            nullif(pg_catalog.btrim(coalesce(binding_code_hash, '')), ''),
+           binding_code_staff_id,
            binding_code_expires_at,
            binding_code_used_at
       INTO v_user_role,
            v_existing_staff,
            v_trusted_emp_no,
            v_stored_code_hash,
+           v_code_staff_id,
            v_code_expires_at,
            v_code_used_at
       FROM public.app_user
@@ -1635,8 +1866,10 @@ BEGIN
         v_trusted_ok := true;
     END IF;
 
-    -- Otherwise require a valid, unused, unexpired hospital-issued one-time binding code.
+    -- Otherwise require a valid, unused, unexpired hospital-issued one-time binding code
+    -- bound to an explicit target staff_id (verified against v_staff_id below).
     IF v_stored_code_hash IS NOT NULL
+       AND v_code_staff_id IS NOT NULL
        AND v_req_code_hash IS NOT NULL
        AND v_code_used_at IS NULL
        AND (v_code_expires_at IS NULL OR v_code_expires_at > pg_catalog.now())
@@ -1666,6 +1899,12 @@ BEGIN
             USING ERRCODE = 'P0003';
     END IF;
 
+    -- Enforce exact target staff_id match when binding via one-time binding code (P1-04).
+    IF (v_trusted_ok IS NOT TRUE) AND (v_code_staff_id IS DISTINCT FROM v_staff_id) THEN
+        RAISE EXCEPTION 'STAFF_BINDING_UNVERIFIED'
+            USING ERRCODE = '42501';
+    END IF;
+
     IF EXISTS (
         SELECT 1 FROM public.app_user
          WHERE tenant_id = v_tenant
@@ -1678,6 +1917,7 @@ BEGIN
     UPDATE public.app_user
        SET staff_id = v_staff_id,
            binding_code_hash = CASE WHEN v_code_ok THEN NULL ELSE binding_code_hash END,
+           binding_code_staff_id = CASE WHEN v_code_ok THEN NULL ELSE binding_code_staff_id END,
            binding_code_used_at = CASE
                WHEN v_code_ok THEN pg_catalog.now()
                ELSE binding_code_used_at
@@ -1976,6 +2216,7 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+REVOKE ALL ON FUNCTION public.guard_settled_claim_immutability() FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public.guard_settled_claim_item_immutability() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
@@ -2008,6 +2249,7 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+REVOKE ALL ON FUNCTION public.guard_settled_claim_item_immutability() FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public.guard_settled_work_hour_immutability() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
@@ -2042,6 +2284,7 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+REVOKE ALL ON FUNCTION public.guard_settled_work_hour_immutability() FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public.guard_settled_delta_immutability() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
@@ -2068,6 +2311,7 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+REVOKE ALL ON FUNCTION public.guard_settled_delta_immutability() FROM PUBLIC;
 
 -- 17. sync_oncall_handover_work_hours (P1-05: whitelist + IS NOT TRUE + explicit schema)
 CREATE OR REPLACE FUNCTION public.sync_oncall_handover_work_hours(p_event_id uuid) RETURNS jsonb
@@ -2714,6 +2958,26 @@ CREATE POLICY org_rule_governance_update ON rule_governance_switch FOR UPDATE
             )
         )
     );
+
+-- Restore 0013 user_org_scope write policies
+DROP POLICY IF EXISTS org_user_scope_insert ON public.user_org_scope;
+DROP POLICY IF EXISTS org_user_scope_update ON public.user_org_scope;
+
+CREATE POLICY org_user_scope_insert ON user_org_scope FOR INSERT
+    WITH CHECK (tenant_id = app_current_tenant() AND app_actor_role() = 'nursing_dept');
+CREATE POLICY org_user_scope_update ON user_org_scope FOR UPDATE
+    USING (tenant_id = app_current_tenant() AND app_actor_role() = 'nursing_dept')
+    WITH CHECK (tenant_id = app_current_tenant() AND app_actor_role() = 'nursing_dept');
+
+-- Restore 0014 hospital_shift_template write policies
+DROP POLICY IF EXISTS org_hospital_shift_template_insert ON public.hospital_shift_template;
+DROP POLICY IF EXISTS org_hospital_shift_template_update ON public.hospital_shift_template;
+
+CREATE POLICY org_hospital_shift_template_insert ON hospital_shift_template FOR INSERT
+    WITH CHECK (tenant_id = app_current_tenant() AND app_actor_role() = 'nursing_dept');
+CREATE POLICY org_hospital_shift_template_update ON hospital_shift_template FOR UPDATE
+    USING (tenant_id = app_current_tenant() AND app_actor_role() = 'nursing_dept')
+    WITH CHECK (tenant_id = app_current_tenant() AND app_actor_role() = 'nursing_dept');
 """
 
 FUNCTIONS_AND_SCHEMA_DOWN = """
@@ -3053,14 +3317,279 @@ $$;
 REVOKE ALL ON FUNCTION bind_self_staff(uuid, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bind_self_staff(uuid, text, text) TO nsched_app;
 
+-- Restore exact 0014 sync_hospital_shift_template_to_wards (no app_has_tenant_*_scope())
+CREATE OR REPLACE FUNCTION sync_hospital_shift_template_to_wards(
+    p_template_id uuid,
+    p_ward_ids uuid[] DEFAULT NULL
+)
+RETURNS TABLE (ward_id uuid, action text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_tenant uuid := app_current_tenant();
+    v_actor uuid := app_actor_user_id();
+    v_tmpl hospital_shift_template%ROWTYPE;
+    v_wid uuid;
+    v_existing_id uuid;
+BEGIN
+    IF v_tenant IS NULL OR v_actor IS NULL THEN
+        RAISE EXCEPTION 'Missing actor context for shift template sync'
+            USING ERRCODE = '42501';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM app_user
+         WHERE id = v_actor AND tenant_id = v_tenant AND active AND role = 'nursing_dept'
+    ) THEN
+        RAISE EXCEPTION 'Only active nursing_dept may sync shift templates'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT * INTO v_tmpl
+      FROM hospital_shift_template
+     WHERE id = p_template_id AND tenant_id = v_tenant;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'TEMPLATE_NOT_FOUND'
+            USING ERRCODE = 'P0002';
+    END IF;
+
+    IF p_ward_ids IS NOT NULL THEN
+        IF EXISTS (
+            SELECT 1 FROM unnest(p_ward_ids) AS req_wid
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM ward w
+                  WHERE w.id = req_wid AND w.tenant_id = v_tenant
+             )
+        ) THEN
+            RAISE EXCEPTION 'WARD_OUT_OF_TENANT'
+                USING ERRCODE = '42501';
+        END IF;
+
+        FOR v_wid IN
+            SELECT w.id
+              FROM ward w
+             WHERE w.tenant_id = v_tenant AND w.id = ANY(p_ward_ids)
+             ORDER BY w.id
+               FOR UPDATE
+        LOOP
+            SELECT st.id INTO v_existing_id
+              FROM shift_type st
+             WHERE st.tenant_id = v_tenant
+               AND st.ward_id = v_wid
+               AND st.template_id = p_template_id
+               AND st.archived_at IS NULL
+             LIMIT 1;
+
+            IF v_existing_id IS NOT NULL THEN
+                UPDATE shift_type
+                   SET state = v_tmpl.state,
+                       segments = v_tmpl.segments,
+                       summer_segments = v_tmpl.summer_segments,
+                       winter_summer_schedule = v_tmpl.winter_summer_schedule,
+                       paid_minutes = v_tmpl.paid_minutes,
+                       tags = v_tmpl.tags,
+                       counts_as_rest_day = v_tmpl.counts_as_rest_day,
+                       counts_as_work_day = v_tmpl.counts_as_work_day,
+                       is_night = v_tmpl.is_night,
+                       night_allowance_eligible = v_tmpl.night_allowance_eligible,
+                       overtime_eligible = v_tmpl.overtime_eligible,
+                       perf_eligible = v_tmpl.perf_eligible,
+                       perf_group = v_tmpl.perf_group,
+                       template_version = v_tmpl.version,
+                       version = version + 1,
+                       updated_at = now()
+                 WHERE id = v_existing_id AND tenant_id = v_tenant;
+
+                UPDATE ward
+                   SET config_version = config_version + 1
+                 WHERE id = v_wid AND tenant_id = v_tenant;
+
+                ward_id := v_wid;
+                action := 'updated';
+                RETURN NEXT;
+            ELSE
+                IF EXISTS (
+                    SELECT 1 FROM shift_type st
+                     WHERE st.tenant_id = v_tenant
+                       AND st.ward_id = v_wid
+                       AND st.code = v_tmpl.code
+                       AND st.archived_at IS NULL
+                ) THEN
+                    RAISE EXCEPTION 'SHIFT_CODE_CONFLICT:%', v_wid
+                        USING ERRCODE = '23505';
+                END IF;
+
+                INSERT INTO shift_type (
+                    id, tenant_id, ward_id, code, display_name, color, state, segments,
+                    summer_segments, winter_summer_schedule, paid_minutes, tags,
+                    counts_as_rest_day, counts_as_work_day, is_night,
+                    night_allowance_eligible, overtime_eligible, perf_eligible, perf_group,
+                    note, sort_order, template_id, template_version
+                )
+                VALUES (
+                    gen_random_uuid(), v_tenant, v_wid, v_tmpl.code, v_tmpl.display_name,
+                    v_tmpl.color, v_tmpl.state, v_tmpl.segments, v_tmpl.summer_segments,
+                    v_tmpl.winter_summer_schedule, v_tmpl.paid_minutes, v_tmpl.tags,
+                    v_tmpl.counts_as_rest_day, v_tmpl.counts_as_work_day, v_tmpl.is_night,
+                    v_tmpl.night_allowance_eligible, v_tmpl.overtime_eligible,
+                    v_tmpl.perf_eligible, v_tmpl.perf_group, v_tmpl.note, v_tmpl.sort_order,
+                    v_tmpl.id, v_tmpl.version
+                );
+
+                UPDATE ward
+                   SET config_version = config_version + 1
+                 WHERE id = v_wid AND tenant_id = v_tenant;
+
+                ward_id := v_wid;
+                action := 'created';
+                RETURN NEXT;
+            END IF;
+        END LOOP;
+    ELSE
+        FOR v_wid IN
+            SELECT w.id
+              FROM ward w
+             WHERE w.tenant_id = v_tenant
+               AND EXISTS (
+                   SELECT 1 FROM shift_type st
+                    WHERE st.tenant_id = v_tenant
+                      AND st.ward_id = w.id
+                      AND st.template_id = p_template_id
+                      AND st.archived_at IS NULL
+               )
+             ORDER BY w.id
+               FOR UPDATE
+        LOOP
+            UPDATE shift_type st
+               SET state = v_tmpl.state,
+                   segments = v_tmpl.segments,
+                   summer_segments = v_tmpl.summer_segments,
+                   winter_summer_schedule = v_tmpl.winter_summer_schedule,
+                   paid_minutes = v_tmpl.paid_minutes,
+                   tags = v_tmpl.tags,
+                   counts_as_rest_day = v_tmpl.counts_as_rest_day,
+                   counts_as_work_day = v_tmpl.counts_as_work_day,
+                   is_night = v_tmpl.is_night,
+                   night_allowance_eligible = v_tmpl.night_allowance_eligible,
+                   overtime_eligible = v_tmpl.overtime_eligible,
+                   perf_eligible = v_tmpl.perf_eligible,
+                   perf_group = v_tmpl.perf_group,
+                   template_version = v_tmpl.version,
+                   version = st.version + 1,
+                   updated_at = now()
+             WHERE st.tenant_id = v_tenant
+               AND st.ward_id = v_wid
+               AND st.template_id = p_template_id
+               AND st.archived_at IS NULL;
+
+            UPDATE ward
+               SET config_version = config_version + 1
+             WHERE id = v_wid AND tenant_id = v_tenant;
+
+            ward_id := v_wid;
+            action := 'updated';
+            RETURN NEXT;
+        END LOOP;
+    END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION sync_hospital_shift_template_to_wards(uuid, uuid[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION sync_hospital_shift_template_to_wards(uuid, uuid[]) TO nsched_app;
+
+-- Restore 0013 promote_specialist_role & demote_specialist_if_no_grants (no 0024 helper calls)
+CREATE OR REPLACE FUNCTION promote_specialist_role(p_target_user_id uuid) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_tenant uuid := app_current_tenant();
+    v_actor uuid := app_actor_user_id();
+    v_target_role text;
+BEGIN
+    IF v_tenant IS NULL OR v_actor IS NULL THEN
+        RAISE EXCEPTION 'Missing actor context for specialist promotion'
+            USING ERRCODE = '42501';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM app_user
+         WHERE id = v_actor AND tenant_id = v_tenant AND active AND role = 'nursing_dept'
+    ) THEN
+        RAISE EXCEPTION 'Only active nursing_dept may promote specialists'
+            USING ERRCODE = '42501';
+    END IF;
+    SELECT role INTO v_target_role
+      FROM app_user
+     WHERE id = p_target_user_id AND tenant_id = v_tenant AND active
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Target user not found in current tenant'
+            USING ERRCODE = '42501';
+    END IF;
+    IF v_target_role = 'nurse' THEN
+        UPDATE app_user SET role = 'scheduler_specialist'
+         WHERE id = p_target_user_id AND tenant_id = v_tenant;
+        RETURN true;
+    END IF;
+    RETURN false;
+END;
+$$;
+REVOKE ALL ON FUNCTION promote_specialist_role(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION promote_specialist_role(uuid) TO nsched_app;
+
+CREATE OR REPLACE FUNCTION demote_specialist_if_no_grants(p_target_user_id uuid) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_tenant uuid := app_current_tenant();
+    v_actor uuid := app_actor_user_id();
+    v_target_role text;
+BEGIN
+    IF v_tenant IS NULL OR v_actor IS NULL THEN
+        RAISE EXCEPTION 'Missing actor context for specialist demotion'
+            USING ERRCODE = '42501';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM app_user
+         WHERE id = v_actor AND tenant_id = v_tenant AND active AND role = 'nursing_dept'
+    ) THEN
+        RAISE EXCEPTION 'Only active nursing_dept may demote specialists'
+            USING ERRCODE = '42501';
+    END IF;
+    SELECT role INTO v_target_role
+      FROM app_user
+     WHERE id = p_target_user_id AND tenant_id = v_tenant
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Target user not found in current tenant'
+            USING ERRCODE = '42501';
+    END IF;
+    IF v_target_role = 'scheduler_specialist'
+       AND NOT EXISTS (
+           SELECT 1 FROM user_org_scope
+            WHERE tenant_id = v_tenant AND user_id = p_target_user_id AND revoked_at IS NULL
+       )
+       AND EXISTS (
+           SELECT 1 FROM user_ward
+            WHERE tenant_id = v_tenant AND user_id = p_target_user_id
+       )
+    THEN
+        UPDATE app_user SET role = 'nurse'
+         WHERE id = p_target_user_id AND tenant_id = v_tenant;
+        RETURN true;
+    END IF;
+    RETURN false;
+END;
+$$;
+REVOKE ALL ON FUNCTION demote_specialist_if_no_grants(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION demote_specialist_if_no_grants(uuid) TO nsched_app;
+
+DROP FUNCTION IF EXISTS public.app_campus_data_write_ids();
+DROP FUNCTION IF EXISTS public.app_campus_data_read_ids();
 DROP FUNCTION IF EXISTS public.app_has_tenant_write_scope();
 DROP FUNCTION IF EXISTS public.app_has_tenant_read_scope();
 DROP FUNCTION IF EXISTS public.app_pregnancy_write_ward_ids();
 DROP FUNCTION IF EXISTS public.app_pregnancy_read_ward_ids();
 
 ALTER TABLE public.app_user
+    DROP CONSTRAINT IF EXISTS app_user_tenant_binding_code_staff_fkey,
     DROP COLUMN IF EXISTS binding_code_used_at,
     DROP COLUMN IF EXISTS binding_code_expires_at,
+    DROP COLUMN IF EXISTS binding_code_staff_id,
     DROP COLUMN IF EXISTS binding_code_hash,
     DROP COLUMN IF EXISTS trusted_employee_no;
 
@@ -3071,6 +3600,95 @@ ALTER TABLE public.user_org_scope
     DROP COLUMN IF EXISTS grant_kind;
 """
 
+DOWNGRADE_GUARD = """
+LOCK TABLE public.app_user, public.user_org_scope, public.performance_push_batch
+    IN ACCESS EXCLUSIVE MODE;
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM public.app_user
+         WHERE trusted_employee_no IS NOT NULL
+            OR binding_code_hash IS NOT NULL
+            OR binding_code_staff_id IS NOT NULL
+            OR binding_code_expires_at IS NOT NULL
+            OR binding_code_used_at IS NOT NULL
+    ) THEN
+        RAISE EXCEPTION
+            'Cannot downgrade 0024->0023: trusted_employee_no or one-time binding_code '
+            'credentials exist on app_user; restore a compatible backup instead';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+          FROM public.user_org_scope
+         WHERE grant_kind = 'specialist_delegation'
+    ) THEN
+        RAISE EXCEPTION
+            'Cannot downgrade 0024->0023: specialist_delegation rows exist in user_org_scope '
+            'and cannot be losslessly distinguished in 0023; restore a compatible backup instead';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+          FROM public.performance_push_batch b
+         WHERE coalesce(
+             (SELECT pg_catalog.array_agg(DISTINCT x ORDER BY x)
+                FROM pg_catalog.unnest(b.covered_ward_ids) AS x),
+             '{}'::uuid[]
+         ) IS DISTINCT FROM coalesce(
+             (
+                 SELECT pg_catalog.array_agg(DISTINCT wid ORDER BY wid)
+                   FROM (
+                       SELECT i.ward_id AS wid
+                         FROM public.performance_push_item i
+                        WHERE i.tenant_id = b.tenant_id
+                          AND i.push_batch_id = b.id
+                       UNION
+                       SELECT b.ward_id AS wid
+                        WHERE b.scope_level = 'ward' AND b.ward_id IS NOT NULL
+                       UNION
+                       SELECT w.id AS wid
+                         FROM public.ward w
+                        WHERE b.scope_level = 'department'
+                          AND w.tenant_id = b.tenant_id
+                          AND w.department_id = b.department_id
+                       UNION
+                       SELECT w.id AS wid
+                         FROM public.ward w
+                        WHERE b.scope_level = 'campus'
+                          AND w.tenant_id = b.tenant_id
+                          AND (
+                              EXISTS (
+                                  SELECT 1 FROM public.ward_site ws
+                                   WHERE ws.tenant_id = b.tenant_id
+                                     AND ws.ward_id = w.id
+                                     AND ws.site_id = b.campus_id
+                              )
+                              OR EXISTS (
+                                  SELECT 1 FROM public.department d
+                                   WHERE d.tenant_id = b.tenant_id
+                                     AND d.id = w.department_id
+                                     AND d.campus_id = b.campus_id
+                              )
+                          )
+                       UNION
+                       SELECT w.id AS wid
+                         FROM public.ward w
+                        WHERE b.scope_level = 'tenant'
+                          AND w.tenant_id = b.tenant_id
+                   ) s
+                  WHERE wid IS NOT NULL
+             ),
+             '{}'::uuid[]
+         )
+    ) THEN
+        RAISE EXCEPTION
+            'Cannot downgrade 0024->0023: performance_push_batch.covered_ward_ids diverges '
+            'from 0023 reconstructible scope wards; restore a compatible backup instead';
+    END IF;
+END $$;
+"""
+
 
 def upgrade() -> None:
     op.execute(SCHEMA_AND_HELPERS_UP)
@@ -3079,5 +3697,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(DOWNGRADE_GUARD)
     op.execute(RLS_POLICIES_DOWN)
     op.execute(FUNCTIONS_AND_SCHEMA_DOWN)

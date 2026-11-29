@@ -590,11 +590,14 @@ def _select_deduplicated_night_entries(
     """
     raw_entries = conn.execute(
         """
-        SELECT e.id, e.staff_id, e.work_date, e.shift_code, e.is_cross_midnight,
-               e.caliber, e.source_kind, e.created_at, s.labels
+        SELECT e.id, e.ward_id, e.staff_id, e.staff_ward_id, e.work_date, e.shift_code,
+               e.is_cross_midnight, e.caliber, e.source_kind, e.created_at, s.labels
           FROM work_hour_entry e
-          JOIN staff s ON s.id = e.staff_id AND s.tenant_id = e.tenant_id
-         WHERE e.tenant_id = %s AND e.ward_id = %s
+          JOIN staff s
+            ON s.id = e.staff_id
+           AND s.tenant_id = e.tenant_id
+           AND s.ward_id = e.staff_ward_id
+         WHERE e.tenant_id = %s AND e.staff_ward_id = %s
            AND e.settlement_month = %s
            AND NOT e.is_superseded
            AND e.night_allowance_eligible = true
@@ -607,14 +610,16 @@ def _select_deduplicated_night_entries(
     for row in raw_entries:
         wdate: date = row["work_date"]
         # Align start-date-keyed cross-midnight entries (published_plan, manual_supplement,
-        # approved_adjustment) with actual_attendance (which stores attributed_work_date)
-        # when cross_midnight_attribution is shift_end_date.
-        if (
-            str(row["source_kind"]) != "actual_attendance"
-            and bool(row["is_cross_midnight"])
-            and cross_midnight_attribution == "shift_end_date"
-        ):
-            dedup_date = wdate + timedelta(days=1)
+        # approved_adjustment, or legacy pre-fix cross-month manual actual_attendance) with
+        # attributed-date actual_attendance when cross_midnight_attribution is shift_end_date.
+        if bool(row["is_cross_midnight"]) and cross_midnight_attribution == "shift_end_date":
+            if str(row["source_kind"]) != "actual_attendance" or (
+                wdate.strftime("%Y-%m") != settlement_month
+                and (wdate + timedelta(days=1)).strftime("%Y-%m") == settlement_month
+            ):
+                dedup_date = wdate + timedelta(days=1)
+            else:
+                dedup_date = wdate
         else:
             dedup_date = wdate
         grouped.setdefault((row["staff_id"], dedup_date), []).append(dict(row))
@@ -626,6 +631,7 @@ def _select_deduplicated_night_entries(
             key=lambda r: (
                 CALIBER_SETTLEMENT_PRIORITY.get(str(r["caliber"]), 0),
                 SOURCE_KIND_SETTLEMENT_PRIORITY.get(str(r["source_kind"]), 0),
+                1 if r["ward_id"] == ward_id else 0,
                 r["created_at"],
                 str(r["id"]),
             ),
@@ -735,6 +741,7 @@ def generate_night_claim(
         computed_items.append(
             {
                 "staff_id": e["staff_id"],
+                "staff_ward_id": e["staff_ward_id"],
                 "duty_date": e["work_date"],
                 "shift_code": scode,
                 "work_hour_entry_id": e["id"],
@@ -825,7 +832,7 @@ def generate_night_claim(
                 claim_id,
                 m,
                 item["staff_id"],
-                ward_id,
+                item["staff_ward_id"],
                 item["duty_date"],
                 item["shift_code"],
                 item["work_hour_entry_id"],
@@ -1364,6 +1371,45 @@ def create_settled_month_correction(
     orig_m = validate_month(original_month, "original_month")
     lock_ward_settlement_month(conn, principal.tenant_id, ward_id, orig_m)
 
+    eff_key = (
+        correction_key.strip()
+        if correction_key and correction_key.strip()
+        else f"{orig_m}:{original_record_kind}:{original_record_id}:{delta_kind}"
+    )
+    expected_sig = _delta_signature(
+        {
+            "staff_id": staff_id,
+            "original_month": orig_m,
+            "original_record_id": original_record_id,
+            "original_record_kind": original_record_kind,
+            "delta_kind": delta_kind,
+            "delta_workload_minutes": delta_workload_minutes,
+            "delta_performance_minutes": delta_performance_minutes,
+            "delta_night_count": delta_night_count,
+            "delta_amount_cents": delta_amount_cents,
+        }
+    )
+
+    # Check existing correction_key BEFORE original-record validation so conflicting
+    # retries on an existing correction_key always return 409 DELTA_CORRECTION_CONFLICT
+    # rather than masking the conflict behind 422 INVALID_ORIGINAL_RECORD (P1-15).
+    existing_delta = conn.execute(
+        "SELECT * FROM settlement_delta_record "
+        "WHERE tenant_id = %s AND ward_id = %s AND correction_key = %s",
+        (principal.tenant_id, ward_id, eff_key),
+    ).fetchone()
+    if existing_delta is not None:
+        if _delta_signature(existing_delta) != expected_sig:
+            raise ApiError(
+                409,
+                "DELTA_CORRECTION_CONFLICT",
+                f"更正键 {eff_key} 已存在但差额字段或原始凭据标识不一致，拒绝重复提交",
+            )
+        return {
+            "delta": _fetch_delta_enriched(conn, principal.tenant_id, existing_delta["id"]),
+            "deduplicated": True,
+        }, 200
+
     if not is_month_settled(conn, principal.tenant_id, ward_id, orig_m):
         raise ApiError(
             409,
@@ -1386,25 +1432,6 @@ def create_settled_month_correction(
         original_month=orig_m,
         original_record_kind=original_record_kind,
         original_record_id=original_record_id,
-    )
-
-    eff_key = (
-        correction_key.strip()
-        if correction_key and correction_key.strip()
-        else f"{orig_m}:{original_record_kind}:{original_record_id}:{delta_kind}"
-    )
-    expected_sig = _delta_signature(
-        {
-            "staff_id": staff_id,
-            "original_month": orig_m,
-            "original_record_id": original_record_id,
-            "original_record_kind": original_record_kind,
-            "delta_kind": delta_kind,
-            "delta_workload_minutes": delta_workload_minutes,
-            "delta_performance_minutes": delta_performance_minutes,
-            "delta_night_count": delta_night_count,
-            "delta_amount_cents": delta_amount_cents,
-        }
     )
 
     target_month = find_and_lock_next_unsettled_month(conn, principal.tenant_id, ward_id, orig_m)

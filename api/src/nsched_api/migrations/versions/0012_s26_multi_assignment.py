@@ -38,12 +38,26 @@ def downgrade() -> None:
                                 OR coalesce((a->>'is_external_support')::boolean, false)
                                 OR (
                                     a ? 'service_scope'
-                                    AND coalesce(a->'service_scope'->>'level', 'ward') <> 'ward'
+                                    AND (
+                                        coalesce(a->'service_scope'->>'level', 'ward') <> 'ward'
+                                        OR (
+                                            coalesce(a->'service_scope'->>'id', '') <> ''
+                                            AND (a->'service_scope'->>'id') <> rv.ward_id::text
+                                        )
+                                    )
                                 )
+                                OR coalesce(a->>'staff', '') = ''
+                                OR coalesce(a->>'date', '') = ''
                                 OR (
                                     coalesce(a->>'assignment_id', '') <> ''
-                                    AND (a->>'assignment_id') NOT LIKE 'legacy:%'
-                                    AND (a->>'assignment_id') NOT LIKE 'legacy\\_%' ESCAPE '\\'
+                                    AND (a->>'assignment_id') IS DISTINCT FROM (
+                                        'legacy:'
+                                        || coalesce(a->>'staff', '')
+                                        || ':'
+                                        || coalesce(a->>'date', '')
+                                        || ':'
+                                        || 'primary'
+                                    )
                                 )
                         )
                     )

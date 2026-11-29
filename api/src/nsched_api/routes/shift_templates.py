@@ -196,6 +196,15 @@ def list_shift_templates(
     return [template_out(r) for r in rows]
 
 
+def _require_tenant_template_write(scope: NursingDeptScope) -> None:
+    if not scope.principal.has_tenant_write_scope:
+        raise ApiError(
+            403,
+            "ORG_SCOPE_FORBIDDEN",
+            "仅拥有全院写权的护理部可维护全院班种模板",
+        )
+
+
 @router.post("/hospital-shift-templates", status_code=201)
 def create_shift_template(
     request: Request,
@@ -203,6 +212,9 @@ def create_shift_template(
     key: IdempotencyKey,
     body: TemplateCreate,
 ) -> JSONResponse:
+    def _authorize(_conn: Conn) -> None:
+        _require_tenant_template_write(scope)
+
     def operation(conn: Conn) -> tuple[int, Any]:
         values = body.model_dump()
         if values["perf_eligible"] is None:
@@ -242,7 +254,14 @@ def create_shift_template(
         )
         return 201, template_out(row)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_authorize,
+    )
 
 
 @router.patch("/hospital-shift-templates/{template_id}")
@@ -253,6 +272,9 @@ def patch_shift_template(
     template_id: uuid.UUID,
     body: TemplatePatch,
 ) -> JSONResponse:
+    def _authorize(_conn: Conn) -> None:
+        _require_tenant_template_write(scope)
+
     def operation(conn: Conn) -> tuple[int, Any]:
         values = body.model_dump(exclude={"expected_version", "sync_wards"}, exclude_unset=True)
         for field, value in values.items():
@@ -314,7 +336,14 @@ def patch_shift_template(
         )
         return 200, template_out(row)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_authorize,
+    )
 
 
 @router.post("/hospital-shift-templates/{template_id}/sync")
@@ -328,7 +357,7 @@ def sync_shift_template(
     payload = body or TemplateSyncBody()
 
     def _authorize_sync(_conn: Conn) -> None:
-        if not scope.principal.has_tenant_read_scope:
+        if not scope.principal.has_tenant_write_scope:
             if payload.ward_ids is not None:
                 if any(wid not in scope.principal.write_ward_ids for wid in payload.ward_ids):
                     raise ApiError(
@@ -393,6 +422,9 @@ def archive_shift_template(
     template_id: uuid.UUID,
     body: Expected,
 ) -> JSONResponse:
+    def _authorize(_conn: Conn) -> None:
+        _require_tenant_template_write(scope)
+
     def operation(conn: Conn) -> tuple[int, Any]:
         row = conn.execute(
             trusted(
@@ -429,4 +461,11 @@ def archive_shift_template(
         )
         return 200, template_out(row)
 
-    return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_authorize,
+    )

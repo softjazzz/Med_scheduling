@@ -706,6 +706,11 @@ def test_specialist_candidate_grant_revoke_demote_and_guards(
     assert "pregnancy_lactation" not in cand
     assert "13800001002" not in cand_resp.text
 
+    # Ensure nursing_a holds explicit tenant write scope for specialist administration (P1-02).
+    admin.grant_org_scope(
+        owner, org_world.tenant_a, org_world.user_nursing_a, "tenant", org_world.tenant_a, "write"
+    )
+
     # 2. Grant A1 nurse DEPT_ICU write scope (allow_cross_ward_copy=False) -> promotes to specialist
     grant_resp = org_world.nursing_a.post(
         "/admin/specialist-grants",
