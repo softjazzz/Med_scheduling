@@ -27,7 +27,7 @@ from nsched_api.domain.approvals import (
     load_active_approval,
     load_latest_approval_for_version,
 )
-from nsched_api.domain.config import load_staff
+from nsched_api.domain.config import load_shift_types, load_staff
 from nsched_api.domain.notifications import dispatch_roster_published_bcc
 from nsched_api.domain.org import ward_topology, writable_ward_departments
 from nsched_api.domain.rosters import (
@@ -43,6 +43,7 @@ from nsched_api.domain.rosters import (
     period_dates,
     project_primary_cells,
     resolve_assignments,
+    version_assignments,
 )
 from nsched_api.domain.snapshot import build
 from nsched_api.domain.week_dependency import (
@@ -266,6 +267,18 @@ def check_publishable(
         cells = row_or_cells["cells"]
         if assignments is None:
             assignments = row_or_cells.get("assignments")
+            if assignments is None:
+                dates = period_dates(period["start_date"], period["end_date"])
+                input_shifts = load_version_solve_input_shifts(conn, row_or_cells)
+                shift_by_code = {s["code"]: s for s in load_shift_types(conn, ward_id)}
+                assignments = version_assignments(
+                    row_or_cells,
+                    dates,
+                    ward_id,
+                    shift_by_code,
+                    conn=conn,
+                    input_shifts=input_shifts,
+                )
     else:
         cells = row_or_cells
 

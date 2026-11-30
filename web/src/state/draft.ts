@@ -24,6 +24,7 @@ interface Snapshot {
 
 export interface Draft {
   readonly saved: Snapshot;
+  readonly baseAssignments: readonly Assignment[];
   readonly cells: Cells;
   readonly oncall: Record<string, OncallEntry[]>;
   readonly lockKeys: ReadonlySet<string>;
@@ -100,9 +101,11 @@ function make(
   dates: readonly string[],
   past: readonly Snapshot[],
   future: readonly Snapshot[],
+  baseAssignments: readonly Assignment[],
 ): Draft {
   return {
     saved,
+    baseAssignments,
     cells: current.cells,
     oncall: current.oncall,
     lockKeys: current.locks,
@@ -130,7 +133,7 @@ export function load(
   const oncall: Record<string, OncallEntry[]> = {};
   if (assignments) {
     for (const item of assignments) {
-      if (item.slot === "primary") continue;
+      if (item.is_external_support || item.slot === "primary") continue;
       const k = key(item.staff, item.date);
       const list = oncall[k] ?? [];
       list.push({
@@ -146,7 +149,7 @@ export function load(
     }
   }
   const snap: Snapshot = { cells, oncall, locks: new Set(locks.map((l) => key(l.staff, l.date))) };
-  return make(snap, snap, dates, [], []);
+  return make(snap, snap, dates, [], [], assignments ? [...assignments] : []);
 }
 
 function current(d: Draft): Snapshot {
@@ -164,7 +167,7 @@ export function setCell(d: Draft, staff: string, index: number, value: string): 
   const next = [...row];
   next[index] = value;
   const snap: Snapshot = { cells: { ...d.cells, [staff]: next }, oncall: d.oncall, locks: d.lockKeys };
-  return make(d.saved, snap, d.dates, [...d.past, current(d)], []);
+  return make(d.saved, snap, d.dates, [...d.past, current(d)], [], d.baseAssignments);
 }
 
 export interface BatchApplyOutcome {
@@ -239,7 +242,7 @@ export function applyBatchCells(
   }
   const snap: Snapshot = { cells: nextCells, oncall: d.oncall, locks: d.lockKeys };
   return {
-    draft: make(d.saved, snap, d.dates, [...d.past, current(d)], []),
+    draft: make(d.saved, snap, d.dates, [...d.past, current(d)], [], d.baseAssignments),
     applied,
     skippedLocked,
     skippedFilled,
@@ -275,7 +278,7 @@ export function setCellOncall(
   if (nextList.length > 0) nextOncall[k] = nextList;
   else delete nextOncall[k];
   const snap: Snapshot = { cells: d.cells, oncall: nextOncall, locks: d.lockKeys };
-  return make(d.saved, snap, d.dates, [...d.past, current(d)], []);
+  return make(d.saved, snap, d.dates, [...d.past, current(d)], [], d.baseAssignments);
 }
 
 export function toggleLock(d: Draft, staff: string, index: number): Draft {
@@ -285,29 +288,74 @@ export function toggleLock(d: Draft, staff: string, index: number): Draft {
   const k = key(staff, date);
   if (locks.has(k)) locks.delete(k);
   else locks.add(k);
-  return make(d.saved, { cells: d.cells, oncall: d.oncall, locks }, d.dates, [...d.past, current(d)], []);
+  return make(
+    d.saved,
+    { cells: d.cells, oncall: d.oncall, locks },
+    d.dates,
+    [...d.past, current(d)],
+    [],
+    d.baseAssignments,
+  );
 }
 
 export const canUndo = (d: Draft) => d.past.length > 0;
 export const canRedo = (d: Draft) => d.future.length > 0;
 
-/** S26 (1B) AC-03: prevent legacy cells-only saves against multi-assignment versions. */
+function requiresFullAssignments(item: Assignment, wardId?: string): boolean {
+  if (item.slot !== "primary") return true;
+  if (item.is_external_support) return true;
+  if (item.night_status === "unknown") return true;
+  const scope = item.service_scope;
+  if (scope) {
+    if (scope.level !== "ward") return true;
+    if (wardId && scope.id && scope.id !== wardId) return true;
+  }
+  return false;
+}
+
+function toAssignmentInput(item: Assignment): AssignmentInputPayload {
+  const out: AssignmentInputPayload = {
+    assignment_id: item.assignment_id,
+    staff: item.staff,
+    date: item.date,
+    slot: item.slot,
+    shift_code: item.shift_code,
+    service_scope: item.service_scope,
+    segments: item.segments,
+    paid_minutes: item.paid_minutes,
+    source: item.source,
+  };
+  if (item.staff_id !== undefined && item.staff_id !== null) out.staff_id = item.staff_id;
+  if (item.shift_version !== undefined && item.shift_version !== null) out.shift_version = item.shift_version;
+  if (item.is_night !== undefined && item.is_night !== null) out.is_night = item.is_night;
+  if (item.night_status !== undefined && item.night_status !== null) out.night_status = item.night_status;
+  if (item.is_external_support) out.is_external_support = true;
+  if (item.home_ward_id !== undefined && item.home_ward_id !== null) out.home_ward_id = item.home_ward_id;
+  return out;
+}
+
+/** S26 (1B) AC-03 & R6-A P1-1: prevent legacy cells-only saves when rich assignment metadata exists. */
 export function canLegacySave(
-  roster: { has_multi_assignments?: boolean } | null | undefined,
+  roster: { has_multi_assignments?: boolean; assignments?: readonly Assignment[] } | null | undefined,
+  wardId?: string,
 ): boolean {
-  return !!roster && !roster.has_multi_assignments;
+  if (!roster || roster.has_multi_assignments) return false;
+  if (roster.assignments && roster.assignments.some((a) => requiresFullAssignments(a, wardId))) {
+    return false;
+  }
+  return true;
 }
 
 export function undo(d: Draft): Draft {
   const prev = d.past[d.past.length - 1];
   if (!prev) return d;
-  return make(d.saved, prev, d.dates, d.past.slice(0, -1), [current(d), ...d.future]);
+  return make(d.saved, prev, d.dates, d.past.slice(0, -1), [current(d), ...d.future], d.baseAssignments);
 }
 
 export function redo(d: Draft): Draft {
   const [next, ...rest] = d.future;
   if (!next) return d;
-  return make(d.saved, next, d.dates, [...d.past, current(d)], rest);
+  return make(d.saved, next, d.dates, [...d.past, current(d)], rest, d.baseAssignments);
 }
 
 export interface CellChange {
@@ -336,52 +384,94 @@ export function changedCells(d: Draft): CellChange[] {
 
 /**
  * Build the request payload for `/rosters/validate`, `/rosters/cell-candidates`, and `POST /rosters`.
- * Preserves legacy cells-only payload when no non-primary assignments exist.
+ * Preserves legacy cells-only payload ONLY when no oncall, cross-ward support, or unknown-night
+ * metadata exists; otherwise emits full assignments preserving untouched cells & external supporters.
  */
 export function buildRosterPayload(
   d: Draft,
   roster: Pick<RosterVersion, "assignments" | "has_multi_assignments"> | null | undefined,
   wardId: string,
 ): { cells: Cells; assignments?: AssignmentInputPayload[] } {
-  if (!d.hasMultiAssignments && !roster?.has_multi_assignments) {
+  const sourceAssignments = d.baseAssignments.length > 0 ? d.baseAssignments : (roster?.assignments ?? []);
+  const needsFullAssignments =
+    d.hasMultiAssignments ||
+    Boolean(roster?.has_multi_assignments) ||
+    sourceAssignments.some((a) => requiresFullAssignments(a, wardId));
+  if (!needsFullAssignments) {
     return { cells: d.cells };
   }
-  const primaryIdByKey = new Map<string, string>();
-  for (const item of roster?.assignments ?? []) {
-    if (item.slot === "primary" && item.assignment_id) {
-      primaryIdByKey.set(key(item.staff, item.date), item.assignment_id);
+
+  const origPrimaryByKey = new Map<string, Assignment>();
+  const origOncallByKey = new Map<string, Assignment>();
+  const externalSupportRows: Assignment[] = [];
+  for (const item of sourceAssignments) {
+    if (item.is_external_support) {
+      externalSupportRows.push(item);
+      continue;
+    }
+    if (item.slot === "primary") {
+      const ck = key(item.staff, item.date);
+      if (!origPrimaryByKey.has(ck)) origPrimaryByKey.set(ck, item);
+    } else {
+      const ok = `${item.staff}|${item.date}|${item.slot}|${item.shift_code}`;
+      if (!origOncallByKey.has(ok)) origOncallByKey.set(ok, item);
     }
   }
+
   const defaultScope: ServiceScope = { level: "ward", id: wardId };
   const assignments: AssignmentInputPayload[] = [];
   for (const staff of Object.keys(d.cells).sort()) {
     const row = d.cells[staff] ?? [];
+    const savedRow = d.saved.cells[staff];
     for (let index = 0; index < d.dates.length; index += 1) {
       const date = d.dates[index]!;
       const code = row[index] ?? "";
+      const savedCode = savedRow?.[index] ?? "";
       const cellKey = key(staff, date);
       if (code) {
-        const existingId = primaryIdByKey.get(cellKey);
-        assignments.push({
-          ...(existingId ? { assignment_id: existingId } : {}),
-          staff,
-          date,
-          slot: "primary",
-          shift_code: code,
-          service_scope: defaultScope,
-        });
+        const orig = origPrimaryByKey.get(cellKey);
+        if (orig && code === savedCode && orig.shift_code === code) {
+          // Untouched local cell: preserve original assignment verbatim (including float-out scope,
+          // frozen segments, is_night / night_status, staff_id, source).
+          assignments.push(toAssignmentInput(orig));
+        } else {
+          // Edited local cell: send fresh shift_code and clear stale frozen metadata so server
+          // resolves current template metadata cleanly.
+          assignments.push({
+            ...(orig?.assignment_id ? { assignment_id: orig.assignment_id } : {}),
+            ...(orig?.staff_id ? { staff_id: orig.staff_id } : {}),
+            staff,
+            date,
+            slot: "primary",
+            shift_code: code,
+            service_scope: defaultScope,
+          });
+        }
       }
       for (const oc of d.oncall[cellKey] ?? []) {
-        assignments.push({
-          ...(oc.assignment_id ? { assignment_id: oc.assignment_id } : {}),
-          staff,
-          date,
-          slot: oc.slot,
-          shift_code: oc.shift_code,
-          service_scope: oc.service_scope ?? defaultScope,
-        });
+        const origOc = origOncallByKey.get(`${staff}|${date}|${oc.slot}|${oc.shift_code}`);
+        const scopeUnchanged =
+          origOc &&
+          (!oc.service_scope ||
+            (oc.service_scope.level === origOc.service_scope.level &&
+              oc.service_scope.id === origOc.service_scope.id));
+        if (origOc && scopeUnchanged) {
+          assignments.push(toAssignmentInput(origOc));
+        } else {
+          assignments.push({
+            ...(oc.assignment_id ? { assignment_id: oc.assignment_id } : {}),
+            staff,
+            date,
+            slot: oc.slot,
+            shift_code: oc.shift_code,
+            service_scope: oc.service_scope ?? defaultScope,
+          });
+        }
       }
     }
+  }
+  for (const ext of externalSupportRows) {
+    assignments.push(toAssignmentInput(ext));
   }
   return { cells: d.cells, assignments };
 }

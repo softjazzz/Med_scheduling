@@ -1628,3 +1628,102 @@ def my_hours_comp_summary(
         "comp_balance_days": float(minutes_to_days(bal_min, std_day)),
         "comp_ledger": safe_ledger,
     }
+
+
+def reconcile_manual_actual_attendance_attribution(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    work_date_attributed: bool,
+    actor_user_id: uuid.UUID,
+    reason: str = "",
+) -> dict[str, Any]:
+    """Auditably reconcile `work_hour_entry.work_date_attributed` for a flagged legacy manual
+    cross-midnight `actual_attendance` row (R6-B P2-1).
+
+    Never mutates settled months: acquires the ward+month advisory lock, verifies the settlement
+    month is not settled, updates `work_date_attributed`, and records an immutable `audit_event`
+    (`work_hour_entry.reconcile_attribution`) so `upgrade_preflight` clears the reconciliation
+    warning permanently (including across future `VACUUM FREEZE`).
+    """
+    row = conn.execute(
+        """
+        SELECT id, ward_id, staff_id, staff_ward_id, work_date, settlement_month,
+               source_kind, is_cross_midnight, is_superseded, work_date_attributed,
+               idempotency_key, shift_code
+          FROM work_hour_entry
+         WHERE tenant_id = %s
+           AND staff_ward_id = %s
+           AND id = %s
+        """,
+        (tenant_id, ward_id, entry_id),
+    ).fetchone()
+    if row is None:
+        raise ApiError(404, "HOURS_PAYROLL_NOT_FOUND", "未找到待核对的工时记录")
+    if (
+        str(row["source_kind"]) != "actual_attendance"
+        or not bool(row["is_cross_midnight"])
+        or bool(row["is_superseded"])
+    ):
+        raise ApiError(
+            422,
+            "VALIDATION_FAILED",
+            "仅支持对未替代的跨零点实际考勤记录进行归属日核对",
+        )
+
+    s_month = str(row["settlement_month"]).strip()
+    lock_ward_settlement_month(conn, tenant_id, ward_id, s_month)
+    if is_month_settled(conn, tenant_id, ward_id, s_month):
+        raise ApiError(409, "MONTH_ALREADY_SETTLED", f"{s_month} 已月结冻结，禁止直接改写工时记录")
+
+    prev_val = bool(row["work_date_attributed"])
+    updated = conn.execute(
+        """
+        UPDATE work_hour_entry
+           SET work_date_attributed = %s
+         WHERE id = %s
+           AND tenant_id = %s
+        RETURNING id, work_date, settlement_month, work_date_attributed
+        """,
+        (work_date_attributed, entry_id, tenant_id),
+    ).fetchone()
+    assert updated is not None
+
+    conn.execute(
+        """
+        INSERT INTO audit_event
+            (id, tenant_id, ward_id, actor_user_id, action, target_type, target_id,
+             detail, trace_id)
+        VALUES (%s, %s, NULL, %s, 'work_hour_entry.reconcile_attribution',
+                'work_hour_entry', %s, %s, %s)
+        """,
+        (
+            uuid7(),
+            tenant_id,
+            actor_user_id,
+            str(entry_id),
+            Jsonb(
+                {
+                    "ward_id": str(ward_id),
+                    "work_date": row["work_date"].isoformat(),
+                    "settlement_month": s_month,
+                    "shift_code": row["shift_code"],
+                    "previous_work_date_attributed": prev_val,
+                    "work_date_attributed": bool(updated["work_date_attributed"]),
+                    "reason": reason.strip(),
+                }
+            ),
+            f"reconcile:{entry_id}",
+        ),
+    )
+
+    return {
+        "entry_id": str(updated["id"]),
+        "ward_id": str(ward_id),
+        "work_date": updated["work_date"].isoformat(),
+        "settlement_month": s_month,
+        "previous_work_date_attributed": prev_val,
+        "work_date_attributed": bool(updated["work_date_attributed"]),
+    }

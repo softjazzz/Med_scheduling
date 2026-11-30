@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0029", version == [{"version_num": "0029"}])
+        self.check("upgraded_to_0030", version == [{"version_num": "0030"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0029"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0030"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -437,6 +437,20 @@ class Rehearsal:
         maintained = self.root / "after-maintenance.dump"
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
+
+        db = "rehearsal_down_0030"
+        self.restore(maintained, db)
+        down_0030_ok = (
+            self.downgrade(db, "0029")
+            and self.rows(db, "SELECT version_num FROM alembic_version")
+            == [{"version_num": "0029"}]
+            and not self.rows(
+                db,
+                "SELECT proname FROM pg_proc WHERE proname = "
+                "'incoming_support_home_ward_night_governance'",
+            )
+        )
+        self.check("downgrade_0030_to_0029_lossless", down_0030_ok)
 
         db = "rehearsal_down_0029"
         self.restore(maintained, db)

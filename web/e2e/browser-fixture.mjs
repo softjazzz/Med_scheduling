@@ -90,13 +90,25 @@ export async function runBrowserAcceptance(verify, { withWorker = false } = {}) 
     browser = await chromium.connect(browserServer.wsEndpoint());
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
+    const expectedFailures = [];
+    const expectedConsole = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => {
-      if (message.type() === "error" || (message.type() === "warning" && /antd|React/.test(message.text()))) errors.push(message.text());
+      if (message.type() === "error" || (message.type() === "warning" && /antd|React/.test(message.text()))) {
+        const text = message.text();
+        const i = expectedConsole.findIndex((needle) => text.includes(needle));
+        if (i >= 0) expectedConsole.splice(i, 1);
+        else errors.push(text);
+      }
     });
     page.on("requestfailed", (request) => errors.push(`${request.method()} ${new URL(request.url()).pathname} failed`));
     page.on("response", (response) => {
-      if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+      if (response.status() >= 400) {
+        const key = `${response.status()} ${new URL(response.url()).pathname}`;
+        const i = expectedFailures.findIndex((e) => key.startsWith(e));
+        if (i >= 0) expectedFailures.splice(i, 1);
+        else errors.push(key);
+      }
     });
     await page.goto(baseUrl);
     await page.getByPlaceholder("nst_...").fill(info.head_nurse_token);
@@ -111,6 +123,8 @@ export async function runBrowserAcceptance(verify, { withWorker = false } = {}) 
       nursingDeptToken: info.nursing_dept_token,
       deptHeadNurseToken: info.dept_head_nurse_token,
       specialistToken: info.specialist_token,
+      expectedFailures,
+      expectedConsole,
       grid: info.grid,
       multiward: info.multiward,
       fixtures: info.fixtures,
@@ -122,6 +136,9 @@ export async function runBrowserAcceptance(verify, { withWorker = false } = {}) 
       s38: info.s38,
     });
     for (const check of checks) console.log(`ok ${check}`);
+    if (expectedFailures.length || expectedConsole.length) {
+      errors.push(`Unconsumed expected failures: ${JSON.stringify({ expectedFailures, expectedConsole })}`);
+    }
     if (errors.length) throw new Error(errors.join(" | "));
     console.log(`BROWSER ACCEPTANCE PASSED (${checks.length} checks): no browser or network errors`);
   } catch (error) {

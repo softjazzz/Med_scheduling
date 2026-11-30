@@ -34,7 +34,6 @@ from nsched_api.domain.publishing import (
 )
 from nsched_api.domain.quality import quality_report
 from nsched_api.domain.rosters import (
-    assignments_from_cells,
     cells_to_roster,
     check_legacy_cells_write_lossless,
     has_non_primary_or_multi,
@@ -42,8 +41,8 @@ from nsched_api.domain.rosters import (
     is_stale,
     load_version,
     load_version_solve_input_shifts,
+    merge_cells_with_parent_assignments,
     move_head,
-    normalize_frozen_assignments,
     period_dates,
     project_primary_cells,
     resolve_assignments,
@@ -289,6 +288,17 @@ def list_versions(
         ]
 
 
+def _shift_by_code(
+    conn: Conn, ward_id: uuid.UUID, *, include_archived: bool = False
+) -> dict[str, dict[str, Any]]:
+    rows = load_shift_types(conn, ward_id, include_archived=include_archived)
+    if not include_archived:
+        return {s["code"]: s for s in rows}
+    out = {s["code"]: s for s in rows if s.get("archived_at") is not None}
+    out.update({s["code"]: s for s in rows if s.get("archived_at") is None})
+    return out
+
+
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters/{version}")
 def get_version(
     scope: ReadScope,
@@ -303,8 +313,13 @@ def get_version(
         row = load_version(conn, period_id, version)
         ward = _ward(conn, scope.ward_id)
         dates = period_dates(period["start_date"], period["end_date"])
-        shift_map = (
-            {} if row["assignments"] is not None else load_version_solve_input_shifts(conn, row)
+        input_shifts = (
+            None if row["assignments"] is not None else load_version_solve_input_shifts(conn, row)
+        )
+        shift_by_code = (
+            {}
+            if row["assignments"] is not None
+            else _shift_by_code(conn, scope.ward_id, include_archived=True)
         )
         dep_chk = (
             None
@@ -315,9 +330,9 @@ def get_version(
             row,
             dates,
             scope.ward_id,
-            shift_map,
+            shift_by_code,
             conn=conn,
-            input_shifts=shift_map if row["assignments"] is None else None,
+            input_shifts=input_shifts,
         )
     if scope.principal.is_nurse:
         summary = {
@@ -366,6 +381,17 @@ def revalidate_dependency(
                 current_version=period["roster_version"],
             )
         head = load_version(conn, period_id, body.expected_version)
+        dates = period_dates(period["start_date"], period["end_date"])
+        head_input_shifts = load_version_solve_input_shifts(conn, head)
+        shift_by_code = _shift_by_code(conn, scope.ward_id, include_archived=True)
+        head_assignments = version_assignments(
+            head,
+            dates,
+            scope.ward_id,
+            shift_by_code,
+            conn=conn,
+            input_shifts=head_input_shifts,
+        )
         snap = build(conn, scope.ward_id, period)
         input_row = store_input(
             conn,
@@ -379,7 +405,7 @@ def revalidate_dependency(
         checked = validation(
             problem,
             cells_to_roster(head["cells"], period["start_date"]),
-            assignments=head["assignments"],
+            assignments=head_assignments,
             ward_id=scope.ward_id,
             conn=conn,
             unverified_historical_nights=snap.unverified_historical_nights,
@@ -400,7 +426,7 @@ def revalidate_dependency(
             created_by=scope.principal.user_id,
             note="基于第1周最新已发布版本重新校验",
             change_authorization=head["change_authorization"],
-            assignments=head["assignments"],
+            assignments=head_assignments,
             has_multi_assignments=bool(head["has_multi_assignments"]),
             depends_on_period_id=dep.period_id if dep is not None else None,
             depends_on_version=dep.version if dep is not None else None,
@@ -505,10 +531,22 @@ def get_quality(
             ).fetchone()
             stages = result["stages"] if result else None
         roster = cells_to_roster(row["cells"], period["start_date"])
-        norm_assignments = (
-            normalize_frozen_assignments(conn, row, row["assignments"])
+        dates = period_dates(period["start_date"], period["end_date"])
+        input_shifts = (
+            None if row["assignments"] is not None else load_version_solve_input_shifts(conn, row)
+        )
+        shift_by_code = (
+            {}
             if row["assignments"] is not None
-            else None
+            else {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
+        )
+        norm_assignments = version_assignments(
+            row,
+            dates,
+            scope.ward_id,
+            shift_by_code,
+            conn=conn,
+            input_shifts=input_shifts,
         )
         return quality_report(
             problem,
@@ -643,55 +681,29 @@ def validate_cells(
             assert body.cells is not None
             _check_cells(body.cells, len(dates))
             cells = body.cells
-            if ref_row is not None and ref_row.get("assignments"):
-                base_assignments = normalize_frozen_assignments(
-                    conn, ref_row, ref_row["assignments"]
+            if ref_row is not None:
+                shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
+                ref_input_shifts = load_version_solve_input_shifts(conn, ref_row)
+                base_assignments = version_assignments(
+                    ref_row,
+                    dates,
+                    scope.ward_id,
+                    shift_by_code,
+                    conn=conn,
+                    input_shifts=ref_input_shifts,
                 )
                 if cells == ref_row["cells"]:
                     resolved = base_assignments
                 else:
-                    ward_id_str = str(scope.ward_id)
-                    preserved_external = [
-                        item for item in base_assignments if bool(item.get("is_external_support"))
-                    ]
-                    preserved_special = {
-                        (str(item["staff"]), str(item["date"]), str(item["shift_code"])): item
-                        for item in base_assignments
-                        if item.get("slot") == "primary"
-                        and not bool(item.get("is_external_support"))
-                        and (
-                            item.get("night_status") == "unknown"
-                            or (
-                                isinstance(item.get("service_scope"), dict)
-                                and (
-                                    item["service_scope"].get("level") != "ward"
-                                    or str(item["service_scope"].get("id") or "") != ward_id_str
-                                )
-                            )
-                        )
-                    }
-                    if preserved_external or preserved_special:
-                        shift_by_code = {
-                            s["code"]: s for s in load_shift_types(conn, scope.ward_id)
-                        }
-                        projected = assignments_from_cells(
-                            cells,
-                            dates,
-                            scope.ward_id,
-                            shift_by_code,
-                            parent_assignments=base_assignments,
-                            period_start=period["start_date"],
-                        )
-                        rebuilt: list[dict[str, Any]] = []
-                        for item in projected:
-                            orig_special = preserved_special.get(
-                                (str(item["staff"]), str(item["date"]), str(item["shift_code"]))
-                            )
-                            if orig_special is not None:
-                                rebuilt.append(dict(orig_special))
-                            else:
-                                rebuilt.append(item)
-                        resolved = [*rebuilt, *preserved_external]
+                    resolved = merge_cells_with_parent_assignments(
+                        cells,
+                        dates,
+                        scope.ward_id,
+                        shift_by_code,
+                        parent_assignments=base_assignments,
+                        period_start=period["start_date"],
+                        include_external_support=True,
+                    )
         snap = build(conn, scope.ward_id, period)
         problem = validated(snap, "请先修正配置")
         return validation(
@@ -728,6 +740,21 @@ def cell_candidates(
             shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
             topology = ward_topology(conn, scope.ward_id)
             ward_depts = writable_ward_departments(conn, scope.principal)
+            base_input_shifts = (
+                load_version_solve_input_shifts(conn, base_row) if base_row is not None else None
+            )
+            base_parent_assignments = (
+                version_assignments(
+                    base_row,
+                    dates,
+                    scope.ward_id,
+                    _shift_by_code(conn, scope.ward_id, include_archived=True),
+                    conn=conn,
+                    input_shifts=base_input_shifts,
+                )
+                if base_row is not None
+                else None
+            )
             resolved = resolve_assignments(
                 [a.model_dump(mode="python") for a in body.assignments],
                 ward_id=scope.ward_id,
@@ -737,8 +764,9 @@ def cell_candidates(
                 principal=scope.principal,
                 topology=topology,
                 ward_departments=ward_depts,
-                parent_assignments=base_row["assignments"] if base_row is not None else None,
+                parent_assignments=base_parent_assignments,
                 period_start=period["start_date"],
+                parent_input_shifts=base_input_shifts,
                 staff_id_by_code=staff_id_by_code,
             )
             cells = project_primary_cells(resolved, dates, sorted(staff_codes))
@@ -749,10 +777,43 @@ def cell_candidates(
         elif body.cells is not None:
             _check_cells(body.cells, len(dates))
             cells = body.cells
+            if body.base_version > 0:
+                base_row = load_version(conn, period_id, body.base_version)
+                shift_by_code = _shift_by_code(conn, scope.ward_id, include_archived=True)
+                base_input_shifts = load_version_solve_input_shifts(conn, base_row)
+                base_assignments = version_assignments(
+                    base_row,
+                    dates,
+                    scope.ward_id,
+                    shift_by_code,
+                    conn=conn,
+                    input_shifts=base_input_shifts,
+                )
+                if cells == base_row["cells"]:
+                    resolved = base_assignments
+                else:
+                    resolved = merge_cells_with_parent_assignments(
+                        cells,
+                        dates,
+                        scope.ward_id,
+                        shift_by_code,
+                        parent_assignments=base_assignments,
+                        period_start=period["start_date"],
+                        include_external_support=True,
+                    )
         elif body.base_version > 0:
             base_row = load_version(conn, period_id, body.base_version)
             cells = base_row["cells"]
-            resolved = base_row.get("assignments")
+            shift_by_code = _shift_by_code(conn, scope.ward_id, include_archived=True)
+            base_input_shifts = load_version_solve_input_shifts(conn, base_row)
+            resolved = version_assignments(
+                base_row,
+                dates,
+                scope.ward_id,
+                shift_by_code,
+                conn=conn,
+                input_shifts=base_input_shifts,
+            )
         else:
             raise ApiError(422, "ROSTER_PAYLOAD_REQUIRED", "必须提供班表格子或安排列表")
         if body.staff not in cells:
@@ -818,13 +879,30 @@ def save_manual_version(
                 ward_id=scope.ward_id,
             )
             cells = body.cells
-            assignments = assignments_from_cells(
+            ref_row = parent if parent is not None else published_row
+            ref_input_shifts = (
+                load_version_solve_input_shifts(conn, ref_row) if ref_row is not None else None
+            )
+            ref_parent_assignments = (
+                version_assignments(
+                    ref_row,
+                    dates,
+                    scope.ward_id,
+                    shift_by_code,
+                    conn=conn,
+                    input_shifts=ref_input_shifts,
+                )
+                if ref_row is not None
+                else None
+            )
+            assignments = merge_cells_with_parent_assignments(
                 cells,
                 dates,
                 scope.ward_id,
                 shift_by_code,
-                parent_assignments=parent.get("assignments") if parent else None,
+                parent_assignments=ref_parent_assignments,
                 period_start=period["start_date"],
+                staff_id_by_code=staff_id_by_code,
             )
             has_multi = False
         else:

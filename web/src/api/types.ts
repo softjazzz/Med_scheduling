@@ -441,13 +441,28 @@ export interface OncallEntry {
   service_scope?: ServiceScope;
 }
 
+export interface AssignmentSegment {
+  start: string;
+  end: string;
+  day_offset?: number;
+}
+
 export interface AssignmentInputPayload {
   assignment_id?: string;
   staff: string;
+  staff_id?: string | null;
   date: string;
   slot: AssignmentSlot;
   shift_code: string;
+  shift_version?: number | null;
   service_scope?: ServiceScope;
+  segments?: AssignmentSegment[];
+  paid_minutes?: number | null;
+  is_night?: boolean | null;
+  night_status?: "true" | "false" | "unknown" | null;
+  source?: string | null;
+  is_external_support?: boolean;
+  home_ward_id?: string | null;
 }
 
 export interface CellCandidateOption {
@@ -469,14 +484,19 @@ export interface CellCandidatesResponse {
 export interface Assignment {
   assignment_id: string;
   staff: string;
+  staff_id?: string | null;
   date: string;
   slot: AssignmentSlot;
   shift_code: string;
   shift_version: number | null;
   service_scope: ServiceScope;
-  segments: { start: string; end: string; day_offset?: number }[];
+  segments: AssignmentSegment[];
   paid_minutes: number;
+  is_night?: boolean | null;
+  night_status?: "true" | "false" | "unknown" | null;
   source: string;
+  is_external_support?: boolean;
+  home_ward_id?: string | null;
 }
 
 export interface Lock {

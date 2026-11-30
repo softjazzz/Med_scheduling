@@ -415,22 +415,25 @@ def sync_shift_template(
             visible_created = sum(1 for w in detail["created_ward_ids"] if str(w) in allowed)
             visible_updated = sum(1 for w in detail["updated_ward_ids"] if str(w) in allowed)
         else:
-            if cached_updated == 0:
+            if len(visible_ids) == 0:
+                visible_created: int | None = 0
+                visible_updated: int | None = 0
+            elif cached_updated == 0:
                 visible_created = len(visible_ids)
                 visible_updated = 0
             elif cached_created == 0:
                 visible_created = 0
                 visible_updated = len(visible_ids)
             else:
-                st_rows = conn.execute(
-                    "SELECT ward_id, version FROM shift_type "
-                    "WHERE tenant_id = %s AND template_id = %s AND ward_id = ANY(%s) "
-                    "AND archived_at IS NULL",
-                    (scope.tenant_id, template_id, [uuid.UUID(w) for w in visible_ids]),
-                ).fetchall()
-                v1_count = sum(1 for r in st_rows if int(r["version"]) == 1)
-                visible_created = min(v1_count, cached_created, len(visible_ids))
-                visible_updated = len(visible_ids) - visible_created
+                # Legacy pre-audit mixed replay lacks per-ward created/updated split after ward
+                # filtering: NEVER guess historical counts from live shift_type.version!
+                return {
+                    **cached,
+                    "synced_ward_ids": visible_ids,
+                    "created_count": None,
+                    "updated_count": None,
+                    "count_reconciliation_unavailable": True,
+                }
         return {
             **cached,
             "synced_ward_ids": visible_ids,

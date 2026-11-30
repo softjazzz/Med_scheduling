@@ -161,6 +161,206 @@ describe("draft", () => {
     expect(singlePayload).toEqual({ cells: base });
   });
 
+  it("emits full assignments for primary-only cross-ward or unknown-night drafts (P1-1)", () => {
+    const wardId = "ward-a";
+    const otherWardId = "ward-b";
+
+    // (a) Primary-only draft with outgoing float-out (service_scope.id !== wardId)
+    const floatOutAssignments = [
+      {
+        assignment_id: "a-float",
+        staff: "S001",
+        staff_id: "uuid-s1",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "A",
+        shift_version: 2,
+        service_scope: { level: "ward" as const, id: otherWardId },
+        segments: [{ start: "08:00", end: "16:00", day_offset: 0 }],
+        paid_minutes: 480,
+        is_night: false,
+        source: "joint_solve",
+      },
+      {
+        assignment_id: "a-local",
+        staff: "S002",
+        staff_id: "uuid-s2",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "休",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: wardId },
+        segments: [],
+        paid_minutes: 0,
+        is_night: false,
+        source: "joint_solve",
+      },
+    ];
+    const dFloat = load(base, [], dates, floatOutAssignments);
+    const dFloatEdited = setCell(dFloat, "S002", 0, "A");
+    const floatPayload = buildRosterPayload(
+      dFloatEdited,
+      { has_multi_assignments: false, assignments: floatOutAssignments },
+      wardId,
+    );
+    expect(floatPayload.assignments).toBeDefined();
+    // Untouched float-out cell preserves service_scope to ward-b, staff_id, segments, source verbatim
+    const keptFloat = floatPayload.assignments?.find((a) => a.staff === "S001" && a.date === "2026-12-07");
+    expect(keptFloat).toMatchObject({
+      assignment_id: "a-float",
+      staff_id: "uuid-s1",
+      shift_code: "A",
+      service_scope: { level: "ward", id: otherWardId },
+      segments: [{ start: "08:00", end: "16:00", day_offset: 0 }],
+      is_night: false,
+      source: "joint_solve",
+    });
+    // Edited cell clears stale segments/is_night/night_status and resets scope to local ward
+    const editedLocal = floatPayload.assignments?.find((a) => a.staff === "S002" && a.date === "2026-12-07");
+    expect(editedLocal).toMatchObject({
+      staff: "S002",
+      date: "2026-12-07",
+      slot: "primary",
+      shift_code: "A",
+      service_scope: { level: "ward", id: wardId },
+    });
+    expect(editedLocal?.segments).toBeUndefined();
+    expect(editedLocal?.is_night).toBeUndefined();
+    expect(editedLocal?.night_status).toBeUndefined();
+
+    // (b) Primary-only draft with night_status='unknown' emits full assignments preserving unknown
+    const unknownAssignments = [
+      {
+        assignment_id: "a-unk",
+        staff: "S001",
+        staff_id: "uuid-s1",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "A",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: wardId },
+        segments: [{ start: "16:00", end: "23:00", day_offset: 0 }],
+        paid_minutes: 420,
+        night_status: "unknown" as const,
+        source: "manual",
+      },
+    ];
+    const dUnk = setCell(load(base, [], dates, unknownAssignments), "S002", 0, "A");
+    const unkPayload = buildRosterPayload(
+      dUnk,
+      { has_multi_assignments: false, assignments: unknownAssignments },
+      wardId,
+    );
+    expect(unkPayload.assignments).toBeDefined();
+    expect(unkPayload.assignments?.find((a) => a.staff === "S001" && a.date === "2026-12-07")).toMatchObject({
+      assignment_id: "a-unk",
+      night_status: "unknown",
+    });
+  });
+
+  it("preserves both incoming external supporter and outgoing float-out across unrelated edits on multi-assignment draft (P1-1)", () => {
+    const wardId = "ward-b";
+    const homeWardId = "ward-a";
+    const targetWardId = "ward-c";
+    const serverAssignments = [
+      {
+        assignment_id: "a-float-out",
+        staff: "S001",
+        staff_id: "uuid-b1",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "A",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: targetWardId },
+        segments: [{ start: "08:00", end: "16:00", day_offset: 0 }],
+        paid_minutes: 480,
+        is_night: false,
+        source: "joint_solve",
+      },
+      {
+        assignment_id: "a-sb",
+        staff: "S001",
+        staff_id: "uuid-b1",
+        date: "2026-12-08",
+        slot: "standby" as const,
+        shift_code: "SB",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: wardId },
+        segments: [{ start: "18:00", end: "22:00", day_offset: 0 }],
+        paid_minutes: 120,
+        is_night: false,
+        source: "manual",
+      },
+      {
+        assignment_id: "a-local-s2",
+        staff: "S002",
+        staff_id: "uuid-b2",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "休",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: wardId },
+        segments: [],
+        paid_minutes: 0,
+        is_night: false,
+        source: "joint_solve",
+      },
+      {
+        assignment_id: "a-ext-in",
+        staff: "S001",
+        staff_id: "uuid-ext-a1",
+        date: "2026-12-08",
+        slot: "primary" as const,
+        shift_code: "N",
+        shift_version: 3,
+        service_scope: { level: "ward" as const, id: wardId },
+        segments: [{ start: "22:00", end: "08:00", day_offset: 0 }],
+        paid_minutes: 600,
+        is_night: true,
+        source: "joint_solve",
+        is_external_support: true,
+        home_ward_id: homeWardId,
+      },
+    ];
+
+    const d0 = load(base, [], dates, serverAssignments);
+    // Edit unrelated local cell S002 on day 0
+    const d1 = setCell(d0, "S002", 0, "A");
+    const payload = buildRosterPayload(d1, { has_multi_assignments: true, assignments: serverAssignments }, wardId);
+    expect(payload.assignments).toBeDefined();
+
+    // Outgoing float-out preserved verbatim (not reset to ward-b!)
+    const floatOut = payload.assignments?.find(
+      (a) => a.staff === "S001" && a.date === "2026-12-07" && a.slot === "primary" && !a.is_external_support,
+    );
+    expect(floatOut).toMatchObject({
+      assignment_id: "a-float-out",
+      staff_id: "uuid-b1",
+      service_scope: { level: "ward", id: targetWardId },
+      source: "joint_solve",
+    });
+
+    // Incoming external supporter preserved verbatim (even with same staff code S001!)
+    const extIn = payload.assignments?.find((a) => a.is_external_support === true);
+    expect(extIn).toMatchObject({
+      assignment_id: "a-ext-in",
+      staff: "S001",
+      staff_id: "uuid-ext-a1",
+      date: "2026-12-08",
+      slot: "primary",
+      shift_code: "N",
+      service_scope: { level: "ward", id: wardId },
+      is_night: true,
+      is_external_support: true,
+      home_ward_id: homeWardId,
+      source: "joint_solve",
+    });
+
+    // Oncall slot preserved verbatim
+    const sb = payload.assignments?.find((a) => a.slot === "standby");
+    expect(sb).toMatchObject({ assignment_id: "a-sb", shift_code: "SB" });
+  });
+
   it("maps shift tags to engine slots", () => {
     expect(shiftSlotFromTags(["standby"])).toBe("standby");
     expect(shiftSlotFromTags(["tier2"])).toBe("oncall_tier2");

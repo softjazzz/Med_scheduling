@@ -64,7 +64,7 @@ async function submitApprovePublish(page) {
 }
 
 export async function verifyS33FortnightSplitPublish(args) {
-  const { page, baseUrl, token, s33 } = args;
+  const { page, baseUrl, token, s33, expectedFailures, expectedConsole } = args;
   assert.ok(s33?.dept_head_nurse_token, "S33 requires s33 fixture from e2e_env.py");
   mkdirSync(screenshotDir, { recursive: true });
 
@@ -178,13 +178,20 @@ export async function verifyS33FortnightSplitPublish(args) {
   await page.locator('[data-workflow-badge="pending_approval"]').waitFor({ timeout: 15000 });
   check(true, "S33 AC-04: Week 2 submitted for approval prior to Week 1 revision");
 
-  // 5. Modify & republish Week 1 (swap two nurses' shifts on day 0 with explicit unlock_reason, then submit/approve/publish in UI)
+  // 5. Modify & republish Week 1 via REAL Chrome browser UI interaction (click editable cells,
+  //    swap two local nurses' shifts on day 0, click Save, fill unlock reason modal, reload, and
+  //    assert BOTH UI and server API preserve staff_id, cross-ward service_scope / external
+  //    support rows, and edited shifts cleanly — R6-A P1-1).
   await selectPeriodByText(page, "2027-04-05 至 2027-04-11");
   await page.locator('[data-workflow-badge="published"]').waitFor({ timeout: 15000 });
   const w1RosterResp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_a}/periods/${s33.ward_a_w1}/rosters/1`, {
     headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
   });
   const w1Roster = await w1RosterResp.json();
+  const wbW1BeforeResp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_b}/periods/${s33.ward_b_w1}/rosters/1`, {
+    headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
+  });
+  const wbW1Before = await wbW1BeforeResp.json();
   const day0Date = "2027-04-05";
   const baseAssignments = Array.isArray(w1Roster.assignments) ? w1Roster.assignments : [];
   const localDay0ByStaff = new Map();
@@ -193,7 +200,7 @@ export async function verifyS33FortnightSplitPublish(args) {
       a.date === day0Date &&
       (a.slot ?? "primary") === "primary" &&
       !a.is_external_support &&
-      (!a.service_ward_id || a.service_ward_id === s33.ward_a)
+      (!a.service_scope || (a.service_scope.level === "ward" && a.service_scope.id === s33.ward_a))
     ) {
       localDay0ByStaff.set(a.staff, a.shift_code);
     }
@@ -209,47 +216,90 @@ export async function verifyS33FortnightSplitPublish(args) {
   }
   assert.ok(pair, "S33: expected two local nurses with different day-0 shifts to swap cleanly");
 
-  const nextCells = structuredClone(w1Roster.cells);
-  nextCells[pair.s1][0] = pair.c2;
-  nextCells[pair.s2][0] = pair.c1;
-  const nextAssignments = baseAssignments.map((a) => {
-    if (a.date === day0Date && (a.slot ?? "primary") === "primary" && !a.is_external_support) {
-      if (a.staff === pair.s1) {
-        const { segments: _s, is_night: _n, night_status: _ns, ...rest } = a;
-        return { ...rest, shift_code: pair.c2 };
-      }
-      if (a.staff === pair.s2) {
-        const { segments: _s, is_night: _n, night_status: _ns, ...rest } = a;
-        return { ...rest, shift_code: pair.c1 };
-      }
-    }
-    return a;
-  });
-  const saveV2Resp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_a}/periods/${s33.ward_a_w1}/rosters`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${s33.dept_head_nurse_token}`,
-      "Content-Type": "application/json",
-      "Idempotency-Key": crypto.randomUUID(),
-    },
-    body: JSON.stringify({
-      expected_version: 1,
-      cells: nextCells,
-      assignments: nextAssignments,
-      locks: w1Roster.locks ?? [],
-      note: "S33 验收第 1 周改版",
-      unlock_reason: "S33 验收第 1 周改版",
-    }),
-  });
-  assert.equal(saveV2Resp.status, 201, `S33: expected 201 saving Week 1 v2, got ${saveV2Resp.status}`);
+  const crossWardBeforeA = baseAssignments
+    .filter(
+      (a) =>
+        Boolean(a.is_external_support) ||
+        (a.service_scope && (a.service_scope.level !== "ward" || a.service_scope.id !== s33.ward_a)),
+    )
+    .map((a) => ({
+      staff: a.staff,
+      staff_id: a.staff_id ?? null,
+      date: a.date,
+      slot: a.slot,
+      shift_code: a.shift_code,
+      service_scope: a.service_scope,
+      is_external_support: Boolean(a.is_external_support),
+      home_ward_id: a.home_ward_id ?? null,
+    }));
 
+  const pickCellShift = async (staffCode, dateIso, shiftCode) => {
+    const cell = page.locator(`[data-cell="${staffCode}|${dateIso}"]`);
+    await cell.waitFor({ timeout: 15000 });
+    await cell.click();
+    const editor = page.locator(".cell-editor");
+    await editor.waitFor({ timeout: 10000 });
+    await editor.locator(`.shift-option[data-shift-code="${shiftCode}"]`).click();
+    await editor.waitFor({ state: "detached", timeout: 10000 });
+  };
+
+  // Real browser click-edit on Ward A Week 1: swap pair.s1 and pair.s2 on day0Date
+  await pickCellShift(pair.s1, day0Date, pair.c2);
+  await pickCellShift(pair.s2, day0Date, pair.c1);
+  await page.locator(".status-line").getByText("当前违规 0 处").waitFor({ timeout: 15000 });
+
+  // Click Save -> server prompts 422 UNLOCK_REASON_REQUIRED -> fill unlock reason modal -> Save
+  expectedFailures?.push("422 /api/v1/wards/");
+  expectedConsole?.push("422");
+  await btn(page, "保存").first().click();
+  const unlockModal = page.locator(".ant-modal-confirm");
+  await unlockModal.waitFor({ timeout: 10000 });
+  await unlockModal.getByLabel("解锁理由").fill("S33 验收第 1 周改版");
+  await unlockModal.getByRole("button", { name: /保\s*存/ }).click();
+  await page.locator(".status-line").getByText("草案 v2").waitFor({ timeout: 15000 });
+  await page.locator(".status-line").getByText("当前违规 0 处").waitFor({ timeout: 15000 });
+
+  // Reload browser and assert BOTH UI and server API on Ward A preserved everything intact
   await page.reload();
   await selectWardByName(page, "双周一区（合成）");
   await selectPeriodByText(page, "2027-04-05 至 2027-04-11");
   await page.locator(".status-line").getByText("草案 v2").waitFor({ timeout: 15000 });
   await page.locator(".status-line").getByText("当前违规 0 处").waitFor({ timeout: 15000 });
+  const cellS1Text = await page.locator(`[data-cell="${pair.s1}|${day0Date}"]`).innerText();
+  const cellS2Text = await page.locator(`[data-cell="${pair.s2}|${day0Date}"]`).innerText();
+  check(
+    cellS1Text.includes(pair.c2) && cellS2Text.includes(pair.c1),
+    `R6-A P1-1: Ward A browser UI click-edit-save-reload persisted swapped shifts (${pair.s1}->${pair.c2}, ${pair.s2}->${pair.c1})`,
+  );
+
+  const w1V2Resp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_a}/periods/${s33.ward_a_w1}/rosters/2`, {
+    headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
+  });
+  assert.equal(w1V2Resp.status, 200, "S33: expected 200 loading Ward A Week 1 v2");
+  const w1V2 = await w1V2Resp.json();
+  const crossWardAfterA = (w1V2.assignments ?? [])
+    .filter(
+      (a) =>
+        Boolean(a.is_external_support) ||
+        (a.service_scope && (a.service_scope.level !== "ward" || a.service_scope.id !== s33.ward_a)),
+    )
+    .map((a) => ({
+      staff: a.staff,
+      staff_id: a.staff_id ?? null,
+      date: a.date,
+      slot: a.slot,
+      shift_code: a.shift_code,
+      service_scope: a.service_scope,
+      is_external_support: Boolean(a.is_external_support),
+      home_ward_id: a.home_ward_id ?? null,
+    }));
+  assert.deepEqual(crossWardAfterA, crossWardBeforeA, "R6-A P1-1: Ward A cross-ward assignments must stay 100% intact after UI save");
+  assert.equal(w1V2.cells[pair.s1][0], pair.c2);
+  assert.equal(w1V2.cells[pair.s2][0], pair.c1);
+  check(true, "R6-A P1-1: Ward A server API confirmed staff_id, service_scope & edited shifts intact");
+
   await submitApprovePublish(page);
-  check(true, "S33 AC-04: Week 1 unlocked, revised to v2, approved, and republished");
+  check(true, "S33 AC-04: Week 1 unlocked via UI, revised to v2, approved, and republished");
 
   // 6. Switch to Week 2: verify stale banner + ApprovalPanel Chinese invalidated reason + desktop & mobile screenshots
   await selectPeriodByText(page, "2027-04-12 至 2027-04-18");
@@ -304,10 +354,94 @@ export async function verifyS33FortnightSplitPublish(args) {
   await page.locator(".grid-cell").first().waitFor({ timeout: 15000 });
   check(true, "S33 AC-05/AC-08: nurse can view published Week 2 after release");
 
-  // 8. Mobile 390x844 SmartSolveDrawer fortnight mode zero horizontal overflow
+  // 8. Also perform real Chrome browser click-edit-save-reload on Ward B Week 1 (asserting
+  //    incoming external support rows & staff identities survive UI edit on BOTH wards!), then
+  //    run mobile 390x844 SmartSolveDrawer fortnight mode zero horizontal overflow check.
   await signInWithToken(page, baseUrl, s33.dept_head_nurse_token);
   await selectWardByName(page, "双周二区（合成）");
   await selectPeriodByText(page, "2027-04-05 至 2027-04-11");
+  await page.locator(".status-line").getByText("当前违规 0 处").waitFor({ timeout: 15000 });
+
+  const wbBaseAssigns = Array.isArray(wbW1Before.assignments) ? wbW1Before.assignments : [];
+  const wbLocalDay0 = new Map();
+  for (const a of wbBaseAssigns) {
+    if (
+      a.date === day0Date &&
+      (a.slot ?? "primary") === "primary" &&
+      !a.is_external_support &&
+      (!a.service_scope || (a.service_scope.level === "ward" && a.service_scope.id === s33.ward_b))
+    ) {
+      wbLocalDay0.set(a.staff, a.shift_code);
+    }
+  }
+  const wbStaffCodes = [...wbLocalDay0.keys()].sort();
+  let wbPair = null;
+  for (let i = 0; i < wbStaffCodes.length && !wbPair; i += 1) {
+    for (let j = i + 1; j < wbStaffCodes.length && !wbPair; j += 1) {
+      const c1 = wbLocalDay0.get(wbStaffCodes[i]);
+      const c2 = wbLocalDay0.get(wbStaffCodes[j]);
+      if (c1 !== c2) wbPair = { s1: wbStaffCodes[i], c1, s2: wbStaffCodes[j], c2 };
+    }
+  }
+  assert.ok(wbPair, "S33: expected two Ward B local nurses with different day-0 shifts to swap");
+  const crossWardBeforeB = wbBaseAssigns
+    .filter(
+      (a) =>
+        Boolean(a.is_external_support) ||
+        (a.service_scope && (a.service_scope.level !== "ward" || a.service_scope.id !== s33.ward_b)),
+    )
+    .map((a) => ({
+      staff: a.staff,
+      staff_id: a.staff_id ?? null,
+      date: a.date,
+      slot: a.slot,
+      shift_code: a.shift_code,
+      service_scope: a.service_scope,
+      is_external_support: Boolean(a.is_external_support),
+      home_ward_id: a.home_ward_id ?? null,
+    }));
+
+  await pickCellShift(wbPair.s1, day0Date, wbPair.c2);
+  await pickCellShift(wbPair.s2, day0Date, wbPair.c1);
+  await page.locator(".status-line").getByText("当前违规 0 处").waitFor({ timeout: 15000 });
+  await btn(page, "保存").first().click();
+  await page.locator(".status-line").getByText("草案 v2").waitFor({ timeout: 15000 });
+  await page.reload();
+  await selectWardByName(page, "双周二区（合成）");
+  await selectPeriodByText(page, "2027-04-05 至 2027-04-11");
+  await page.locator(".status-line").getByText("草案 v2").waitFor({ timeout: 15000 });
+  const wbCellS1Text = await page.locator(`[data-cell="${wbPair.s1}|${day0Date}"]`).innerText();
+  const wbCellS2Text = await page.locator(`[data-cell="${wbPair.s2}|${day0Date}"]`).innerText();
+  check(
+    wbCellS1Text.includes(wbPair.c2) && wbCellS2Text.includes(wbPair.c1),
+    `R6-A P1-1: Ward B browser UI click-edit-save-reload persisted swapped shifts (${wbPair.s1}->${wbPair.c2}, ${wbPair.s2}->${wbPair.c1})`,
+  );
+  const wbV2Resp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_b}/periods/${s33.ward_b_w1}/rosters/2`, {
+    headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
+  });
+  assert.equal(wbV2Resp.status, 200, "S33: expected 200 loading Ward B Week 1 v2");
+  const wbV2 = await wbV2Resp.json();
+  const crossWardAfterB = (wbV2.assignments ?? [])
+    .filter(
+      (a) =>
+        Boolean(a.is_external_support) ||
+        (a.service_scope && (a.service_scope.level !== "ward" || a.service_scope.id !== s33.ward_b)),
+    )
+    .map((a) => ({
+      staff: a.staff,
+      staff_id: a.staff_id ?? null,
+      date: a.date,
+      slot: a.slot,
+      shift_code: a.shift_code,
+      service_scope: a.service_scope,
+      is_external_support: Boolean(a.is_external_support),
+      home_ward_id: a.home_ward_id ?? null,
+    }));
+  assert.deepEqual(crossWardAfterB, crossWardBeforeB, "R6-A P1-1: Ward B external support rows & staff_id must stay 100% intact after UI save");
+  assert.equal(wbV2.cells[wbPair.s1][0], wbPair.c2);
+  assert.equal(wbV2.cells[wbPair.s2][0], wbPair.c1);
+  check(true, "R6-A P1-1: Ward B server API confirmed external support rows, staff_id & edited shifts intact");
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(200);
   await page.locator('[data-testid="smart-solve-trigger"]').click();

@@ -1215,7 +1215,7 @@ def test_r4b_p2_2_monthly_export_content_disposition_reflects_live_publish_state
         f"/wards/{wa}/periods/{pid}/rosters",
         {
             "expected_version": 0,
-            "cells": {"SA1": ["A", "A", "A", "A", "A", "OFF", "OFF"]},
+            "cells": {"SA1": ["A", "A", "A", "A", "A", OFF["code"], OFF["code"]]},
             "note": "draft",
         },
     )

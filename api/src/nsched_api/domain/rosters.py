@@ -311,14 +311,12 @@ def assignments_from_cells(
                 aid = f"legacy:{staff}:{day_iso}:primary"
             else:
                 aid = str(uuid7())
-            in_segs = _normalize_segments(in_shift.get("segments")) if in_shift else []
-            segs = (
-                in_segs
-                if in_segs
-                else (
-                    _normalize_segments(effective_shift_segments(shift, dates[i])) if shift else []
-                )
-            )
+            if in_shift is not None:
+                segs = _normalize_segments(in_shift.get("segments"))
+            elif shift is not None:
+                segs = _normalize_segments(effective_shift_segments(shift, dates[i]))
+            else:
+                segs = []
             if in_shift is not None and in_shift.get("paid_minutes") is not None:
                 paid_min = int(in_shift["paid_minutes"])
             elif shift is not None:
@@ -423,6 +421,73 @@ def version_assignments(
     )
 
 
+def merge_cells_with_parent_assignments(
+    cells: Mapping[str, list[str]],
+    dates: list[date],
+    ward_id: uuid.UUID,
+    shift_by_code: Mapping[str, Mapping[str, Any]],
+    *,
+    parent_assignments: Sequence[Mapping[str, Any]] | None,
+    source: str = "manual",
+    period_start: date | None = None,
+    include_external_support: bool = False,
+    staff_id_by_code: Mapping[str, uuid.UUID | str] | None = None,
+) -> list[Assignment]:
+    """Build primary assignments from ``cells`` while preserving frozen metadata of untouched
+    parent cells verbatim (R6-A P0-2)."""
+    projected = assignments_from_cells(
+        cells,
+        dates,
+        ward_id,
+        shift_by_code,
+        source=source,
+        parent_assignments=parent_assignments,
+        period_start=period_start,
+    )
+    if not parent_assignments:
+        if staff_id_by_code:
+            for item in projected:
+                sid = staff_id_by_code.get(str(item["staff"]))
+                if sid is not None:
+                    item["staff_id"] = str(sid)
+        return projected
+
+    parent_primary: dict[tuple[str, str, str], Mapping[str, Any]] = {}
+    external_items: list[Assignment] = []
+    for pitem in parent_assignments:
+        if bool(pitem.get("is_external_support")):
+            if include_external_support:
+                external_items.append(dict(pitem))
+            continue
+        if pitem.get("slot") != "primary":
+            continue
+        key = (str(pitem["staff"]), str(pitem["date"]), str(pitem["shift_code"]))
+        if key not in parent_primary:
+            parent_primary[key] = pitem
+
+    merged: list[Assignment] = []
+    for item in projected:
+        key = (str(item["staff"]), str(item["date"]), str(item["shift_code"]))
+        orig = parent_primary.get(key)
+        if orig is not None:
+            cloned = dict(orig)
+            if staff_id_by_code and "staff_id" not in cloned:
+                sid = staff_id_by_code.get(str(cloned["staff"]))
+                if sid is not None:
+                    cloned["staff_id"] = str(sid)
+            merged.append(cloned)
+        else:
+            if staff_id_by_code and "staff_id" not in item:
+                sid = staff_id_by_code.get(str(item["staff"]))
+                if sid is not None:
+                    item["staff_id"] = str(sid)
+            merged.append(item)
+    if external_items:
+        merged.extend(external_items)
+        merged.sort(key=_assignment_sort_key)
+    return merged
+
+
 def resolve_assignments(
     raw_assignments: Sequence[Mapping[str, Any]],
     *,
@@ -461,8 +526,15 @@ def resolve_assignments(
         p_scope_id = (
             str(p_scope.get("id") or str(ward_id)) if isinstance(p_scope, Mapping) else str(ward_id)
         )
+        live_shift = shift_by_code.get(p_code)
+        live_is_night = bool(
+            live_shift and (live_shift.get("is_night") or "night" in (live_shift.get("tags") or ()))
+        )
+        frozen_night_downgraded = pitem.get("is_night") is True and not live_is_night
         if not pitem.get("is_external_support") and (
-            preserve_unchanged_parent or pitem.get("night_status") == "unknown"
+            preserve_unchanged_parent
+            or pitem.get("night_status") == "unknown"
+            or frozen_night_downgraded
         ):
             unchanged_parent_map[(p_staff, p_date, p_slot, p_code, p_scope_level, p_scope_id)] = (
                 pitem
@@ -679,9 +751,7 @@ def resolve_assignments(
                     str(scope_out.get("id") or str(ward_id)),
                 )
             )
-            if cand_parent is not None and (
-                preserve_unchanged_parent or cand_parent.get("night_status") == "unknown"
-            ):
+            if cand_parent is not None:
                 preserved_parent_item = cand_parent
 
         shift = shift_by_code.get(code)

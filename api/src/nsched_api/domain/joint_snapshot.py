@@ -1173,6 +1173,37 @@ def _assemble_joint_problem(
                     ext_entry["source_period_id"] = source_pid
                 combined_external_nights.append(ext_entry)
 
+        def _resolve_joint_ext_night_code(
+            ext_item: Mapping[str, Any],
+            jid_val: str,
+            n_codes_list: Sequence[str],
+        ) -> str:
+            ext_sc = str(ext_item.get("shift_code") or "")
+            n_set = set(n_codes_list)
+            raw_src_wid = ext_item.get("source_ward_id")
+            if raw_src_wid and ext_sc:
+                try:
+                    src_uuid = uuid.UUID(str(raw_src_wid))
+                except ValueError:
+                    src_uuid = None
+                if src_uuid is not None:
+                    for ecode, _bdates, meta in ward_code_variants.get((src_uuid, ext_sc), ()):
+                        if ecode in n_set or bool(meta.get("is_night")):
+                            return ecode
+            ori_info = staff_origin.get(jid_val)
+            if ori_info is not None and ext_sc:
+                home_wid_u = ori_info[0]
+                for ecode, _bdates, meta in ward_code_variants.get((home_wid_u, ext_sc), ()):
+                    if ecode in n_set or bool(meta.get("is_night")):
+                        return ecode
+            if ext_sc:
+                if ext_sc in n_set:
+                    return ext_sc
+                for ecode in n_codes_list:
+                    if str((shift_catalog.get(ecode) or {}).get("orig_code") or "") == ext_sc:
+                        return ecode
+            return n_codes_list[0]
+
         hist_first = start_date - timedelta(days=MAX_HISTORY_DAYS)
         for ext_item in combined_external_nights:
             if str(ext_item.get("slot") or "primary") != "primary":
@@ -1187,6 +1218,7 @@ def _assemble_joint_problem(
             n_codes = staff_night_ecodes_by_jid.get(jid)
             if not n_codes:
                 continue
+            resolved_night = _resolve_joint_ext_night_code(ext_item, jid, n_codes)
             tkey = (jid, str(ext_item["date"]))
             existing_idx = combined_tail_index.get(tkey)
             if existing_idx is not None:
@@ -1195,12 +1227,13 @@ def _assemble_joint_problem(
                     (shift_catalog.get(existing_sc) or {}).get("is_night")
                 ):
                     continue
-                # R5-A P0-2: Home ward's published rest/day cell (e.g. OFF) MUST NOT mask an
-                # authoritative external-support night on the same (staff, day) for T07!
+                # R5-A P0-2 / R6-A P1-6: Home ward's published rest/day cell (e.g. OFF) MUST NOT
+                # mask an authoritative external-support night on the same (staff, day) for
+                # T07/T05; preserve the exact joint shift code instead of a sorted representative.
                 combined_tail[existing_idx] = {
                     "staff_id": jid,
                     "date": str(ext_item["date"]),
-                    "shift_code": n_codes[0],
+                    "shift_code": resolved_night,
                 }
                 continue
             combined_tail_index[tkey] = len(combined_tail)
@@ -1208,7 +1241,7 @@ def _assemble_joint_problem(
                 {
                     "staff_id": jid,
                     "date": str(ext_item["date"]),
-                    "shift_code": n_codes[0],
+                    "shift_code": resolved_night,
                 }
             )
 

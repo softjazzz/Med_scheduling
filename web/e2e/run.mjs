@@ -1085,6 +1085,8 @@ async function main() {
       wardId: info.ward,
       token: info.head_nurse_token,
       nurseToken: info.nurse_token,
+      expectedFailures,
+      expectedConsole,
       s33: info.s33,
     })) {
       check(true, description);

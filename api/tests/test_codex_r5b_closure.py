@@ -1309,8 +1309,8 @@ def test_r5b_p1_5_0027_zero_amount_ext_deltas_compensated_pending_and_settled_an
         assert rep_before["reconciliation_counts"]["legacy_0027_zero_amount_ext_deltas"] == 2
         assert "RECONCILE_0027_ZERO_AMOUNT_EXT_DELTAS" in rep_before["reconciliation_warnings"]
 
-        # Upgrade 0027 -> 0029
-        migrate.upgrade(owner_url, "0029")
+        # Upgrade 0027 -> head (through 0029..0030)
+        migrate.upgrade(owner_url, "head")
 
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
             # (a) Pending delta repaired in-place to +8000
@@ -1471,7 +1471,7 @@ def test_r5b_p1_6_0022_two_distinct_nights_and_same_night_dedup_on_0029(
             )
             ha_tok = admin.issue_token(conn, ha)
 
-        migrate.upgrade(owner_url, "0029")
+        migrate.upgrade(owner_url, "head")
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
             flags = dict(
                 conn.execute(
@@ -1720,8 +1720,8 @@ def test_r5b_fix3_staged_0022_via_0026_or_0027_to_0029_preflight_warns(
             in (rep_before["reconciliation_warnings"])
         ), rep_before
 
-        # Stage 2: upgrade mid_rev -> 0029
-        migrate.upgrade(owner_url, "0029")
+        # Stage 2: upgrade mid_rev -> head (through 0029..0030)
+        migrate.upgrade(owner_url, "head")
 
         # Insert a native 0029 row matching w-1 to verify it does NOT create a false positive!
         with psycopg.connect(owner_dsn, autocommit=True) as conn:

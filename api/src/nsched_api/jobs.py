@@ -539,7 +539,11 @@ def write_result(
         dates = period_dates(period["start_date"], period["end_date"])
         ward_shifts = load_shift_types(conn, ward_id)
         shift_by_code = {s["code"]: s for s in ward_shifts}
-        seasonal_alias_to_orig = seasonal_maps(problem)[1]
+        seasonal_alias_to_orig = {
+            k: v
+            for k, v in seasonal_maps(problem, allow_legacy=False)[1].items()
+            if k not in shift_by_code
+        }
         cleaned_roster = {
             k: ("" if v == ONCALL_ONLY_CODE else seasonal_alias_to_orig.get(v, v))
             for k, v in result.roster.items()

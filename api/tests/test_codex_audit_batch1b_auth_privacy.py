@@ -801,6 +801,7 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
         "effective_ward_restriction_windows(p_ward_id uuid, p_start date, p_end date)",
         "external_support_staff_profiles(p_target_ward_id uuid)",
         "float_out_target_ward_night_governance(p_home_ward_id uuid, p_target_ward_id uuid)",
+        "incoming_support_home_ward_night_governance(p_support_ward_id uuid, p_home_ward_id uuid)",
         "promote_specialist_role(p_target_user_id uuid)",
         "published_external_night_assignments(p_ward_id uuid, p_range_start date, "
         "p_range_end date)",
@@ -817,7 +818,7 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
         "p_new_ward_id uuid, p_new_staff_id uuid)",
     }
     expected_all_secdef = expected_trigger_secdef | expected_callable_secdef
-    assert len(expected_all_secdef) == 24
+    assert len(expected_all_secdef) == 25
     actual_sigs = {f"{proname}({identity_args})" for proname, identity_args, *_ in secdef_rows}
     assert actual_sigs == expected_all_secdef, (
         f"Unexpected SECURITY DEFINER set diff: "
@@ -1047,6 +1048,98 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
                 app_conn.execute(
                     "SELECT * FROM float_out_target_ward_night_governance(%s, %s)",
                     (wa, wa2),
+                ).fetchall()
+                == []
+            )
+
+        # 2g. incoming_support_home_ward_night_governance: fail-closed under empty/nurse/
+        #     ungranted/unauthorized/revoked support grant
+        owner.execute(
+            "INSERT INTO rule_governance_switch "
+            "(id, tenant_id, scope_level, scope_id, night_interval_hours, monthly_night_max, "
+            "consecutive_night_max, updated_by) "
+            "VALUES (%s, %s, 'ward', %s, 72, 1, 1, %s)",
+            (uuid.uuid4(), t, wa, env["nd_tenant"]),
+        )
+        # Revoked grant above -> host ward wa2 head_nurse MUST get 0 rows
+        with app_conn.transaction():
+            app_conn.execute(
+                "SELECT set_config('app.tenant_id', %s, true), "
+                "set_config('app.actor_role', 'head_nurse', true), "
+                "set_config('app.read_ward_ids', %s, true)",
+                (str(t), str(wa2)),
+            )
+            assert (
+                app_conn.execute(
+                    "SELECT * FROM incoming_support_home_ward_night_governance(%s, %s)",
+                    (wa2, wa),
+                ).fetchall()
+                == []
+            )
+        # Re-activate support grant -> host ward wa2 head_nurse gets home ward wa governance;
+        # nurse / empty role / home ward wa head_nurse / reversed args MUST get 0 rows!
+        grant_id2 = uuid.uuid4()
+        owner.execute(
+            "INSERT INTO staff_support_ward "
+            "(id, tenant_id, department_id, staff_id, home_ward_id, support_ward_id, created_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (grant_id2, t, env["dept_a"], sa_id, wa, wa2, env["nd_tenant"]),
+        )
+        with app_conn.transaction():
+            app_conn.execute(
+                "SELECT set_config('app.tenant_id', %s, true), "
+                "set_config('app.actor_role', 'head_nurse', true), "
+                "set_config('app.read_ward_ids', %s, true)",
+                (str(t), str(wa2)),
+            )
+            ig_rows = app_conn.execute(
+                "SELECT has_gov_config, night_interval_hours, monthly_night_max, "
+                "consecutive_night_max "
+                "FROM incoming_support_home_ward_night_governance(%s, %s)",
+                (wa2, wa),
+            ).fetchall()
+            assert ig_rows == [
+                {
+                    "has_gov_config": True,
+                    "night_interval_hours": 72,
+                    "monthly_night_max": 1,
+                    "consecutive_night_max": 1,
+                }
+            ]
+        for role_val, read_ids in (
+            ("nurse", str(wa2)),
+            ("", str(wa2)),
+            ("head_nurse", str(wa)),
+        ):
+            with app_conn.transaction():
+                app_conn.execute(
+                    "SELECT set_config('app.tenant_id', %s, true), "
+                    "set_config('app.actor_role', %s, true), "
+                    "set_config('app.read_ward_ids', %s, true)",
+                    (str(t), role_val, read_ids),
+                )
+                assert (
+                    app_conn.execute(
+                        "SELECT * FROM incoming_support_home_ward_night_governance(%s, %s)",
+                        (wa2, wa),
+                    ).fetchall()
+                    == []
+                )
+        owner.execute(
+            "UPDATE staff_support_ward SET revoked_at = now() WHERE id = %s",
+            (grant_id2,),
+        )
+        with app_conn.transaction():
+            app_conn.execute(
+                "SELECT set_config('app.tenant_id', %s, true), "
+                "set_config('app.actor_role', 'head_nurse', true), "
+                "set_config('app.read_ward_ids', %s, true)",
+                (str(t), str(wa2)),
+            )
+            assert (
+                app_conn.execute(
+                    "SELECT * FROM incoming_support_home_ward_night_governance(%s, %s)",
+                    (wa2, wa),
                 ).fetchall()
                 == []
             )

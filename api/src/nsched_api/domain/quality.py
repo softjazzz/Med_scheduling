@@ -33,8 +33,20 @@ from nsched_engine.templates.params import (
 Roster = Mapping[tuple[str, date], str]
 MAX_LOCATIONS = 200
 SEASON_SYSTEM_RULE_PREFIX = "season-sys:"
+GOV_SYSTEM_RULE_PREFIX = "gov-"
 _SEASONAL_LABEL_PREFIX = "季节时段切换（"
 _ONCALL_ONLY_CODE = "__ONCALL_ONLY__"
+
+
+def _is_synthetic_seasonal_alias(orig: str, ecode: str) -> bool:
+    """True iff ``ecode`` matches ``seasonal_shift_variants`` synthetic ``{orig}.{n}`` naming."""
+    if ecode == orig:
+        return False
+    dot = ecode.rfind(".")
+    if dot <= 0 or not ecode[dot + 1 :].isdigit():
+        return False
+    suffix = ecode[dot:]
+    return ecode == f"{orig[: 16 - len(suffix)]}{suffix}"
 
 
 def is_current_system_seasonal_rule(rule: Mapping[str, Any]) -> bool:
@@ -112,8 +124,20 @@ def system_seasonal_rule_indices(rules: Sequence[Mapping[str, Any]]) -> set[int]
             legacy_candidates.append((idx, orig, str(codes[0])))
     if not legacy_candidates:
         return set()
-    origs_with_alias = {orig for _idx, orig, ecode in legacy_candidates if ecode != orig}
-    return {idx for idx, orig, _ecode in legacy_candidates if orig in origs_with_alias}
+    by_orig: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    for idx, orig, ecode in legacy_candidates:
+        by_orig[orig].append((idx, ecode))
+    valid_indices: set[int] = set()
+    for orig, entries in by_orig.items():
+        has_base = any(ecode == orig for _idx, ecode in entries)
+        has_synth_alias = any(_is_synthetic_seasonal_alias(orig, ecode) for _idx, ecode in entries)
+        if has_base and has_synth_alias:
+            valid_indices.update(
+                idx
+                for idx, ecode in entries
+                if ecode == orig or _is_synthetic_seasonal_alias(orig, ecode)
+            )
+    return valid_indices
 
 
 def _unwrap_code(code: str, alias_to_orig: Mapping[str, str] | None) -> str:
@@ -130,18 +154,29 @@ def _unwrap_code(code: str, alias_to_orig: Mapping[str, str] | None) -> str:
 
 def seasonal_maps(
     problem: ValidatedProblem,
+    *,
+    allow_legacy: bool = True,
 ) -> tuple[dict[tuple[str, date], str], dict[str, str]]:
-    """Extract (orig_code, day) -> seasonal_ecode and alias -> orig maps from seasonal rules."""
+    """Extract (orig_code, day) -> seasonal_ecode and alias -> orig maps from seasonal rules.
+
+    When ``allow_legacy=False`` (used for newly built snapshots such as ``jobs.write_result``),
+    ONLY explicit ``season-sys:`` system rules are ever recognized. Even when ``allow_legacy=True``
+    (reading pre-R4 frozen snapshots), legacy ``season-*`` rules are accepted ONLY when they form
+    a genuine complementary ``orig`` + synthetic ``{orig}.{n}`` horizon partition with matching
+    shift metadata (display_name, state, slot) so user custom rules carrying Chinese seasonal
+    labels can never rewrite real shift codes.
+    """
     orig_day_to_ecode: dict[tuple[str, date], str] = {}
     alias_to_orig: dict[str, str] = {}
     all_days = horizon_dates(problem.horizon)
+    shift_by_code = {s.code: s for s in problem.shift_types}
     has_modern_sys = any(r.id.startswith(SEASON_SYSTEM_RULE_PREFIX) for r in problem.rules)
     legacy_candidates: list[tuple[str, str, Any]] = []
     for rule in problem.rules:
         if rule.template != "T03":
             continue
         is_new_sys = rule.id.startswith(SEASON_SYSTEM_RULE_PREFIX)
-        if has_modern_sys and not is_new_sys:
+        if (has_modern_sys or not allow_legacy) and not is_new_sys:
             continue
         if not (is_new_sys or rule.id.startswith("season-")):
             continue
@@ -173,18 +208,45 @@ def seasonal_maps(
                     if not any(rng.contains(day) for rng in params.ranges):
                         orig_day_to_ecode[(orig, day)] = ecode
         else:
-            legacy_candidates.append((orig, next(iter(params.shifts.codes)), params.ranges))
-    if legacy_candidates:
-        # Only treat legacy `season-*` rules as system seasonal splits when an actual
-        # split alias (ecode != orig) exists for that orig shift code.
-        origs_with_alias = {orig for orig, ecode, _ranges in legacy_candidates if ecode != orig}
-        for orig, ecode, ranges in legacy_candidates:
-            if orig not in origs_with_alias:
+            ecode = next(iter(params.shifts.codes))
+            orig_st = shift_by_code.get(orig)
+            ecode_st = shift_by_code.get(ecode)
+            if orig_st is None or ecode_st is None:
                 continue
-            if ecode != orig:
-                alias_to_orig[ecode] = orig
-            for day in all_days:
-                if not any(rng.contains(day) for rng in ranges):
+            if ecode != orig and not (
+                _is_synthetic_seasonal_alias(orig, ecode)
+                and ecode_st.display_name == orig_st.display_name
+                and ecode_st.state == orig_st.state
+                and ecode_st.slot == orig_st.slot
+            ):
+                continue
+            legacy_candidates.append((orig, ecode, params.ranges))
+    if legacy_candidates:
+        by_orig: dict[str, list[tuple[str, Any]]] = defaultdict(list)
+        for orig, ecode, ranges in legacy_candidates:
+            by_orig[orig].append((ecode, ranges))
+        all_days_set = set(all_days)
+        for orig, entries in by_orig.items():
+            has_base = any(ecode == orig for ecode, _ranges in entries)
+            has_alias = any(ecode != orig for ecode, _ranges in entries)
+            if not (has_base and has_alias):
+                continue
+            covered_days: set[date] = set()
+            disjoint = True
+            per_entry_allowed: list[tuple[str, set[date]]] = []
+            for ecode, ranges in entries:
+                allowed = {day for day in all_days if not any(rng.contains(day) for rng in ranges)}
+                if not allowed or (covered_days & allowed):
+                    disjoint = False
+                    break
+                covered_days |= allowed
+                per_entry_allowed.append((ecode, allowed))
+            if not disjoint or covered_days != all_days_set:
+                continue
+            for ecode, allowed in per_entry_allowed:
+                if ecode != orig:
+                    alias_to_orig[ecode] = orig
+                for day in allowed:
                     orig_day_to_ecode[(orig, day)] = ecode
     return orig_day_to_ecode, alias_to_orig
 
