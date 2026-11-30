@@ -268,13 +268,15 @@ def check_publishable(
     else:
         cells = row_or_cells
 
-    problem = validated(build(conn, ward_id, period), "请先修正配置")
+    snap = build(conn, ward_id, period)
+    problem = validated(snap, "请先修正配置")
     checked = validation(
         problem,
         cells_to_roster(cells, period["start_date"]),
         assignments=assignments,
         ward_id=ward_id,
         conn=conn,
+        unverified_historical_nights=snap.unverified_historical_nights,
     )
     if checked["hard_violations"]:
         raise ApiError(
@@ -640,6 +642,7 @@ def publish_roster_mutation(
         assignments=resolved_assignments,
         ward_id=scope.ward_id,
         conn=conn,
+        unverified_historical_nights=snap.unverified_historical_nights,
     )
     dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
     sources = {s: dict(d) for s, d in (base_row.get("cell_sources") or {}).items()}

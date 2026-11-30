@@ -762,15 +762,14 @@ def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
             for day, nxt in pairs:
                 a_codes = ctx.matching_codes(staff_id, day, before)
                 b_codes = ctx.matching_codes(staff_id, nxt, after)
-                excess = len(a_codes) + len(b_codes) - 1
-                if a_codes and b_codes and excess > 0:
+                if a_codes and b_codes:
                     yield _v(
                         rule,
                         staff_id,
                         (day, nxt),
                         (a_codes[0], b_codes[0]),
                         f"{a_codes[0]} followed by {b_codes[0]} is forbidden",
-                        excess,
+                        1,
                     )
     elif isinstance(p, TransitionMinRest):
         limit = timedelta(hours=p.min_rest_hours)
@@ -807,8 +806,7 @@ def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
                     if later < ctx.start:
                         continue
                     later_codes = ctx.matching_codes(staff_id, later, steps[k])
-                    shortfall = len(trigger_codes) - len(later_codes)
-                    if shortfall > 0:
+                    if not later_codes:
                         code = ctx.code(staff_id, later)
                         yield _v(
                             rule,
@@ -816,7 +814,7 @@ def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
                             (day, later),
                             (code or "",),
                             f"step {k + 1} of the sequence is not satisfied",
-                            shortfall,
+                            1,
                         )
 
 

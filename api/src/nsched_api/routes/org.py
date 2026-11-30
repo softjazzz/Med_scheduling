@@ -95,6 +95,7 @@ def list_specialist_grants(
             JOIN app_user u ON u.id = s.user_id AND u.tenant_id = s.tenant_id
             LEFT JOIN staff st ON st.id = u.staff_id AND st.tenant_id = u.tenant_id
             WHERE s.tenant_id = %s
+              AND s.grant_kind = 'specialist_delegation'
               AND (%s::uuid IS NULL OR s.user_id = %s)
               AND (%s OR s.revoked_at IS NULL)
             ORDER BY s.granted_at DESC, s.id DESC
@@ -294,7 +295,8 @@ def revoke_specialist_grant(
 
     def _authorize_revoke(conn: Conn) -> None:
         existing = conn.execute(
-            "SELECT scope_level, scope_id FROM user_org_scope WHERE id = %s AND tenant_id = %s",
+            "SELECT scope_level, scope_id FROM user_org_scope "
+            "WHERE id = %s AND tenant_id = %s AND grant_kind = 'specialist_delegation'",
             (grant_id, scope.tenant_id),
         ).fetchone()
         if existing is not None and not _caller_covers_grant_scope(
@@ -312,13 +314,13 @@ def revoke_specialist_grant(
             SELECT id, user_id, scope_level, scope_id, access_mode,
                    allow_cross_ward_copy, granted_by, granted_at, revoked_at
             FROM user_org_scope
-            WHERE id = %s AND tenant_id = %s
+            WHERE id = %s AND tenant_id = %s AND grant_kind = 'specialist_delegation'
             FOR UPDATE
             """,
             (grant_id, scope.tenant_id),
         ).fetchone()
         if row is None:
-            raise ApiError(404, "GRANT_NOT_FOUND", "没有找到这条授权记录")
+            raise ApiError(404, "GRANT_NOT_FOUND", "没有找到这条排班专员授权记录")
         if not _caller_covers_grant_scope(scope.principal, row["scope_level"], row["scope_id"]):
             raise ApiError(
                 403,
@@ -331,7 +333,7 @@ def revoke_specialist_grant(
                 """
                 UPDATE user_org_scope
                    SET revoked_at = now()
-                 WHERE id = %s AND tenant_id = %s
+                 WHERE id = %s AND tenant_id = %s AND grant_kind = 'specialist_delegation'
                 RETURNING id, user_id, scope_level, scope_id, access_mode,
                           allow_cross_ward_copy, granted_by, granted_at, revoked_at
                 """,

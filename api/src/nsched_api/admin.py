@@ -177,24 +177,63 @@ def grant_org_scope(
     *,
     allow_cross_ward_copy: bool = False,
     granted_by: uuid.UUID | None = None,
+    grant_kind: str | None = None,
 ) -> uuid.UUID:
     grant_id = uuid7()
-    conn.execute(
-        "INSERT INTO user_org_scope "
-        "(id, tenant_id, user_id, scope_level, scope_id, access_mode, "
-        "allow_cross_ward_copy, granted_by) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-        (
-            grant_id,
-            tenant_id,
-            user_id,
-            scope_level,
-            scope_id,
-            access_mode,
-            allow_cross_ward_copy,
-            granted_by,
-        ),
+    cur = conn.cursor(row_factory=tuple_row)  # works whatever the connection's row factory
+    has_grant_kind = (
+        cur.execute(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'user_org_scope' "
+            "AND column_name = 'grant_kind'"
+        ).fetchone()
+        is not None
     )
+    if has_grant_kind:
+        effective_kind = grant_kind
+        if effective_kind is None:
+            role_row = cur.execute(
+                "SELECT role FROM app_user WHERE id = %s AND tenant_id = %s",
+                (user_id, tenant_id),
+            ).fetchone()
+            user_role = role_row[0] if role_row is not None else None
+            effective_kind = (
+                "specialist_delegation" if user_role == "scheduler_specialist" else "org_assignment"
+            )
+        conn.execute(
+            "INSERT INTO user_org_scope "
+            "(id, tenant_id, user_id, scope_level, scope_id, access_mode, "
+            "allow_cross_ward_copy, grant_kind, granted_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                grant_id,
+                tenant_id,
+                user_id,
+                scope_level,
+                scope_id,
+                access_mode,
+                allow_cross_ward_copy,
+                effective_kind,
+                granted_by,
+            ),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO user_org_scope "
+            "(id, tenant_id, user_id, scope_level, scope_id, access_mode, "
+            "allow_cross_ward_copy, granted_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                grant_id,
+                tenant_id,
+                user_id,
+                scope_level,
+                scope_id,
+                access_mode,
+                allow_cross_ward_copy,
+                granted_by,
+            ),
+        )
     return grant_id
 
 

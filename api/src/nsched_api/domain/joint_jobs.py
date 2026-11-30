@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -30,7 +31,14 @@ from nsched_api.domain.rosters import (
 )
 from nsched_api.domain.snapshot import build as build_single_snapshot
 from nsched_api.domain.week_dependency import roster_content_fingerprint
-from nsched_api.domain.workbench import ONCALL_ONLY_CODE, validation
+from nsched_api.domain.workbench import (
+    HISTORICAL_NIGHT_UNVERIFIED_LABEL,
+    HISTORICAL_NIGHT_UNVERIFIED_RULE_ID,
+    ONCALL_ONLY_CODE,
+    _night_audit_window,
+    _problem_night_interval_hours,
+    validation,
+)
 from nsched_api.errors import ApiError
 from nsched_api.ids import uuid7
 from nsched_api.jobs import store_input, time_budget
@@ -144,6 +152,36 @@ def list_joint_jobs(conn: Conn, department_id: uuid.UUID) -> list[dict[str, Any]
     return out
 
 
+def _raise_if_unverified_historical_nights(
+    unverified: Sequence[Mapping[str, Any]],
+) -> None:
+    """Fail closed at joint-job creation if any involved ward/supporter has unverified nights."""
+    if not unverified:
+        return
+    raise ApiError(
+        422,
+        HISTORICAL_NIGHT_UNVERIFIED_RULE_ID,
+        "存在性质未核实的历史已发布班次，无法发起多病区联合排班",
+        (f"共 {len(unverified)} 条历史已发布班次缺少可判定的夜班标记，请先核实后再发起联合排班"),
+        [
+            {
+                "path": "history",
+                "rule_id": HISTORICAL_NIGHT_UNVERIFIED_RULE_ID,
+                "label": HISTORICAL_NIGHT_UNVERIFIED_LABEL,
+                "staff": str(item.get("staff_id") or ""),
+                "dates": [str(item.get("date") or "")] if item.get("date") else [],
+                "shift_code": str(item.get("shift_code") or ""),
+                "message": (
+                    f"{HISTORICAL_NIGHT_UNVERIFIED_LABEL}：历史已发布班次 "
+                    f"{item.get('shift_code') or ''}（{item.get('date') or ''}）"
+                    "缺少可判定的夜班标记，无法校验夜班间隔与自然月夜班上限"
+                ),
+            }
+            for item in unverified[:100]
+        ],
+    )
+
+
 def create_joint_job(
     conn: Conn,
     *,
@@ -174,6 +212,7 @@ def create_joint_job(
         department_load_balance_enabled=department_load_balance_enabled,
         max_spread=max_spread,
     )
+    _raise_if_unverified_historical_nights(snap.unverified_historical_nights)
 
     parsed = parse_problem(snap.problem)
     if parsed.problem is None:
@@ -301,6 +340,7 @@ def create_fortnight_joint_job(
         department_load_balance_enabled=department_load_balance_enabled,
         max_spread=max_spread,
     )
+    _raise_if_unverified_historical_nights(snap.unverified_historical_nights)
 
     parsed = parse_problem(snap.problem)
     if parsed.problem is None:
@@ -740,6 +780,70 @@ def write_joint_result(
             for wid in distinct_ward_ids
         }
 
+        # R4-A P0-3: Defense-in-depth fail-closed check across ALL involved wards and supporters
+        # so even in-flight or directly-persisted jobs never adopt or report publishable=True
+        # when any involved ward or supporter has unverified historical nights.
+        saved_unverified = list(options.get("unverified_historical_nights") or ())
+        extra_unverified_by_ward: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        joint_interval_h = _problem_night_interval_hours(problem)
+        if joint_interval_h is not None:
+            all_joint_period_ids = {str(jw["period_id"]) for jw in ordered_wards}
+            audit_start, audit_end = _night_audit_window(
+                job["start_date"], job["end_date"], joint_interval_h
+            )
+            for wid in distinct_ward_ids:
+                for arow in conn.execute(
+                    """
+                    SELECT staff_code, assignment_id, work_date, shift_code, slot,
+                           source_period_id
+                      FROM published_external_night_audit(%s, %s, %s)
+                     WHERE night_status = 'unknown'
+                    """,
+                    (wid, audit_start, audit_end),
+                ).fetchall():
+                    spid = (
+                        str(arow["source_period_id"])
+                        if arow["source_period_id"] is not None
+                        else None
+                    )
+                    if spid is not None and spid in all_joint_period_ids:
+                        continue
+                    extra_unverified_by_ward.setdefault(wid, []).append(
+                        {
+                            "assignment_id": str(arow["assignment_id"]),
+                            "staff_id": str(arow["staff_code"]),
+                            "date": arow["work_date"].isoformat(),
+                            "shift_code": str(arow["shift_code"]),
+                            "slot": str(arow["slot"] or "primary"),
+                        }
+                    )
+                for srow in conn.execute(
+                    """
+                    SELECT staff_code, assignment_id, work_date, shift_code, slot,
+                           source_period_id
+                      FROM published_support_staff_night_audit(%s, %s, %s)
+                     WHERE night_status = 'unknown'
+                    """,
+                    (wid, audit_start, audit_end),
+                ).fetchall():
+                    spid = (
+                        str(srow["source_period_id"])
+                        if srow["source_period_id"] is not None
+                        else None
+                    )
+                    if spid is not None and spid in all_joint_period_ids:
+                        continue
+                    extra_unverified_by_ward.setdefault(wid, []).append(
+                        {
+                            "assignment_id": str(srow["assignment_id"]),
+                            "staff_id": str(srow["staff_code"]),
+                            "date": srow["work_date"].isoformat(),
+                            "shift_code": str(srow["shift_code"]),
+                            "slot": str(srow["slot"] or "primary"),
+                        }
+                    )
+        any_joint_unverified = bool(saved_unverified) or any(extra_unverified_by_ward.values())
+
         # Persist per-(ward, week_index) roster_version + drift check + invalidate approvals
         # Ordered by (ward_id, week_index), so week1 is persisted and adopted before week2!
         w1_result_meta: dict[uuid.UUID, tuple[uuid.UUID, int, str]] = {}
@@ -765,7 +869,13 @@ def write_joint_result(
                 detail="联合求解结果落库快照",
             )
 
-            # P0-02: Independently validate every split (ward, week) on its full assignments
+            # P0-02 / R4-A P0-3: Independently validate every split (ward, week) on its full
+            # assignments + any unverified historical nights on involved wards/supporters.
+            slice_unverified = [
+                *single_snap.unverified_historical_nights,
+                *extra_unverified_by_ward.get(wid, ()),
+                *saved_unverified,
+            ]
             parsed_w = parse_problem(single_snap.problem)
             if parsed_w.problem is not None:
                 val_w = validation(
@@ -774,6 +884,7 @@ def write_joint_result(
                     assignments=w_assignments,
                     ward_id=wid,
                     conn=conn,
+                    unverified_historical_nights=slice_unverified,
                 )
                 hard_viol = int(val_w["hard_violations"])
             else:
@@ -816,11 +927,11 @@ def write_joint_result(
                 and p_cur["requests_version"] == jw["requests_version"]
                 and support_fp_ok
             )
-            if hard_viol > 0:
+            if hard_viol > 0 or any_joint_unverified:
                 all_persisted_clean = False
             adopted = False
-            stale_rejected = (not no_drift) or (hard_viol > 0)
-            if no_drift and hard_viol == 0:
+            stale_rejected = (not no_drift) or (hard_viol > 0) or any_joint_unverified
+            if no_drift and hard_viol == 0 and not any_joint_unverified:
                 adopted = move_head(conn, pid, jw["base_roster_version"], version)
                 stale_rejected = not adopted
                 if adopted:

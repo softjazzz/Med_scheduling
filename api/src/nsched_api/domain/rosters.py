@@ -221,7 +221,10 @@ def _infer_frozen_is_night(
     input_shift: Mapping[str, Any] | None,
     current_shift: Mapping[str, Any] | None,
 ) -> bool | None:
-    """Resolve frozen is_night via 0023 precedence without fabricating False."""
+    """Resolve frozen is_night via 3-state precedence without fabricating False or
+    letting live template mutations retroactively reclassify old shifts."""
+    if item.get("night_status") == "unknown":
+        return None
     raw = item.get("is_night")
     if isinstance(raw, bool):
         return raw
@@ -234,29 +237,27 @@ def _infer_frozen_is_night(
         in_tags = set(input_shift.get("tags") or ())
         if "night" in in_tags or input_shift.get("_rule_is_night"):
             return True
+        if in_tags & {"day", "rest", "off", "leave"}:
+            return False
         eff_slot = str(item.get("slot") or input_shift.get("slot") or "primary")
         frozen_segs = _normalize_segments(item.get("segments")) or _normalize_segments(
             input_shift.get("segments")
         )
-        if eff_slot == "primary" and "day" not in in_tags and _segments_cross_midnight(frozen_segs):
+        if eff_slot == "primary" and _segments_cross_midnight(frozen_segs):
             return True
-        if (
-            current_shift is not None
-            and bool(current_shift.get("is_night"))
-            and "night" not in (current_shift.get("tags") or ())
-            and "day" not in in_tags
-        ):
-            in_segs = _normalize_segments(input_shift.get("segments"))
-            cur_segs = _normalize_segments(current_shift.get("segments"))
-            if not in_segs or not cur_segs or in_segs == cur_segs:
-                return True
-        if "day" in in_tags:
-            return False
         # Genuinely ambiguous legacy shift (no explicit is_night, no 'night'/'day' tag, no
-        # night governance rule, non-overnight segments): do NOT fabricate authoritative False.
+        # night governance rule, non-overnight segments): do NOT trust live current_shift
+        # and do NOT fabricate authoritative False.
         return None
     if current_shift is not None:
+        if str(current_shift.get("state") or "work") != "work":
+            return False
         return bool(current_shift.get("is_night") or "night" in (current_shift.get("tags") or ()))
+    eff_slot = str(item.get("slot") or "primary")
+    if eff_slot == "primary" and _segments_cross_midnight(
+        _normalize_segments(item.get("segments"))
+    ):
+        return True
     return None
 
 
@@ -321,6 +322,8 @@ def assignments_from_cells(
             }
             if inferred_night is not None:
                 entry["is_night"] = inferred_night
+            else:
+                entry["night_status"] = "unknown"
             items.append(entry)
     items.sort(key=_assignment_sort_key)
     return items
@@ -664,6 +667,8 @@ def resolve_assignments(
             }
             if p_night is not None:
                 entry_out["is_night"] = p_night
+            else:
+                entry_out["night_status"] = "unknown"
             if parent_joint_item.get("staff_id") is not None:
                 entry_out["staff_id"] = str(parent_joint_item["staff_id"])
             elif authoritative_local_sid is not None:
@@ -689,6 +694,8 @@ def resolve_assignments(
             }
             if p_night is not None:
                 entry_out["is_night"] = p_night
+            else:
+                entry_out["night_status"] = "unknown"
             if authoritative_local_sid is not None:
                 entry_out["staff_id"] = authoritative_local_sid
             elif preserved_parent_item.get("staff_id") is not None:
@@ -740,7 +747,7 @@ def check_legacy_cells_write_lossless(
     period_start: date | None = None,
 ) -> None:
     """Reject a legacy ``cells``-only write if it cannot losslessly represent the base version."""
-    effective_date = period_start if period_start is not None else (dates[0] if dates else None)
+    _ = period_start
     if parent is not None:
         if parent.get("has_multi_assignments"):
             raise ApiError(
@@ -793,7 +800,7 @@ def check_legacy_cells_write_lossless(
         frozen_ver = item.get("shift_version")
         cur_ver = current.get("version")
         frozen_segs = _normalize_segments(item.get("segments"))
-        cur_segs = _normalize_segments(effective_shift_segments(current, effective_date))
+        cur_segs = _normalize_segments(effective_shift_segments(current, dates[idx]))
         frozen_paid = int(item.get("paid_minutes", 0))
         cur_paid = int(current.get("paid_minutes", 0))
         frozen_night = item.get("is_night")

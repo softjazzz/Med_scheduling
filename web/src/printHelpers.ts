@@ -179,3 +179,60 @@ export function resolveMonthlyExportDescriptor(input: MonthlyExportDescriptorInp
     filename: `月度排班-${loadedMonth}${loadedHasDraft ? "-草案" : ""}.xlsx`,
   };
 }
+
+function sanitizeDownloadFilename(raw: string): string | null {
+  const cleaned = raw
+    .replace(/[\r\n\0]/g, "")
+    .trim()
+    .split(/[\\/]/)
+    .pop()
+    ?.trim();
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    return null;
+  }
+  return cleaned;
+}
+
+/** R4-B P2-2: Parse RFC 5987 (`filename*=UTF-8''...`) or RFC 6266 (`filename="..."`)
+ * from a server `Content-Disposition` header, preferring `filename*` when both exist.
+ */
+export function parseContentDispositionFilename(header: string | null | undefined): string | null {
+  if (!header) return null;
+
+  const extMatch = header.match(/(?:^|;\s*)filename\*\s*=\s*(?:"([^"]*)"|([^;\r\n]+))/i);
+  if (extMatch) {
+    const rawExt = (extMatch[1] ?? extMatch[2] ?? "").trim();
+    const rfc5987 = rawExt.match(/^([^']*)'[^']*'(.*)$/);
+    const charset = (rfc5987?.[1] ?? "utf-8").trim().toLowerCase();
+    const encoded = (rfc5987 ? (rfc5987[2] ?? "") : rawExt).trim();
+    if (encoded && (charset === "" || charset === "utf-8" || charset === "utf8")) {
+      try {
+        const decoded = decodeURIComponent(encoded);
+        const safe = sanitizeDownloadFilename(decoded);
+        if (safe) return safe;
+      } catch {
+        // Fall through to plain filename= or caller fallback on malformed percent-encoding
+      }
+    }
+  }
+
+  const plainMatch = header.match(/(?:^|;\s*)filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\r\n]+))/i);
+  if (plainMatch) {
+    const rawPlain =
+      plainMatch[1] !== undefined
+        ? plainMatch[1].replace(/\\(.)/g, "$1")
+        : (plainMatch[2] ?? "").trim();
+    const safe = sanitizeDownloadFilename(rawPlain);
+    if (safe) return safe;
+  }
+
+  return null;
+}
+
+/** R4-B P2-2: Prefer the authoritative server `Content-Disposition` filename over client fallback. */
+export function resolveDownloadFilename(
+  contentDisposition: string | null | undefined,
+  fallbackFilename: string,
+): string {
+  return parseContentDispositionFilename(contentDisposition) ?? fallbackFilename;
+}

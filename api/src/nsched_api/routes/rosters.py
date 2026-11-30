@@ -383,6 +383,7 @@ def revalidate_dependency(
             assignments=head["assignments"],
             ward_id=scope.ward_id,
             conn=conn,
+            unverified_historical_nights=snap.unverified_historical_nights,
         )
         dep = resolve_prev_week_dependency(conn, scope.ward_id, period)
         version = insert_version(
@@ -504,8 +505,15 @@ def get_quality(
                 "SELECT stages FROM solve_result WHERE job_id = %s", (row["job_id"],)
             ).fetchone()
             stages = result["stages"] if result else None
-    roster = cells_to_roster(row["cells"], period["start_date"])
-    return quality_report(problem, roster, stages)
+        roster = cells_to_roster(row["cells"], period["start_date"])
+        return quality_report(
+            problem,
+            roster,
+            stages,
+            assignments=row["assignments"],
+            ward_id=scope.ward_id,
+            conn=conn,
+        )
 
 
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters/{version}/explain")
@@ -649,13 +657,15 @@ def validate_cells(
                             if scope_override is not None:
                                 item["service_scope"] = scope_override
                         resolved = [*projected, *preserved_external]
-        problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
+        snap = build(conn, scope.ward_id, period)
+        problem = validated(snap, "请先修正配置")
         return validation(
             problem,
             cells_to_roster(cells, period["start_date"]),
             assignments=resolved,
             ward_id=scope.ward_id,
             conn=conn,
+            unverified_historical_nights=snap.unverified_historical_nights,
         )
 
 
@@ -868,6 +878,7 @@ def save_manual_version(
             assignments=assignments,
             ward_id=scope.ward_id,
             conn=conn,
+            unverified_historical_nights=snap.unverified_historical_nights,
         )
         if unlocked or unlocked_assign:
             audit.record(
@@ -1218,6 +1229,7 @@ def batch_edit_roster(
             assignments=res.assignments,
             ward_id=scope.ward_id,
             conn=conn,
+            unverified_historical_nights=snap.unverified_historical_nights,
         )
         sources = cell_sources(
             res.cells,
@@ -1485,6 +1497,7 @@ def copy_from_week_roster(
             assignments=res.assignments,
             ward_id=scope.ward_id,
             conn=conn,
+            unverified_historical_nights=snap.unverified_historical_nights,
         )
         sources = cell_sources(
             res.cells,
@@ -1609,5 +1622,8 @@ def export_monthly_roster(
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + filename},
+        headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''" + filename,
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
     )

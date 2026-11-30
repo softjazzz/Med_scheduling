@@ -759,18 +759,67 @@ def _rest_conflicts(b: ModelBuilder, hours: int) -> list[tuple[str, str]]:
     return pairs
 
 
+def _day_match_terms(
+    b: ModelBuilder,
+    staff_id: str,
+    pos: int,
+    codes: frozenset[str],
+    cache: dict[tuple[str, int, frozenset[str]], list[Term]],
+) -> list[Term]:
+    """Boolean (0/1) match terms for 'staff holds >= 1 shift in codes on extended pos'.
+
+    When active variables span multiple slots (e.g. primary + on-call), collapses them into
+    a single BoolVar via ``add_max_equality`` so a multi-slot match counts as 1, never 2.
+    """
+    key = (staff_id, pos, codes)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    if pos < 0:
+        terms = b.terms(staff_id, pos, codes)
+        res: list[Term] = [1] if any(terms) else []
+        cache[key] = res
+        return res
+    vars_list = b.vars_for(staff_id, pos, codes)
+    if len(vars_list) <= 1:
+        res = list(vars_list)
+        cache[key] = res
+        return res
+    active_slots = {
+        b.index.shifts[c].slot
+        for c in codes
+        if (
+            b.var(staff_id, pos, c)
+            if b.index.shifts[c].slot == "primary"
+            else b.oncall_var(staff_id, pos, c)
+        )
+        is not None
+    }
+    if len(active_slots) <= 1:
+        res = list(vars_list)
+        cache[key] = res
+        return res
+    matched = b.model.new_bool_var(f"t05m[{staff_id},{pos}]")
+    b.model.add_max_equality(matched, vars_list)
+    res = [matched]
+    cache[key] = res
+    return res
+
+
 def _transition(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     assert isinstance(
         p, TransitionForbid | TransitionMinRest | TransitionSequence | TransitionMinShiftInterval
     )
     staff = sorted(resolve_staff(p.staff, b.problem))
     first_pos = -b.offset
+    match_cache: dict[tuple[str, int, frozenset[str]], list[Term]] = {}
     if isinstance(p, TransitionForbid):
         before = resolve_shifts(p.from_shifts, b.problem)
         after = resolve_shifts(p.to_shifts, b.problem)
         for s in staff:
             for i in range(max(first_pos, -1), b.n - 1):
-                first, second = b.terms(s, i, before), b.terms(s, i + 1, after)
+                first = _day_match_terms(b, s, i, before, match_cache)
+                second = _day_match_terms(b, s, i + 1, after, match_cache)
                 if first and second:
                     b.le(first + second, 1, rule)
     elif isinstance(p, TransitionMinRest):
@@ -788,7 +837,7 @@ def _transition(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
         steps = [resolve_shifts(step, b.problem) for step in p.steps]
         for s in staff:
             for i in range(first_pos, b.n):
-                trigger = b.terms(s, i, steps[0])
+                trigger = _day_match_terms(b, s, i, steps[0], match_cache)
                 if not trigger:
                     continue
                 for k in range(1, len(steps)):
@@ -796,7 +845,8 @@ def _transition(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
                         break
                     if i + k < 0:
                         continue  # failing steps inside history are not counted
-                    b.ge(b.terms(s, i + k, steps[k]), 0, rule, neg=trigger)
+                    later = _day_match_terms(b, s, i + k, steps[k], match_cache)
+                    b.ge(later, 0, rule, neg=trigger)
 
 
 def _transition_min_shift_interval(

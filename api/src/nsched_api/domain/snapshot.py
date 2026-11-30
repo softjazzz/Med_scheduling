@@ -30,6 +30,7 @@ from nsched_api.domain.config import (
     load_staff,
 )
 from nsched_api.domain.ledgers import balances, definitions, engine_key
+from nsched_api.domain.quality import SEASON_SYSTEM_RULE_PREFIX, is_system_seasonal_rule
 from nsched_api.domain.rosters import (
     _normalize_segments,
     cells_to_roster,
@@ -50,6 +51,8 @@ class Snapshot:
     # Rules applied to the whole period although valid for part of it (S05-Q11).
     notices: list[dict[str, Any]] = field(default_factory=list)
     governance_effective: dict[str, bool | int] = field(default_factory=dict)
+    has_governance_config: bool = False
+    unverified_historical_nights: list[dict[str, Any]] = field(default_factory=list)
 
 
 def request_rules(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -264,7 +267,7 @@ def _external_published_nights(
     night_interval_hours: int,
     *,
     replaced_period_ids: set[str] | None = None,
-) -> tuple[list[dict[str, Any]], list[str]]:
+) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:
     margin_days = math.ceil(night_interval_hours / 24) + 2
     start_d: date = period["start_date"]
     end_d: date = period["end_date"]
@@ -275,20 +278,43 @@ def _external_published_nights(
     rows = conn.execute(
         """
         SELECT staff_code, assignment_id, work_date, shift_code, slot, segments,
-               source_ward_id, source_period_id, source_version
-          FROM published_external_night_assignments(%s, %s, %s)
+               source_ward_id, source_period_id, source_version, night_status
+          FROM published_external_night_audit(%s, %s, %s)
         """,
         (ward_id, range_start, range_end),
     ).fetchall()
     replaced_pids = replaced_period_ids or {str(period["id"])}
     external: list[dict[str, Any]] = []
     replaced: set[str] = set()
+    unverified: list[dict[str, Any]] = []
     for row in rows:
         staff_code = str(row["staff_code"])
         if staff_code not in codes:
             continue
         aid = str(row["assignment_id"])
         source_pid = str(row["source_period_id"]) if row["source_period_id"] is not None else None
+        status = str(row.get("night_status") or "true")
+        if source_pid is not None and source_pid in replaced_pids:
+            replaced.add(aid)
+        if status == "unknown":
+            if source_pid is None or source_pid not in replaced_pids:
+                unverified.append(
+                    {
+                        "assignment_id": aid,
+                        "staff_id": staff_code,
+                        "date": row["work_date"].isoformat(),
+                        "shift_code": str(row["shift_code"]),
+                        "slot": str(row["slot"] or "primary"),
+                        "source_ward_id": (
+                            str(row["source_ward_id"])
+                            if row["source_ward_id"] is not None
+                            else None
+                        ),
+                        "source_period_id": source_pid,
+                        "source_version": int(row["source_version"] or 1),
+                    }
+                )
+            continue
         entry: dict[str, Any] = {
             "assignment_id": aid,
             "staff_id": staff_code,
@@ -302,10 +328,8 @@ def _external_published_nights(
             entry["source_ward_id"] = str(row["source_ward_id"])
         if source_pid is not None:
             entry["source_period_id"] = source_pid
-            if source_pid in replaced_pids:
-                replaced.add(aid)
         external.append(entry)
-    return external, sorted(replaced)
+    return external, sorted(replaced), unverified
 
 
 def _date_ranges_from_dates(dates: Sequence[date]) -> list[dict[str, str]]:
@@ -327,6 +351,8 @@ def _date_ranges_from_dates(dates: Sequence[date]) -> list[dict[str, str]]:
 def seasonal_shift_variants(
     shifts: Sequence[Mapping[str, Any]],
     dates: Sequence[date],
+    *,
+    existing_rule_ids: set[str] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     dict[str, list[tuple[str, frozenset[date]]]],
@@ -347,7 +373,7 @@ def seasonal_shift_variants(
     variants_by_orig: dict[str, list[tuple[str, frozenset[date]]]] = {}
     alias_to_orig: dict[str, str] = {}
     seasonal_rules: list[dict[str, Any]] = []
-    used_rule_ids: set[str] = set()
+    used_rule_ids: set[str] = set(existing_rule_ids or ())
 
     def _alloc_code(orig: str) -> str:
         seq = 1
@@ -398,7 +424,7 @@ def seasonal_shift_variants(
                     )
                     or "S"
                 )
-                base_rid = f"season-{b_idx}-{safe_ecode}"[:56]
+                base_rid = f"{SEASON_SYSTEM_RULE_PREFIX}{b_idx}-{safe_ecode}"[:56]
                 rid = base_rid
                 rseq = 1
                 while rid in used_rule_ids:
@@ -446,7 +472,7 @@ def _expand_rules_for_seasonal_variants(
                         codes_list.append(ec)
 
     for rule in rules:
-        if str(rule.get("id") or "").startswith("season-"):
+        if is_system_seasonal_rule(rule):
             continue
         tmpl = str(rule.get("template") or "")
         params = rule.get("params") or {}
@@ -519,7 +545,11 @@ def build(
     if expand_seasonal_shifts:
         all_dates = period_dates(period["start_date"], period["end_date"])
         engine_shifts, seasonal_variants, _seasonal_alias_to_orig, seasonal_rules = (
-            seasonal_shift_variants(shifts, all_dates)
+            seasonal_shift_variants(
+                shifts,
+                all_dates,
+                existing_rule_ids={str(r.get("id") or "") for r in rules},
+            )
         )
     else:
         engine_shifts = [engine_shift(s, on_date=period["start_date"]) for s in shifts]
@@ -636,6 +666,7 @@ def build(
 
     external_nights: list[dict[str, Any]] = []
     replaced_ids: list[str] = []
+    unverified_nights: list[dict[str, Any]] = []
     if has_gov_config:
         if night_codes:
             night_interval = int(gov_values["night_interval_hours"])
@@ -719,7 +750,7 @@ def build(
             int(gov_values["night_interval_hours"]) if has_gov_config else 0,
             rule_interval_hours,
         )
-        external_nights, replaced_ids = _external_published_nights(
+        external_nights, replaced_ids, unverified_nights = _external_published_nights(
             conn,
             ward_id,
             period,
@@ -814,4 +845,6 @@ def build(
         period["requests_version"],
         notices,
         governance_effective=gov_values,
+        has_governance_config=has_gov_config,
+        unverified_historical_nights=unverified_nights,
     )

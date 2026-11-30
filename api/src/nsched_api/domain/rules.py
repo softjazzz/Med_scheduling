@@ -23,6 +23,7 @@ from nsched_api.db import Conn
 from nsched_api.domain.config import engine_shift, engine_staff, load_shift_types, load_staff
 from nsched_api.domain.issue_text import translate
 from nsched_api.domain.ledgers import definitions
+from nsched_api.domain.quality import SEASON_SYSTEM_RULE_PREFIX
 from nsched_api.domain.rule_privacy import hydrate_version
 from nsched_api.errors import ApiError
 
@@ -145,6 +146,16 @@ def validate_entries(
         return value if isinstance(value, str) else None
 
     for i, entry in enumerate(entries):
+        rid = rule_id(i)
+        if rid and rid.startswith(SEASON_SYSTEM_RULE_PREFIX):
+            errors.append(
+                {
+                    "path": f"rules[{i}].rule.id",
+                    "code": "RESERVED_RULE_ID",
+                    "message": f"规则编号不能使用系统保留前缀 {SEASON_SYSTEM_RULE_PREFIX}",
+                    "rule_id": rid,
+                }
+            )
         if needs_reason(entry.rule) and not (entry.meta.reason or "").strip():
             errors.append(
                 {

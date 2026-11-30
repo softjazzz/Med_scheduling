@@ -102,9 +102,9 @@ export function MonthlyRosterView({
             disabled={!canExport}
             data-testid="monthly-export-excel"
             onClick={() =>
-              void download(exportDesc.url, exportDesc.filename).catch((err: unknown) =>
-                onError(errorText(err)),
-              )
+              void download(exportDesc.url, exportDesc.filename, {
+                preferServerFilename: true,
+              }).catch((err: unknown) => onError(errorText(err)))
             }
           >
             导出月度 Excel

@@ -800,8 +800,12 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
         "demote_specialist_if_no_grants(p_target_user_id uuid)",
         "effective_ward_restriction_windows(p_ward_id uuid, p_start date, p_end date)",
         "external_support_staff_profiles(p_target_ward_id uuid)",
+        "float_out_target_ward_night_governance(p_home_ward_id uuid, p_target_ward_id uuid)",
         "promote_specialist_role(p_target_user_id uuid)",
         "published_external_night_assignments(p_ward_id uuid, p_range_start date, "
+        "p_range_end date)",
+        "published_external_night_audit(p_ward_id uuid, p_range_start date, p_range_end date)",
+        "published_support_staff_night_audit(p_target_ward_id uuid, p_range_start date, "
         "p_range_end date)",
         "resolve_ai_session(p_dsh_session_id text)",
         "resolve_user_org_scopes(p_user_id uuid)",
@@ -813,7 +817,7 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
         "p_new_ward_id uuid, p_new_staff_id uuid)",
     }
     expected_all_secdef = expected_trigger_secdef | expected_callable_secdef
-    assert len(expected_all_secdef) == 21
+    assert len(expected_all_secdef) == 24
     actual_sigs = {f"{proname}({identity_args})" for proname, identity_args, *_ in secdef_rows}
     assert actual_sigs == expected_all_secdef, (
         f"Unexpected SECURITY DEFINER set diff: "
@@ -951,6 +955,101 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
                 (str(t), str(wa)),
             )
             app_conn.execute("SELECT bump_period_requests_version(%s)", (period_id,))
+
+        # 2f. float_out_target_ward_night_governance: fail-closed under empty/nurse/ungranted/
+        #     unauthorized/revoked support grant
+        wa2 = admin.create_ward(
+            owner, t, "WA2", "心内二区", [env["campus_a"]], department_id=env["dept_a"]
+        )
+        owner.execute(
+            "INSERT INTO rule_governance_switch "
+            "(id, tenant_id, scope_level, scope_id, night_interval_hours, monthly_night_max, "
+            "consecutive_night_max, updated_by) "
+            "VALUES (%s, %s, 'ward', %s, 60, 2, 1, %s)",
+            (uuid.uuid4(), t, wa2, env["nd_tenant"]),
+        )
+        # No support grant yet -> head_nurse of wa MUST get 0 rows
+        with app_conn.transaction():
+            app_conn.execute(
+                "SELECT set_config('app.tenant_id', %s, true), "
+                "set_config('app.actor_role', 'head_nurse', true), "
+                "set_config('app.read_ward_ids', %s, true)",
+                (str(t), str(wa)),
+            )
+            assert (
+                app_conn.execute(
+                    "SELECT * FROM float_out_target_ward_night_governance(%s, %s)",
+                    (wa, wa2),
+                ).fetchall()
+                == []
+            )
+        # Active support grant -> head_nurse of wa gets target ward night governance;
+        # nurse / empty role / unauthorized ward (wa2) still get 0 rows!
+        grant_id = uuid.uuid4()
+        owner.execute(
+            "INSERT INTO staff_support_ward "
+            "(id, tenant_id, department_id, staff_id, home_ward_id, support_ward_id, created_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (grant_id, t, env["dept_a"], sa_id, wa, wa2, env["nd_tenant"]),
+        )
+        with app_conn.transaction():
+            app_conn.execute(
+                "SELECT set_config('app.tenant_id', %s, true), "
+                "set_config('app.actor_role', 'head_nurse', true), "
+                "set_config('app.read_ward_ids', %s, true)",
+                (str(t), str(wa)),
+            )
+            fg_rows = app_conn.execute(
+                "SELECT has_gov_config, night_interval_hours, monthly_night_max, "
+                "consecutive_night_max FROM float_out_target_ward_night_governance(%s, %s)",
+                (wa, wa2),
+            ).fetchall()
+            assert fg_rows == [
+                {
+                    "has_gov_config": True,
+                    "night_interval_hours": 60,
+                    "monthly_night_max": 2,
+                    "consecutive_night_max": 1,
+                }
+            ]
+        for role_val, read_ids in (
+            ("nurse", str(wa)),
+            ("", str(wa)),
+            ("head_nurse", str(wa2)),
+        ):
+            with app_conn.transaction():
+                app_conn.execute(
+                    "SELECT set_config('app.tenant_id', %s, true), "
+                    "set_config('app.actor_role', %s, true), "
+                    "set_config('app.read_ward_ids', %s, true)",
+                    (str(t), role_val, read_ids),
+                )
+                assert (
+                    app_conn.execute(
+                        "SELECT * FROM float_out_target_ward_night_governance(%s, %s)",
+                        (wa, wa2),
+                    ).fetchall()
+                    == []
+                )
+        # Revoked support grant -> head_nurse of wa gets 0 rows again!
+        owner.execute(
+            "UPDATE staff_support_ward SET revoked_at = now() WHERE id = %s",
+            (grant_id,),
+        )
+        with app_conn.transaction():
+            app_conn.execute(
+                "SELECT set_config('app.tenant_id', %s, true), "
+                "set_config('app.actor_role', 'head_nurse', true), "
+                "set_config('app.read_ward_ids', %s, true)",
+                (str(t), str(wa)),
+            )
+            assert (
+                app_conn.execute(
+                    "SELECT * FROM float_out_target_ward_night_governance(%s, %s)",
+                    (wa, wa2),
+                ).fetchall()
+                == []
+            )
 
 
 def test_p1_06_atomic_false_rejected_records_isolated_across_campuses(

@@ -425,6 +425,7 @@ def execute_swap(
             assignments=resolved_assignments,
             ward_id=scope.ward_id,
             conn=conn,
+            unverified_historical_nights=snap.unverified_historical_nights,
         )
         if checked["hard_violations"]:
             problems = [

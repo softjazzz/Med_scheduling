@@ -613,25 +613,65 @@ def _select_deduplicated_night_entries(
         (tenant_id, ward_id, settlement_month),
     ).fetchall()
 
+    non_actual_cross_starts: dict[uuid.UUID, set[date]] = {}
+    unattributed_actual_cross_dates: dict[uuid.UUID, set[date]] = {}
+    for row in raw_entries:
+        if not bool(row["is_cross_midnight"]):
+            continue
+        sk = str(row["source_kind"])
+        if sk != "actual_attendance":
+            non_actual_cross_starts.setdefault(row["staff_id"], set()).add(row["work_date"])
+        else:
+            idem_pre = str(row.get("idempotency_key") or "")
+            explicit_attr = (
+                bool(row.get("work_date_attributed"))
+                or bool(row.get("has_punch_record"))
+                or idem_pre.startswith("att:")
+            )
+            if not explicit_attr:
+                unattributed_actual_cross_dates.setdefault(row["staff_id"], set()).add(
+                    row["work_date"]
+                )
+
     grouped: dict[tuple[uuid.UUID, date], list[dict[str, Any]]] = {}
     for row in raw_entries:
         wdate: date = row["work_date"]
         source_kind = str(row["source_kind"])
         idem = str(row.get("idempotency_key") or "")
-        # R3-Fix 4: Explicit attribution-date marker eliminates fragile adjacency guessing:
+        # R3-Fix 4 / R4-B P1-2: Explicit attribution-date marker eliminates fragile adjacency
+        # guessing:
         # - Non-actual_attendance rows (published_plan, manual_supplement, etc.) store shift
         #   start date, so shift_end_date cross-midnight shifts advance by +1 day.
-        # - actual_attendance rows with work_date_attributed=true (all current-API manual rows
-        #   regardless of default/custom idempotency_key, plus gate/Excel punches) ALREADY store
-        #   the authoritative attributed date and are NEVER shifted onto an adjacent night.
-        # - Only genuine pre-0027 legacy manual actual_attendance rows (work_date_attributed=false,
-        #   no punch record, non-'att:' key) stored shift start date unconditionally and advance
-        #   by +1 day under shift_end_date to deduplicate cleanly with published_plan.
+        # - actual_attendance rows with work_date_attributed=true (all post-0027 API manual rows
+        #   regardless of default/custom idempotency_key, 0028-backfilled 0026/fede21b rows, plus
+        #   gate/Excel punches) ALREADY store the authoritative attributed date and are NEVER
+        #   shifted onto an adjacent night.
+        # - Pre-0027 unflagged (work_date_attributed=false) manual actual_attendance rows:
+        #   * Structural fallback if work_date falls in settlement_month and matches a non-actual
+        #     cross-midnight shift at work_date - 1 (when either no non-actual starts on work_date
+        #     or no unattributed actual occupies work_date - 1), or work_date + 1 leaves
+        #     settlement_month -> treat as already attributed so it never double-shifts.
+        #   * True pre-fede21b (0022/0025) rows stored shift start date and advance by +1 day
+        #     under shift_end_date to deduplicate cleanly with published_plan.
         is_attributed = source_kind == "actual_attendance" and (
             bool(row.get("work_date_attributed"))
             or bool(row.get("has_punch_record"))
             or idem.startswith("att:")
         )
+        if (
+            not is_attributed
+            and source_kind == "actual_attendance"
+            and bool(row["is_cross_midnight"])
+            and cross_midnight_attribution == "shift_end_date"
+            and wdate.strftime("%Y-%m") == settlement_month
+        ):
+            starts = non_actual_cross_starts.get(row["staff_id"], set())
+            actual_dates = unattributed_actual_cross_dates.get(row["staff_id"], set())
+            prev_day = wdate - timedelta(days=1)
+            if (prev_day in starts and (wdate not in starts or prev_day not in actual_dates)) or (
+                wdate + timedelta(days=1)
+            ).strftime("%Y-%m") != settlement_month:
+                is_attributed = True
         if (
             bool(row["is_cross_midnight"])
             and cross_midnight_attribution == "shift_end_date"

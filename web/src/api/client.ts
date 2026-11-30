@@ -1,6 +1,8 @@
 // HTTP client for nsched-api: bearer token, idempotency keys, problem+json errors.
 // The server is the source of truth; this module never computes results itself.
 
+import { resolveDownloadFilename } from "../printHelpers";
+
 const TOKEN_KEY = "nsched.token";
 const BASE = "/api/v1";
 
@@ -67,7 +69,13 @@ async function request<T>(
   method: string,
   path: string,
   body?: unknown,
-  options: { write?: boolean; raw?: boolean; form?: FormData; extraHeaders?: Record<string, string> } = {},
+  options: {
+    write?: boolean;
+    raw?: boolean;
+    rawWithMeta?: boolean;
+    form?: FormData;
+    extraHeaders?: Record<string, string>;
+  } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
   const token = getToken();
@@ -95,6 +103,12 @@ async function request<T>(
     }
     throw new ApiError(resp.status, problem);
   }
+  if (options.rawWithMeta) {
+    return {
+      blob: await resp.blob(),
+      contentDisposition: resp.headers.get("Content-Disposition"),
+    } as T;
+  }
   if (options.raw) return (await resp.blob()) as T;
   return (await resp.json()) as T;
 }
@@ -109,15 +123,31 @@ export const api = {
   upload: <T>(path: string, form: FormData, write: boolean) =>
     request<T>("POST", path, undefined, { form, write }),
   blob: (path: string) => request<Blob>("GET", path, undefined, { raw: true }),
+  blobWithMeta: (path: string) =>
+    request<{ blob: Blob; contentDisposition: string | null }>("GET", path, undefined, {
+      rawWithMeta: true,
+    }),
 };
 
 /** Download a protected file (the token cannot go in a plain link). */
-export async function download(path: string, filename: string): Promise<void> {
-  const blob = await api.blob(path);
+export async function download(
+  path: string,
+  filename: string,
+  options: { preferServerFilename?: boolean } = {},
+): Promise<void> {
+  let blob: Blob;
+  let effectiveFilename = filename;
+  if (options.preferServerFilename) {
+    const res = await api.blobWithMeta(path);
+    blob = res.blob;
+    effectiveFilename = resolveDownloadFilename(res.contentDisposition, filename);
+  } else {
+    blob = await api.blob(path);
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = effectiveFilename;
   document.body.appendChild(a);
   a.click();
   a.remove();

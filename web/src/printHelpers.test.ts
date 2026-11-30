@@ -8,6 +8,8 @@ import {
   evaluatePrintState,
   evaluatePrintViewPhase,
   formatMonthlyCell,
+  parseContentDispositionFilename,
+  resolveDownloadFilename,
   resolveMonthlyExportDescriptor,
 } from "./printHelpers";
 
@@ -339,5 +341,47 @@ describe("R3-B: PrintView & PrintMonthlyView first-load error state", () => {
       error: null,
     });
     expect(ok).toEqual({ phase: "ready", draft: false, error: null });
+  });
+});
+
+describe("R4-B P2-2: Content-Disposition server filename parsing & fallback", () => {
+  it("parses RFC 5987 UTF-8 filename* and overrides stale client draft fallback", () => {
+    const encoded = encodeURIComponent("心内一区-2026-10-月度排班.xlsx");
+    const header = `attachment; filename*=UTF-8''${encoded}`;
+    expect(parseContentDispositionFilename(header)).toBe("心内一区-2026-10-月度排班.xlsx");
+    expect(resolveDownloadFilename(header, "月度排班-2026-10-草案.xlsx")).toBe(
+      "心内一区-2026-10-月度排班.xlsx",
+    );
+  });
+
+  it("parses quoted and unquoted ASCII filename parameters", () => {
+    expect(
+      parseContentDispositionFilename('attachment; filename="ward-a-2026-10.xlsx"'),
+    ).toBe("ward-a-2026-10.xlsx");
+    expect(parseContentDispositionFilename("attachment; filename=monthly-report.xlsx")).toBe(
+      "monthly-report.xlsx",
+    );
+  });
+
+  it("prefers filename* over plain filename when both are present", () => {
+    const encoded = encodeURIComponent("神外一区-2026-10-月度排班-草案.xlsx");
+    const header = `attachment; filename="fallback.xlsx"; filename*=utf-8''${encoded}`;
+    expect(parseContentDispositionFilename(header)).toBe("神外一区-2026-10-月度排班-草案.xlsx");
+  });
+
+  it("falls back safely when header is absent, malformed, or path-only", () => {
+    expect(resolveDownloadFilename(null, "月度排班-2026-10.xlsx")).toBe("月度排班-2026-10.xlsx");
+    expect(resolveDownloadFilename(undefined, "月度排班-2026-10.xlsx")).toBe(
+      "月度排班-2026-10.xlsx",
+    );
+    expect(
+      resolveDownloadFilename("attachment; filename*=UTF-8''%E0%A4%A", "月度排班-2026-10.xlsx"),
+    ).toBe("月度排班-2026-10.xlsx");
+    expect(
+      parseContentDispositionFilename('attachment; filename="../nested/report.xlsx"'),
+    ).toBe("report.xlsx");
+    expect(resolveDownloadFilename('attachment; filename=".."', "fallback.xlsx")).toBe(
+      "fallback.xlsx",
+    );
   });
 });

@@ -35,6 +35,8 @@ RECORD_KIND_ZH: dict[str, str] = {
     "night_allowance_item": "夜班费申报明细",
     "oncall_event": "听班实到事件",
     "change_request": "加减班变更申请",
+    "attendance_punch": "门禁考勤打卡",
+    "roster_version": "已发布排班版本",
 }
 
 STATUS_ZH: dict[str, str] = {

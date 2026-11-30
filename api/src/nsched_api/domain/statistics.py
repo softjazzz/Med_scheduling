@@ -44,7 +44,7 @@ def statistics(
         rows = conn.execute(
             """
             SELECT p.id, p.start_date, p.end_date, v.version AS roster_version,
-                   p.published_version, v.cells, i.problem
+                   p.published_version, v.cells, v.assignments, i.problem
             FROM schedule_period p
             JOIN roster_version v ON v.period_id = p.id
                  AND v.version = p.published_version
@@ -59,7 +59,7 @@ def statistics(
         rows = conn.execute(
             """
             SELECT p.id, p.start_date, p.end_date, v.version AS roster_version,
-                   p.published_version, v.cells, i.problem
+                   p.published_version, v.cells, v.assignments, i.problem
             FROM schedule_period p
             JOIN roster_version v ON v.period_id = p.id
                  AND v.version = coalesce(p.published_version, p.roster_version)
@@ -78,7 +78,13 @@ def statistics(
         if parsed.problem is None:
             continue
         problem = parsed.problem
-        report = quality_report(problem, cells_to_roster(row["cells"], row["start_date"]))
+        report = quality_report(
+            problem,
+            cells_to_roster(row["cells"], row["start_date"]),
+            assignments=row["assignments"],
+            ward_id=ward_id,
+            conn=conn,
+        )
         shift_scheduled: dict[str, int] = {}
         if nurse_view:
             for st in problem.shift_types:

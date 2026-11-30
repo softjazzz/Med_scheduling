@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import calendar
 import copy
 import hashlib
 import json
+import math
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -12,6 +14,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from nsched_engine.problem.models import ShiftSelector, StaffSelector
+from nsched_engine.problem.validate import MAX_HISTORY_DAYS
 from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
 
 from nsched_api.db import Conn
@@ -23,8 +26,14 @@ from nsched_api.domain.config import (
     load_shift_types,
     load_staff,
 )
+from nsched_api.domain.quality import SEASON_SYSTEM_RULE_PREFIX
 from nsched_api.domain.rosters import _normalize_segments, period_dates
-from nsched_api.domain.snapshot import Snapshot, build
+from nsched_api.domain.snapshot import (
+    Snapshot,
+    _external_published_nights,
+    _normalize_external_segments,
+    build,
+)
 from nsched_api.domain.workbench import ONCALL_ONLY_CODE
 from nsched_api.errors import ApiError
 from nsched_api.jobs import locked_cells, locked_oncall_cells, locked_oncall_scopes
@@ -60,6 +69,7 @@ class JointSnapshot:
     support_auth_fingerprint: str = ""
     ward_support_fingerprints: dict[uuid.UUID, str] = field(default_factory=dict)
     locked_oncall_scopes: dict[str, dict[str, str]] = field(default_factory=dict)
+    unverified_historical_nights: tuple[dict[str, Any], ...] = ()
 
 
 def compute_support_auth_fingerprint(rows: Sequence[Mapping[str, Any]]) -> str:
@@ -301,7 +311,7 @@ def _allocate_joint_shifts(
                 )
                 seasonal_rules.append(
                     {
-                        "id": f"season-{wcode}-{safe_ecode}"[:60],
+                        "id": f"{SEASON_SYSTEM_RULE_PREFIX}{wcode}-{safe_ecode}"[:60],
                         "template": "T03",
                         "priority": "hard",
                         "business_label": f"{wcode} 季节时段切换约束（{orig}）",
@@ -512,7 +522,15 @@ def _assemble_joint_problem(
     combined_tail: list[dict[str, Any]] = []
     combined_oncall_tail: list[dict[str, Any]] = []
     combined_external_nights: list[dict[str, Any]] = []
+    combined_unverified_nights: list[dict[str, Any]] = []
     combined_replaced_ids: set[str] = set()
+    seen_ext_night_keys: set[tuple[str, str]] = set()
+    seen_ext_night_slots: set[tuple[str, str, str]] = set()
+    seen_unverified_keys: set[tuple[str, str]] = set()
+    combined_tail_keys: set[tuple[str, str]] = set()
+    staff_night_ecodes_by_jid: dict[str, list[str]] = {}
+    max_joint_night_interval = 48
+    all_joint_period_ids = {str(p_week["id"]) for _wid, p_week, _widx in ward_period_metas}
     combined_ledgers: dict[str, dict[str, int]] = {}
     emergency_allow_t2_t3 = False
     enforce_overlap = False
@@ -566,13 +584,20 @@ def _assemble_joint_problem(
             rule = copy.deepcopy(raw_rule)
             tmpl = str(rule.get("template", ""))
             orig_rid = str(rule["id"])
-            # P0-06 & R3-A Item 2: Governance mentor capacity, pregnancy/lactation restrictions,
-            # and independent-duty bans are emitted directly below across ALL serviceable wards
-            # (even when a nurse's home ward has no night/high-risk/tier2 shifts of its own!).
+            # P0-06, R3-A Item 2, R4-A P0-1: Governance mentor capacity, pregnancy/lactation
+            # restrictions, independent-duty bans, and night governance rules (48h interval,
+            # monthly night cap, consecutive night max) are emitted directly below across ALL
+            # serviceable wards (even when a nurse's home ward is day-only!).
             if (
                 (tmpl == "T08" and orig_rid == "gov-mentor-capacity")
                 or orig_rid.startswith("gov-restrict-")
-                or orig_rid == "gov-independent-duty"
+                or orig_rid
+                in (
+                    "gov-independent-duty",
+                    "gov-night-interval",
+                    "gov-monthly-night-max",
+                    "gov-consecutive-night-max",
+                )
             ):
                 continue
             rule["id"] = _safe_rule_id(wcode, orig_rid, used_rule_ids)
@@ -782,6 +807,88 @@ def _assemble_joint_problem(
                     }
                 )
 
+        # R4-A P0-1: Emit night governance rules (48h interval, monthly night cap, consecutive
+        # night max) for EVERY staff member who can serve in any ward with night shifts,
+        # including regular nurses from day-only home wards floating to night-bearing wards!
+        night_gov_groups: dict[tuple[tuple[str, ...], int, int, int], list[str]] = {}
+        ward_max_interval = 0
+        for s in raw_staff_by_ward[wid]:
+            jid = code_map.get(str(s["code"]))
+            if jid is None:
+                continue
+            sup_wids = support_ward_uuids_by_staff.get(s["id"], set()) & ordered_ward_set
+            serviceable_wids = sorted({wid} | sup_wids)
+            night_wids = [swid for swid in serviceable_wids if ward_night_ecodes[swid]]
+            gov_wids = [swid for swid in serviceable_wids if ward_snaps[swid].has_governance_config]
+            if not night_wids or not gov_wids:
+                continue
+            staff_nights = sorted({ec for swid in night_wids for ec in ward_night_ecodes[swid]})
+            eff_interval = max(
+                int(ward_snaps[swid].governance_effective.get("night_interval_hours", 48))
+                for swid in gov_wids
+            )
+            eff_monthly_max = min(
+                int(ward_snaps[swid].governance_effective.get("monthly_night_max", 8))
+                for swid in gov_wids
+            )
+            eff_consec_max = min(
+                int(ward_snaps[swid].governance_effective.get("consecutive_night_max", 3))
+                for swid in gov_wids
+            )
+            ward_max_interval = max(ward_max_interval, eff_interval)
+            max_joint_night_interval = max(max_joint_night_interval, eff_interval)
+            staff_night_ecodes_by_jid[jid] = staff_nights
+            night_gov_groups.setdefault(
+                (tuple(staff_nights), eff_interval, eff_monthly_max, eff_consec_max), []
+            ).append(jid)
+
+        for (n_codes, n_interval, n_monthly_max, n_consec_max), jids in night_gov_groups.items():
+            sorted_jids = sorted(jids)
+            codes_list = list(n_codes)
+            combined_rules.append(
+                {
+                    "id": _safe_rule_id(wcode, "gov-night-interval", used_rule_ids),
+                    "template": "T05",
+                    "priority": "hard",
+                    "business_label": f"夜班间隔不少于{n_interval}小时",
+                    "params": {
+                        "staff": {"ids": sorted_jids},
+                        "kind": "min_shift_interval",
+                        "shifts": {"codes": codes_list},
+                        "min_interval_hours": n_interval,
+                    },
+                }
+            )
+            combined_rules.append(
+                {
+                    "id": _safe_rule_id(wcode, "gov-monthly-night-max", used_rule_ids),
+                    "template": "T06",
+                    "priority": "hard",
+                    "business_label": f"自然月有效夜班上限（{n_monthly_max}个）",
+                    "params": {
+                        "staff": {"ids": sorted_jids},
+                        "basis": "shifts",
+                        "shifts": {"codes": codes_list},
+                        "window": "month",
+                        "max": n_monthly_max,
+                        "include_external_published_nights": True,
+                    },
+                }
+            )
+            combined_rules.append(
+                {
+                    "id": _safe_rule_id(wcode, "gov-consecutive-night-max", used_rule_ids),
+                    "template": "T07",
+                    "priority": "hard",
+                    "business_label": f"连续夜班上限（{n_consec_max}天）",
+                    "params": {
+                        "staff": {"ids": sorted_jids},
+                        "shifts": {"codes": codes_list},
+                        "max_run": n_consec_max,
+                    },
+                }
+            )
+
         # P0-06: Unified service-ward mentor capacity rule counting ALL interns (local + external
         # supporters) against ALL qualified mentors (local + external supporters) serving in `wid`.
         service_intern_jids = sorted(
@@ -864,6 +971,7 @@ def _assemble_joint_problem(
                 orig_sc = str(tail_item["shift_code"])
                 mapped_sc = _pick_variant_code(wid, orig_sc, None, ward_code_variants)
                 combined_tail.append(dict(tail_item) | {"staff_id": jid, "shift_code": mapped_sc})
+                combined_tail_keys.add((jid, str(tail_item["date"])))
         for oc_tail_item in hist.get("oncall_tail", []):
             jid = code_map.get(str(oc_tail_item["staff_id"]))
             if jid is not None:
@@ -875,8 +983,55 @@ def _assemble_joint_problem(
         for ext_item in hist.get("external_published_nights", []):
             jid = code_map.get(str(ext_item["staff_id"]))
             if jid is not None:
-                combined_external_nights.append(dict(ext_item) | {"staff_id": jid})
+                aid = str(ext_item["assignment_id"])
+                slot_key = (jid, str(ext_item["date"]), str(ext_item.get("slot") or "primary"))
+                if (jid, aid) not in seen_ext_night_keys:
+                    seen_ext_night_keys.add((jid, aid))
+                    seen_ext_night_slots.add(slot_key)
+                    combined_external_nights.append(dict(ext_item) | {"staff_id": jid})
+        for unv_item in single_snap.unverified_historical_nights:
+            jid = code_map.get(str(unv_item["staff_id"]))
+            if jid is not None:
+                aid = str(unv_item["assignment_id"])
+                if (jid, aid) not in seen_unverified_keys:
+                    seen_unverified_keys.add((jid, aid))
+                    combined_unverified_nights.append(dict(unv_item) | {"staff_id": jid})
         combined_replaced_ids.update(hist.get("replaced_assignment_ids", []))
+        # If day-only home ward had no governance config (or narrower night_interval_hours),
+        # load its staff's external published nights directly now that they have night rules.
+        home_loaded_interval = (
+            int(single_snap.governance_effective.get("night_interval_hours", 48))
+            if single_snap.has_governance_config
+            else 0
+        )
+        if ward_max_interval > 0 and (
+            not single_snap.has_governance_config or ward_max_interval > home_loaded_interval
+        ):
+            extra_ext, extra_rep, extra_unv = _external_published_nights(
+                conn,
+                wid,
+                {"id": wid, "start_date": start_date, "end_date": end_date},
+                set(code_map),
+                ward_max_interval,
+                replaced_period_ids=all_joint_period_ids,
+            )
+            combined_replaced_ids.update(extra_rep)
+            for ext_item in extra_ext:
+                jid = code_map.get(str(ext_item["staff_id"]))
+                if jid is not None:
+                    aid = str(ext_item["assignment_id"])
+                    slot_key = (jid, str(ext_item["date"]), str(ext_item.get("slot") or "primary"))
+                    if (jid, aid) not in seen_ext_night_keys:
+                        seen_ext_night_keys.add((jid, aid))
+                        seen_ext_night_slots.add(slot_key)
+                        combined_external_nights.append(dict(ext_item) | {"staff_id": jid})
+            for unv_item in extra_unv:
+                jid = code_map.get(str(unv_item["staff_id"]))
+                if jid is not None:
+                    aid = str(unv_item["assignment_id"])
+                    if (jid, aid) not in seen_unverified_keys:
+                        seen_unverified_keys.add((jid, aid))
+                        combined_unverified_nights.append(dict(unv_item) | {"staff_id": jid})
         for lkey, balances_map in (hist.get("ledgers") or {}).items():
             dest = combined_ledgers.setdefault(lkey, {})
             for orig_code, val in balances_map.items():
@@ -937,6 +1092,110 @@ def _assemble_joint_problem(
                 },
             }
         )
+
+    # R4-A P0-1: Also check published_support_staff_night_audit on target wards so historical
+    # external-support nights published only on the target ward (not yet on home ward) are
+    # never missed, and backfill pre-horizon primary nights into combined_tail for T07.
+    if staff_night_ecodes_by_jid:
+        margin_days = math.ceil(max_joint_night_interval / 24) + 2
+        first_month_start = start_date.replace(day=1)
+        last_month_end = date(
+            end_date.year, end_date.month, calendar.monthrange(end_date.year, end_date.month)[1]
+        )
+        audit_start = min(first_month_start, start_date - timedelta(days=margin_days))
+        audit_end = max(last_month_end, end_date + timedelta(days=margin_days))
+        for wid in ordered_ward_ids:
+            if not supporters_to_ward.get(wid) or not ward_night_ecodes[wid]:
+                continue
+            sup_rows = conn.execute(
+                """
+                SELECT staff_id, assignment_id, work_date, shift_code, slot, segments,
+                       source_ward_id, source_period_id, source_version, night_status
+                  FROM published_support_staff_night_audit(%s, %s, %s)
+                """,
+                (wid, audit_start, audit_end),
+            ).fetchall()
+            for srow in sup_rows:
+                jid = jid_by_staff_uuid.get(srow["staff_id"])
+                if jid is None or jid not in staff_night_ecodes_by_jid:
+                    continue
+                aid = str(srow["assignment_id"])
+                source_pid = (
+                    str(srow["source_period_id"]) if srow["source_period_id"] is not None else None
+                )
+                if source_pid is not None and source_pid in all_joint_period_ids:
+                    combined_replaced_ids.add(aid)
+                    continue
+                status = str(srow.get("night_status") or "true")
+                if status == "unknown":
+                    if (jid, aid) not in seen_unverified_keys:
+                        seen_unverified_keys.add((jid, aid))
+                        combined_unverified_nights.append(
+                            {
+                                "assignment_id": aid,
+                                "staff_id": jid,
+                                "date": srow["work_date"].isoformat(),
+                                "shift_code": str(srow["shift_code"]),
+                                "slot": str(srow["slot"] or "primary"),
+                                "source_ward_id": (
+                                    str(srow["source_ward_id"])
+                                    if srow["source_ward_id"] is not None
+                                    else None
+                                ),
+                                "source_period_id": source_pid,
+                                "source_version": int(srow["source_version"] or 1),
+                            }
+                        )
+                    continue
+                work_iso = srow["work_date"].isoformat()
+                slot_str = str(srow["slot"] or "primary")
+                if (jid, aid) in seen_ext_night_keys or (
+                    jid,
+                    work_iso,
+                    slot_str,
+                ) in seen_ext_night_slots:
+                    continue
+                seen_ext_night_keys.add((jid, aid))
+                seen_ext_night_slots.add((jid, work_iso, slot_str))
+                ext_entry: dict[str, Any] = {
+                    "assignment_id": aid,
+                    "staff_id": jid,
+                    "date": work_iso,
+                    "shift_code": str(srow["shift_code"]),
+                    "slot": slot_str,
+                    "segments": _normalize_external_segments(srow["segments"]),
+                    "source_version": int(srow["source_version"] or 1),
+                }
+                if srow["source_ward_id"] is not None:
+                    ext_entry["source_ward_id"] = str(srow["source_ward_id"])
+                if source_pid is not None:
+                    ext_entry["source_period_id"] = source_pid
+                combined_external_nights.append(ext_entry)
+
+        hist_first = start_date - timedelta(days=MAX_HISTORY_DAYS)
+        for ext_item in combined_external_nights:
+            if str(ext_item.get("slot") or "primary") != "primary":
+                continue
+            ext_aid = str(ext_item.get("assignment_id") or "")
+            if ext_aid in combined_replaced_ids:
+                continue
+            ext_day = date.fromisoformat(str(ext_item["date"]))
+            if not (hist_first <= ext_day < start_date):
+                continue
+            jid = str(ext_item["staff_id"])
+            if (jid, str(ext_item["date"])) in combined_tail_keys:
+                continue
+            n_codes = staff_night_ecodes_by_jid.get(jid)
+            if not n_codes:
+                continue
+            combined_tail.append(
+                {
+                    "staff_id": jid,
+                    "date": str(ext_item["date"]),
+                    "shift_code": n_codes[0],
+                }
+            )
+            combined_tail_keys.add((jid, str(ext_item["date"])))
 
     history_out: dict[str, Any] = {"tail": combined_tail}
     if combined_oncall_tail:
@@ -1004,6 +1263,7 @@ def _assemble_joint_problem(
         support_auth_fingerprint=support_auth_fp,
         ward_support_fingerprints=ward_support_fps,
         locked_oncall_scopes=dict(locked_oncall_scopes_map or {}),
+        unverified_historical_nights=tuple(combined_unverified_nights),
     )
 
 
