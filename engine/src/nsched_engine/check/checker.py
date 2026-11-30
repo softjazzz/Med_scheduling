@@ -29,7 +29,13 @@ from nsched_engine.problem.models import (
     StaffSelector,
 )
 from nsched_engine.problem.validate import ValidatedProblem
-from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
+from nsched_engine.selectors import (
+    date_matches,
+    resolve_coverage_shifts,
+    resolve_dates,
+    resolve_shifts,
+    resolve_staff,
+)
 from nsched_engine.templates.params import (
     AvailabilityParams,
     CounterParams,
@@ -199,6 +205,24 @@ class _Context:
                 for a in self.index.oncall_tail_for(staff_id, day)
             )
         return any(a.shift_code == code for a in self.oncall_by_cell.get((staff_id, day), ()))
+
+    def matching_codes(self, staff_id: str, day: date, codes: frozenset[str]) -> list[str]:
+        """All assigned shift codes (primary + on-call, including history) matching ``codes``."""
+        found: list[str] = []
+        pcode = self.code(staff_id, day)
+        if pcode is not None and pcode in codes:
+            found.append(pcode)
+        if day < self.start:
+            for oc in self.index.oncall_tail_for(staff_id, day):
+                if oc.shift_code in codes:
+                    oshift = self.index.shifts.get(oc.shift_code)
+                    if oshift is not None and oshift.slot == oc.slot:
+                        found.append(oc.shift_code)
+        else:
+            for oc in self.oncall_by_cell.get((staff_id, day), ()):
+                if oc.shift_code in codes:
+                    found.append(oc.shift_code)
+        return found
 
 
 def _v(
@@ -554,10 +578,14 @@ def _timeline_overlap(ctx: _Context) -> Iterator[Violation]:
             if pshift is not None and pshift.slot == "primary" and pshift.state == "work":
                 items.append((day, pshift.code, True, True, list(_segment_bounds(pshift, day))))
             for oc in ctx.oncall_by_cell.get((staff_id, day), ()):
-                oshift = ctx.index.shifts.get(oc.shift_code)
-                if oshift is not None and oshift.slot == oc.slot and oshift.segments:
+                oc_segs: Sequence[Segment] = oc.segments
+                if not oc_segs:
+                    oshift = ctx.index.shifts.get(oc.shift_code)
+                    if oshift is not None and oshift.slot == oc.slot:
+                        oc_segs = oshift.segments
+                if oc_segs:
                     items.append(
-                        (day, oc.shift_code, False, True, list(_segment_bounds(oshift, day)))
+                        (day, oc.shift_code, False, True, list(_segments_bounds(oc_segs, day)))
                     )
         for idx_a, (da, ca, pa, in_ha, segs_a) in enumerate(items):
             for db, cb, pb, in_hb, segs_b in items[idx_a + 1 :]:
@@ -583,34 +611,60 @@ def _coverage(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterator[
     staff = [
         s for s in resolve_staff(p.staff, ctx.problem) if ctx.index.staff[s].counts_for_coverage
     ]
-    shifts = resolve_shifts(p.shifts, ctx.problem)
+    shifts = resolve_coverage_shifts(p.shifts, ctx.problem)
     codes = tuple(sorted(shifts))
     work_codes = ctx.index.work_codes
+    multi_slot = len({ctx.index.shifts[c].slot for c in shifts}) > 1
     for day in resolve_dates(p.dates, ctx.problem):
         if p.ward_id is None:
-            count = sum(1 for s in staff if ctx.code(s, day) in shifts)
-            if ctx.oncall_by_cell:
-                count += sum(
+            if not multi_slot:
+                count = sum(1 for s in staff if ctx.code(s, day) in shifts)
+                if ctx.oncall_by_cell:
+                    count += sum(
+                        1
+                        for s in staff
+                        for a in ctx.oncall_by_cell.get((s, day), ())
+                        if a.shift_code in shifts
+                    )
+            else:
+                count = sum(
                     1
                     for s in staff
-                    for a in ctx.oncall_by_cell.get((s, day), ())
-                    if a.shift_code in shifts
+                    if (ctx.code(s, day) in shifts)
+                    or any(a.shift_code in shifts for a in ctx.oncall_by_cell.get((s, day), ()))
                 )
         else:
-            count = sum(
-                1
-                for s in staff
-                if (code := ctx.code(s, day)) in shifts
-                and code in work_codes
-                and ctx.service_ward(s, day) == p.ward_id
-            )
-            if ctx.oncall_by_cell:
-                count += sum(
+            if not multi_slot:
+                count = sum(
                     1
                     for s in staff
-                    if ctx.index.staff[s].home_ward_id == p.ward_id
-                    for a in ctx.oncall_by_cell.get((s, day), ())
-                    if a.shift_code in shifts
+                    if (code := ctx.code(s, day)) in shifts
+                    and code in work_codes
+                    and ctx.service_ward(s, day) == p.ward_id
+                )
+                if ctx.oncall_by_cell:
+                    count += sum(
+                        1
+                        for s in staff
+                        if ctx.index.staff[s].home_ward_id == p.ward_id
+                        for a in ctx.oncall_by_cell.get((s, day), ())
+                        if a.shift_code in shifts
+                    )
+            else:
+                count = sum(
+                    1
+                    for s in staff
+                    if (
+                        (code := ctx.code(s, day)) in shifts
+                        and code in work_codes
+                        and ctx.service_ward(s, day) == p.ward_id
+                    )
+                    or (
+                        ctx.index.staff[s].home_ward_id == p.ward_id
+                        and any(
+                            a.shift_code in shifts for a in ctx.oncall_by_cell.get((s, day), ())
+                        )
+                    )
                 )
         if p.min is not None and count < p.min:
             yield _v(
@@ -706,14 +760,17 @@ def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
         after = resolve_shifts(p.to_shifts, ctx.problem)
         for staff_id in staff:
             for day, nxt in pairs:
-                a, b = ctx.code(staff_id, day), ctx.code(staff_id, nxt)
-                if a in before and b in after:
+                a_codes = ctx.matching_codes(staff_id, day, before)
+                b_codes = ctx.matching_codes(staff_id, nxt, after)
+                excess = len(a_codes) + len(b_codes) - 1
+                if a_codes and b_codes and excess > 0:
                     yield _v(
                         rule,
                         staff_id,
                         (day, nxt),
-                        (a or "", b or ""),
-                        f"{a} followed by {b} is forbidden",
+                        (a_codes[0], b_codes[0]),
+                        f"{a_codes[0]} followed by {b_codes[0]} is forbidden",
+                        excess,
                     )
     elif isinstance(p, TransitionMinRest):
         limit = timedelta(hours=p.min_rest_hours)
@@ -740,20 +797,26 @@ def _transition(ctx: _Context, rule: RuleInstance, p: TemplateParams) -> Iterato
         steps = [resolve_shifts(step, ctx.problem) for step in p.steps]
         for staff_id in staff:
             for i, day in enumerate(ext):
-                if ctx.code(staff_id, day) not in steps[0]:
+                trigger_codes = ctx.matching_codes(staff_id, day, steps[0])
+                if not trigger_codes:
                     continue
                 for k in range(1, len(steps)):
                     if i + k >= len(ext):
                         break
                     later = ext[i + k]
-                    code = ctx.code(staff_id, later)
-                    if later >= ctx.start and code not in steps[k]:
+                    if later < ctx.start:
+                        continue
+                    later_codes = ctx.matching_codes(staff_id, later, steps[k])
+                    shortfall = len(trigger_codes) - len(later_codes)
+                    if shortfall > 0:
+                        code = ctx.code(staff_id, later)
                         yield _v(
                             rule,
                             staff_id,
                             (day, later),
                             (code or "",),
                             f"step {k + 1} of the sequence is not satisfied",
+                            shortfall,
                         )
 
 
@@ -780,9 +843,13 @@ def _transition_min_shift_interval(
                     horizon_items.append((day, pcode, s_dt, e_dt))
             for oc in ctx.oncall_by_cell.get((staff_id, day), ()):
                 if oc.shift_code in night_codes:
-                    oshift = ctx.index.shifts.get(oc.shift_code)
-                    if oshift is not None and oshift.segments:
-                        s_dt, e_dt = shift_bounds(oshift.segments, day)
+                    oc_segs: Sequence[Segment] = oc.segments
+                    if not oc_segs:
+                        oshift = ctx.index.shifts.get(oc.shift_code)
+                        if oshift is not None and oshift.slot == oc.slot:
+                            oc_segs = oshift.segments
+                    if oc_segs:
+                        s_dt, e_dt = shift_bounds(oc_segs, day)
                         horizon_items.append((day, oc.shift_code, s_dt, e_dt))
 
         ext_items: list[tuple[date, str, datetime, datetime]] = []

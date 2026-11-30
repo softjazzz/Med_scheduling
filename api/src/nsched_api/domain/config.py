@@ -185,15 +185,17 @@ def _shift_slot(tags: list[str] | tuple[str, ...] | set[str]) -> str | None:
 
 
 def engine_shift(row: Mapping[str, Any], *, on_date: date | None = None) -> dict[str, Any]:
+    tags = sorted(row["tags"])
     shift: dict[str, Any] = {
         "code": row["code"],
         "display_name": row["display_name"],
         "state": row["state"],
         "segments": effective_shift_segments(row, on_date),
         "paid_minutes": row["paid_minutes"],
-        "tags": sorted(row["tags"]),
+        "tags": tags,
+        "is_night": bool(row.get("is_night") or "night" in tags),
     }
-    slot = _shift_slot(row["tags"])
+    slot = _shift_slot(tags)
     if slot is not None:
         shift["slot"] = slot
     for field in ("site", "counts_as_rest_day", "counts_as_work_day"):

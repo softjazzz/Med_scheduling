@@ -1,4 +1,4 @@
-import type { Assignment, Period, RosterVersion } from "./api/types";
+import type { Assignment, MonthlyRosterResponse, Period, RosterVersion } from "./api/types";
 
 export const SLOT_ORDER: Record<string, number> = {
   primary: 0,
@@ -77,4 +77,105 @@ export function formatMonthlyCell(
     return oncallCodes.join(" + ");
   }
   return primaryCode || emptyFallback;
+}
+
+export type PrintViewPhase = "forbidden" | "loading" | "error" | "ready";
+
+/** R3-B: Resolve PrintView phase so initial fetch failures surface an explicit error state
+ * instead of staying stuck on the fullscreen loading spinner.
+ */
+export function evaluatePrintViewPhase(
+  input: PrintReadinessInput & { anyLoading: boolean; error: string | null },
+): { phase: PrintViewPhase; published: boolean; error: string | null } {
+  if (!input.wardId) {
+    return { phase: "forbidden", published: false, error: null };
+  }
+  if (input.error && !input.anyLoading) {
+    return { phase: "error", published: false, error: input.error };
+  }
+  const state = evaluatePrintState(input);
+  if (!state.ready) {
+    return { phase: "loading", published: false, error: null };
+  }
+  return { phase: "ready", published: state.published, error: null };
+}
+
+export interface PrintMonthlyPhaseInput {
+  wardId: string | undefined;
+  month: string;
+  isNurse: boolean;
+  data: MonthlyRosterResponse | undefined;
+  shiftsLoaded: boolean;
+  anyLoading: boolean;
+  anyStale: boolean;
+  error: string | null;
+}
+
+/** R3-B: Resolve PrintMonthlyView phase so initial fetch failures surface an explicit error state
+ * instead of staying stuck on the fullscreen loading spinner.
+ */
+export function evaluatePrintMonthlyPhase(
+  input: PrintMonthlyPhaseInput,
+): { phase: PrintViewPhase; draft: boolean; error: string | null } {
+  if (!input.wardId) {
+    return { phase: "forbidden", draft: false, error: null };
+  }
+  if (input.error && !input.anyLoading) {
+    return { phase: "error", draft: false, error: input.error };
+  }
+  const ready = Boolean(
+    !input.anyLoading &&
+      !input.anyStale &&
+      input.data &&
+      input.shiftsLoaded &&
+      input.data.ward_id === input.wardId &&
+      input.data.month === input.month,
+  );
+  if (!ready || !input.data) {
+    return { phase: "loading", draft: false, error: null };
+  }
+  const hasViolations =
+    !input.isNurse && Boolean(input.data.periods.some((p) => (p.hard_violations ?? 0) > 0));
+  const draft = !input.isNurse && Boolean(input.data.has_draft_weeks || hasViolations);
+  return { phase: "ready", draft, error: null };
+}
+
+export interface MonthlyExportDescriptorInput {
+  wardId: string;
+  requestedMonth: string;
+  isNurse: boolean;
+  data: MonthlyRosterResponse | undefined;
+  loading: boolean;
+  stale: boolean;
+}
+
+/** R3-B: Bind monthly export URL & filename strictly to the loaded month snapshot so switching
+ * months can never stamp a previous month's draft/published status onto the new month's filename.
+ */
+export function resolveMonthlyExportDescriptor(input: MonthlyExportDescriptorInput): {
+  canExport: boolean;
+  month: string;
+  hasDraft: boolean;
+  url: string;
+  filename: string;
+} {
+  const snapshotMatches = Boolean(
+    input.data &&
+      !input.loading &&
+      !input.stale &&
+      input.data.ward_id === input.wardId &&
+      input.data.month === input.requestedMonth,
+  );
+  const loadedMonth = input.data?.month ?? input.requestedMonth;
+  const loadedHasDraft = Boolean(input.data?.has_draft_weeks);
+  const canExport = Boolean(
+    snapshotMatches && input.data && (!input.isNurse || input.data.periods.length > 0),
+  );
+  return {
+    canExport,
+    month: loadedMonth,
+    hasDraft: loadedHasDraft,
+    url: `/wards/${input.wardId}/rosters/monthly/export.xlsx?month=${encodeURIComponent(loadedMonth)}`,
+    filename: `月度排班-${loadedMonth}${loadedHasDraft ? "-草案" : ""}.xlsx`,
+  };
 }

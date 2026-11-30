@@ -272,35 +272,20 @@ def sync_published_period_hours(
             settled_months_cache[m] = is_month_settled(conn, tenant_id, ward_id, m)
         return settled_months_cache[m]
 
-    old_months = conn.execute(
-        "SELECT DISTINCT settlement_month FROM work_hour_entry "
+    old_rows = conn.execute(
+        "SELECT DISTINCT staff_ward_id, settlement_month FROM work_hour_entry "
         "WHERE tenant_id = %s AND ward_id = %s AND caliber = 'plan' "
         "AND source_kind = 'published_plan' AND source_entity_id = %s "
         "AND source_version < %s AND NOT is_superseded",
         (tenant_id, ward_id, str(period_id), int(pub_ver)),
     ).fetchall()
-    months_to_lock: set[str] = {str(r["settlement_month"]).strip() for r in old_months}
-    for d in dates:
-        months_to_lock.add(d.strftime("%Y-%m"))
-    if dates:
-        months_to_lock.add((dates[-1] + timedelta(days=1)).strftime("%Y-%m"))
-    for m_lock in sorted(months_to_lock):
-        lock_ward_settlement_month(conn, tenant_id, ward_id, m_lock)
+    has_old_external = any(r["staff_ward_id"] != ward_id for r in old_rows)
+    old_local_months: set[str] = {
+        str(r["settlement_month"]).strip() for r in old_rows if r["staff_ward_id"] == ward_id
+    }
 
-    for row_m in old_months:
-        m_str = str(row_m["settlement_month"]).strip()
-        if not _is_settled(m_str):
-            conn.execute(
-                "UPDATE work_hour_entry SET is_superseded = true "
-                "WHERE tenant_id = %s AND ward_id = %s AND caliber = 'plan' "
-                "AND source_kind = 'published_plan' AND source_entity_id = %s "
-                "AND source_version < %s AND settlement_month = %s AND NOT is_superseded",
-                (tenant_id, ward_id, str(period_id), int(pub_ver), m_str),
-            )
-
-    created_count = 0
-    existing_count = 0
-    skipped_settled_count = 0
+    local_entries: list[dict[str, Any]] = []
+    external_entries: list[dict[str, Any]] = []
 
     for item in assignments:
         staff_code = str(item.get("staff") or "")
@@ -385,14 +370,75 @@ def sync_published_period_hours(
 
         attr_date = _attributed_work_date(duty_date, is_cross_midnight, cross_attr)
         s_month = attr_date.strftime("%Y-%m")
-        if _is_settled(s_month):
-            skipped_settled_count += 1
-            continue
 
         assign_key = str(
             item.get("assignment_id") or f"{staff_code}:{duty_date.isoformat()}:{slot}"
         )
         idem_key = f"plan:{period_id}:v{pub_ver}:{assign_key}"
+        entry_payload = {
+            "staff_id": target_staff_id,
+            "home_ward_id": target_staff_ward_id,
+            "work_date": duty_date,
+            "settlement_month": s_month,
+            "idempotency_key": idem_key,
+            "shift_code": shift_code,
+            "shift_template_id": template_id,
+            "shift_template_version": template_version,
+            "workload_minutes": workload_minutes,
+            "performance_minutes": performance_minutes,
+            "is_night": is_night,
+            "night_allowance_eligible": night_eligible,
+            "overtime_eligible": overtime_eligible,
+            "perf_eligible": perf_eligible,
+            "is_cross_midnight": is_cross_midnight,
+            "note": f"周发布 v{pub_ver} 自动落账",
+        }
+        if target_staff_ward_id != ward_id:
+            external_entries.append(entry_payload)
+        else:
+            local_entries.append(entry_payload)
+
+    # Acquire ALL involved (ward_id, month) advisory locks in global deterministic ascending
+    # order across both host ward B and every floating nurse's home ward A (deadlock-free).
+    ward_month_locks: set[tuple[uuid.UUID, str]] = set()
+    for r in old_rows:
+        m_old = str(r["settlement_month"]).strip()
+        ward_month_locks.add((ward_id, m_old))
+        ward_month_locks.add((r["staff_ward_id"], m_old))
+    for d in dates:
+        ward_month_locks.add((ward_id, d.strftime("%Y-%m")))
+    if dates:
+        ward_month_locks.add((ward_id, (dates[-1] + timedelta(days=1)).strftime("%Y-%m")))
+    for ext_e in external_entries:
+        ward_month_locks.add((ward_id, ext_e["settlement_month"]))
+        ward_month_locks.add((ext_e["home_ward_id"], ext_e["settlement_month"]))
+    for lock_ward, lock_month in sorted(
+        ward_month_locks, key=lambda pair: f"{tenant_id}:{pair[0]}:{pair[1]}"
+    ):
+        lock_ward_settlement_month(conn, tenant_id, lock_ward, lock_month)
+
+    for m_str in sorted(old_local_months):
+        if not _is_settled(m_str):
+            conn.execute(
+                "UPDATE work_hour_entry SET is_superseded = true "
+                "WHERE tenant_id = %s AND ward_id = %s AND staff_ward_id = %s "
+                "AND caliber = 'plan' AND source_kind = 'published_plan' "
+                "AND source_entity_id = %s AND source_version < %s "
+                "AND settlement_month = %s AND NOT is_superseded",
+                (tenant_id, ward_id, ward_id, str(period_id), int(pub_ver), m_str),
+            )
+
+    created_count = 0
+    existing_count = 0
+    skipped_settled_count = 0
+    created_delta_count = 0
+    existing_delta_count = 0
+
+    for entry in local_entries:
+        s_month = entry["settlement_month"]
+        if _is_settled(s_month):
+            skipped_settled_count += 1
+            continue
 
         res = conn.execute(
             """
@@ -416,24 +462,24 @@ def sync_published_period_hours(
                 uuid7(),
                 tenant_id,
                 ward_id,
-                target_staff_id,
-                target_staff_ward_id,
-                duty_date,
+                entry["staff_id"],
+                ward_id,
+                entry["work_date"],
                 s_month,
                 str(period_id),
                 int(pub_ver),
-                idem_key,
-                shift_code,
-                template_id,
-                template_version,
-                workload_minutes,
-                performance_minutes,
-                is_night,
-                night_eligible,
-                overtime_eligible,
-                perf_eligible,
-                is_cross_midnight,
-                f"周发布 v{pub_ver} 自动落账",
+                entry["idempotency_key"],
+                entry["shift_code"],
+                entry["shift_template_id"],
+                entry["shift_template_version"],
+                entry["workload_minutes"],
+                entry["performance_minutes"],
+                entry["is_night"],
+                entry["night_allowance_eligible"],
+                entry["overtime_eligible"],
+                entry["perf_eligible"],
+                entry["is_cross_midnight"],
+                entry["note"],
                 actor_user_id,
             ),
         ).fetchone()
@@ -442,12 +488,53 @@ def sync_published_period_hours(
         else:
             existing_count += 1
 
+    if external_entries or has_old_external or int(pub_ver) > 1:
+        ext_json = [
+            {
+                "staff_id": str(e["staff_id"]),
+                "home_ward_id": str(e["home_ward_id"]),
+                "work_date": e["work_date"].isoformat(),
+                "settlement_month": e["settlement_month"],
+                "idempotency_key": e["idempotency_key"],
+                "shift_code": e["shift_code"],
+                "shift_template_id": (
+                    str(e["shift_template_id"]) if e["shift_template_id"] is not None else None
+                ),
+                "shift_template_version": e["shift_template_version"],
+                "workload_minutes": e["workload_minutes"],
+                "performance_minutes": e["performance_minutes"],
+                "is_night": e["is_night"],
+                "night_allowance_eligible": e["night_allowance_eligible"],
+                "overtime_eligible": e["overtime_eligible"],
+                "perf_eligible": e["perf_eligible"],
+                "is_cross_midnight": e["is_cross_midnight"],
+                "note": e["note"],
+            }
+            for e in external_entries
+        ]
+        ext_res_row = conn.execute(
+            "SELECT sync_external_support_published_hours(%s, %s, %s, %s) AS res",
+            (ward_id, period_id, int(pub_ver), Jsonb(ext_json)),
+        ).fetchone()
+        ext_res = (
+            dict(ext_res_row["res"])
+            if ext_res_row is not None and isinstance(ext_res_row["res"], Mapping)
+            else {}
+        )
+        created_count += int(ext_res.get("created_count") or 0)
+        existing_count += int(ext_res.get("existing_count") or 0)
+        skipped_settled_count += int(ext_res.get("skipped_settled_count") or 0)
+        created_delta_count += int(ext_res.get("created_delta_count") or 0)
+        existing_delta_count += int(ext_res.get("existing_delta_count") or 0)
+
     return {
         "period_id": str(period_id),
         "published_version": int(pub_ver),
         "created_count": created_count,
         "existing_count": existing_count,
         "skipped_settled_count": skipped_settled_count,
+        "created_delta_count": created_delta_count,
+        "existing_delta_count": existing_delta_count,
         "skipped_auto_disabled": False,
     }
 
@@ -686,10 +773,10 @@ def create_supplement_or_actual_entry(
         )
 
     eff_perf_min = performance_minutes if perf_eligible else 0
-    # P1-12: Align manual actual_attendance work_date with gate actual_attendance
-    # (both persist attributed_work_date so cross-midnight shift_end_date entries
-    # deduplicate cleanly across plan / manual actual_attendance / gate punches).
-    stored_work_date = attr_date if source_kind == "actual_attendance" else work_date
+    # P1-12 / R3-Fix 4: Align manual actual_attendance work_date with gate actual_attendance
+    # and mark work_date_attributed=true so night dedup never guesses via adjacency.
+    is_attributed = source_kind == "actual_attendance"
+    stored_work_date = attr_date if is_attributed else work_date
     idem = (
         idempotency_key.strip()
         if idempotency_key and idempotency_key.strip()
@@ -703,13 +790,13 @@ def create_supplement_or_actual_entry(
             caliber, source_kind, source_entity_id, source_version, idempotency_key,
             shift_code, workload_minutes, performance_minutes, is_night,
             night_allowance_eligible, overtime_eligible, perf_eligible, is_cross_midnight,
-            note, created_by
+            work_date_attributed, note, created_by
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s, 1, %s,
             %s, %s, %s, %s,
             %s, %s, %s, %s,
-            %s, %s
+            %s, %s, %s
         )
         ON CONFLICT (tenant_id, ward_id, idempotency_key) DO NOTHING
         RETURNING *
@@ -734,6 +821,7 @@ def create_supplement_or_actual_entry(
             overtime_eligible,
             perf_eligible,
             is_cross_midnight,
+            is_attributed,
             note.strip(),
             principal.user_id,
         ),

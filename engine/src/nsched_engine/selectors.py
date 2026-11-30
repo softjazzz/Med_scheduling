@@ -52,6 +52,11 @@ def resolve_staff(selector: StaffSelector, problem: HasEntities) -> frozenset[st
     return frozenset(selected)
 
 
+ONCALL_EXPLICIT_TAGS: frozenset[str] = frozenset(
+    {"standby", "oncall", "oncall_tier2", "tier2", "oncall_tier3", "tier3"}
+)
+
+
 def resolve_shifts(selector: ShiftSelector, problem: HasEntities) -> frozenset[str]:
     selected: set[str] = set()
     for shift in problem.shift_types:
@@ -65,6 +70,33 @@ def resolve_shifts(selector: ShiftSelector, problem: HasEntities) -> frozenset[s
             continue
         selected.add(shift.code)
     return frozenset(selected)
+
+
+def resolve_coverage_shifts(selector: ShiftSelector, problem: HasEntities) -> frozenset[str]:
+    """Resolve shifts for T02 coverage per S26.
+
+    Standby/on-call shifts only count toward on-call coverage when explicitly targeted by
+    shift code or on-call tag (or a tag that matches exclusively on-call shifts), never
+    toward generic on-duty staffing coverage (such as ``states=['work']`` or empty selectors).
+    """
+    matched = resolve_shifts(selector, problem)
+    if not matched:
+        return matched
+    shift_by_code = {s.code: s for s in problem.shift_types}
+    primary = frozenset(c for c in matched if shift_by_code[c].slot == "primary")
+    oncall = frozenset(c for c in matched if shift_by_code[c].slot != "primary")
+    if not oncall:
+        return primary
+    if selector.codes is not None:
+        return matched
+    if selector.tags_any is not None:
+        if not primary:
+            return oncall
+        explicit_oncall = frozenset(
+            c for c in oncall if (selector.tags_any & shift_by_code[c].tags & ONCALL_EXPLICIT_TAGS)
+        )
+        return primary | explicit_oncall
+    return primary
 
 
 def resolve_dates(selector: DateSelector, problem: HasEntities) -> tuple[date, ...]:

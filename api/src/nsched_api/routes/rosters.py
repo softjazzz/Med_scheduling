@@ -580,7 +580,9 @@ def validate_cells(
         dates = period_dates(period["start_date"], period["end_date"])
         resolved: list[dict[str, Any]] | None = None
         if body.assignments is not None:
-            staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
+            active_staff = load_staff(conn, scope.ward_id)
+            staff_codes = {s["code"] for s in active_staff}
+            staff_id_by_code = {str(s["code"]): s["id"] for s in active_staff}
             shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
             topology = ward_topology(conn, scope.ward_id)
             ward_depts = writable_ward_departments(conn, scope.principal)
@@ -595,6 +597,7 @@ def validate_cells(
                 ward_departments=ward_depts,
                 parent_assignments=base_row["assignments"] if base_row is not None else None,
                 period_start=period["start_date"],
+                staff_id_by_code=staff_id_by_code,
             )
             cells = project_primary_cells(resolved, dates, sorted(staff_codes))
             if body.cells is not None:
@@ -674,7 +677,9 @@ def cell_candidates(
             base_row = (
                 load_version(conn, period_id, body.base_version) if body.base_version > 0 else None
             )
-            staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
+            active_staff = load_staff(conn, scope.ward_id)
+            staff_codes = {s["code"] for s in active_staff}
+            staff_id_by_code = {str(s["code"]): s["id"] for s in active_staff}
             shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
             topology = ward_topology(conn, scope.ward_id)
             ward_depts = writable_ward_departments(conn, scope.principal)
@@ -689,6 +694,7 @@ def cell_candidates(
                 ward_departments=ward_depts,
                 parent_assignments=base_row["assignments"] if base_row is not None else None,
                 period_start=period["start_date"],
+                staff_id_by_code=staff_id_by_code,
             )
             cells = project_primary_cells(resolved, dates, sorted(staff_codes))
             if body.cells is not None:
@@ -749,7 +755,9 @@ def save_manual_version(
             if period["published_version"] is not None
             else None
         )
-        staff_codes = {s["code"] for s in load_staff(conn, scope.ward_id)}
+        active_staff = load_staff(conn, scope.ward_id)
+        staff_codes = {s["code"] for s in active_staff}
+        staff_id_by_code = {str(s["code"]): s["id"] for s in active_staff}
         shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
 
         if body.assignments is None:
@@ -787,6 +795,7 @@ def save_manual_version(
                 ward_departments=ward_depts,
                 parent_assignments=parent.get("assignments") if parent else None,
                 period_start=period["start_date"],
+                staff_id_by_code=staff_id_by_code,
             )
             cells = project_primary_cells(assignments, dates, sorted(staff_codes))
             if body.cells is not None:

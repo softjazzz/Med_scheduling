@@ -19,6 +19,7 @@ from nsched_engine.selectors import resolve_dates, resolve_shifts, resolve_staff
 from nsched_engine.templates.params import CoverageParams, PreferenceParams
 
 from nsched_api.domain.diagnosis import STRUCTURAL_REASONS
+from nsched_api.domain.quality import map_roster_to_seasonal, map_shift_for_day, seasonal_maps
 
 MAX_RULE_REASONS = 2
 Key = tuple[str, str | None, tuple[date, ...], tuple[str, ...]]
@@ -58,10 +59,14 @@ def _unmet_preference_reasons(
     staff: str,
     day: date,
     code: str | None,
+    *,
+    index: ProblemIndex | None = None,
+    alias_to_orig: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     if code is None:
         return []
     shifts = {s.code: s for s in problem.shift_types}
+    idx = index if index is not None else ProblemIndex.build(problem)
     out: list[dict[str, Any]] = []
     for rule in problem.rules:
         p = problem.params.get(rule.id)
@@ -73,7 +78,7 @@ def _unmet_preference_reasons(
             continue
         target = resolve_shifts(p.shifts, problem)
         unmet = (p.kind == "avoid" and code in target) or (
-            p.kind == "prefer" and code not in target
+            p.kind == "prefer" and code not in target and not idx.must_rest(staff, day)
         )
         if not unmet:
             continue
@@ -84,8 +89,13 @@ def _unmet_preference_reasons(
         elif not p.shifts.codes and shift_states == {"rest"}:
             target_text = "休息"
         else:
+            real_target = (
+                sorted({alias_to_orig.get(c, c) for c in target})
+                if alias_to_orig
+                else sorted(target)
+            )
             target_text = "、".join(
-                shifts[c].display_name if c in shifts else c for c in sorted(target)
+                shifts[c].display_name if c in shifts else c for c in real_target
             )
         out.append(
             {
@@ -104,14 +114,17 @@ def explain(
     day: date,
 ) -> dict[str, Any]:
     shifts = {s.code: s for s in problem.shift_types}
+    orig_day_to_ecode, alias_to_orig = seasonal_maps(problem)
+    eval_roster = map_roster_to_seasonal(roster, orig_day_to_ecode)
     code = roster.get((staff, day))
-    current = shifts.get(code or "")
-    before = {_key(v) for v in _broken(problem, roster)}
+    eff_code = map_shift_for_day(code, day, orig_day_to_ecode) if code is not None else None
+    current = shifts.get(eff_code or "") or shifts.get(code or "")
+    before = {_key(v) for v in _broken(problem, eval_roster)}
     reasons: list[dict[str, Any]] = []
 
     def new_violations(alternative: str) -> list[Violation]:
-        changed = dict(roster)
-        changed[(staff, day)] = alternative
+        changed = dict(eval_roster)
+        changed[(staff, day)] = map_shift_for_day(alternative, day, orig_day_to_ecode)
         return [v for v in _broken(problem, changed) if _key(v) not in before]
 
     def rule_ids(found: list[Violation]) -> list[str]:
@@ -119,7 +132,7 @@ def explain(
 
     if current is not None and current.state == "work":
         rest = sorted(
-            (s for s in problem.shift_types if s.state == "rest"),
+            (s for s in problem.shift_types if s.state == "rest" and s.code not in alias_to_orig),
             key=lambda s: ("off" not in s.tags, s.code),
         )
         if rest:
@@ -129,11 +142,13 @@ def explain(
                         "kind": "rule",
                         "rule_id": rule_id,
                         "text": f"满足“{_label(problem, rule_id)}”"
-                        + _coverage_detail(problem, roster, rule_id, day),
+                        + _coverage_detail(problem, eval_roster, rule_id, day),
                     }
                 )
     elif current is not None:
-        work = [s.code for s in problem.shift_types if s.state == "work"]
+        work = [
+            s.code for s in problem.shift_types if s.state == "work" and s.code not in alias_to_orig
+        ]
         per_alternative = {alt: rule_ids(new_violations(alt)) for alt in work}
         if per_alternative and all(per_alternative.values()):
             common = set.intersection(*(set(v) for v in per_alternative.values()))
@@ -157,7 +172,9 @@ def explain(
                             f"“{_label(problem, found[0])}”",
                         }
                     )
-    unmet_prefs = _unmet_preference_reasons(problem, staff, day, code)
+    unmet_prefs = _unmet_preference_reasons(
+        problem, staff, day, eff_code, alias_to_orig=alias_to_orig
+    )
     if unmet_prefs:
         if reasons:
             reasons = [unmet_prefs[0], reasons[0]]
@@ -180,10 +197,16 @@ def explain(
                 "text": "没有必须遵守的规则要求这一天必须这样排；这是满足全部规则前提下的一种安排",
             }
         )
-    fairness = _fairness_line(problem, roster, staff, day)
+    fairness = _fairness_line(problem, eval_roster, staff, day)
     if fairness:
         reasons.append(fairness)
-    return {"staff": staff, "date": day.isoformat(), "shift_code": code, "reasons": reasons[:3]}
+    display_code = alias_to_orig.get(code, code) if code is not None else None
+    return {
+        "staff": staff,
+        "date": day.isoformat(),
+        "shift_code": display_code,
+        "reasons": reasons[:3],
+    }
 
 
 def _fairness_line(

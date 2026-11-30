@@ -38,6 +38,8 @@ def canonical(problem: ValidatedProblem) -> dict[str, Any]:
             dumped.pop("slot", None)
         if dumped.get("ward_id") is None:
             dumped.pop("ward_id", None)
+        if dumped.get("is_night") is None:
+            dumped.pop("is_night", None)
         dumped["segments"] = sorted(dumped["segments"], key=lambda s: (s["day_offset"], s["start"]))
         shift_types.append(dumped)
     staff = []

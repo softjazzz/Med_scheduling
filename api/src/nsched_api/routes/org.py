@@ -111,7 +111,7 @@ def _caller_covers_grant_scope(principal: Principal, scope_level: str, scope_id:
     if scope_level == "campus":
         return principal.has_tenant_write_scope or scope_id in principal.campus_data_write_ids
     if scope_level == "department":
-        return principal.has_tenant_write_scope or scope_id in principal.write_department_ids
+        return principal.has_tenant_write_scope or scope_id in principal.department_data_write_ids
     if scope_level == "ward":
         return principal.has_tenant_write_scope or scope_id in principal.write_ward_ids
     return False
@@ -179,27 +179,25 @@ def create_specialist_grants(
 
         granted_rows: list[dict[str, Any]] = []
         for item in body.scopes:
+            # Coexist cleanly with org_assignment: only look up/update specialist_delegation rows
+            # so granting or later revoking a specialist delegation NEVER mutates org_assignment.
             existing = conn.execute(
                 """
                 SELECT id, grant_kind FROM user_org_scope
                 WHERE tenant_id = %s AND user_id = %s
                   AND scope_level = %s AND scope_id = %s
+                  AND grant_kind = 'specialist_delegation'
                   AND revoked_at IS NULL
                 FOR UPDATE
                 """,
                 (scope.tenant_id, body.user_id, item.scope_level, item.scope_id),
             ).fetchone()
             if existing is not None:
-                # Never overwrite/downgrade an existing org_assignment grant_kind (P1-01).
                 row = conn.execute(
                     """
                     UPDATE user_org_scope
                        SET access_mode = %s,
                            allow_cross_ward_copy = %s,
-                           grant_kind = CASE
-                               WHEN grant_kind = 'org_assignment' THEN 'org_assignment'
-                               ELSE 'specialist_delegation'
-                           END,
                            granted_by = %s,
                            granted_at = now()
                      WHERE id = %s AND tenant_id = %s

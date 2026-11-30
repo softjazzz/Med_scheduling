@@ -35,7 +35,13 @@ from nsched_engine.problem.models import (
     StaffSelector,
 )
 from nsched_engine.problem.validate import ValidatedProblem
-from nsched_engine.selectors import date_matches, resolve_dates, resolve_shifts, resolve_staff
+from nsched_engine.selectors import (
+    date_matches,
+    resolve_coverage_shifts,
+    resolve_dates,
+    resolve_shifts,
+    resolve_staff,
+)
 from nsched_engine.templates.params import (
     AvailabilityParams,
     CounterParams,
@@ -280,11 +286,17 @@ class ModelBuilder:
                 continue
             if isinstance(params, EligibilityParams) and params.mode == "deny":
                 continue
-            if isinstance(
-                params, TransitionForbid | TransitionMinShiftInterval | TransitionSequence
-            ):
+            if isinstance(params, TransitionForbid | TransitionMinShiftInterval):
                 continue
-            if isinstance(params, CoverageParams) and (params.min is None or params.min == 0):
+            if isinstance(params, TransitionSequence):
+                # Trigger step (steps[0]) never demands assigning an on-call shift,
+                # whereas follow-up steps (steps[1:]) require matching shifts when triggered.
+                for step_sel in params.steps[1:]:
+                    active.update(resolve_shifts(step_sel, self.problem) & oncall_set)
+                continue
+            if isinstance(params, CoverageParams):
+                if params.min is not None and params.min > 0:
+                    active.update(resolve_coverage_shifts(params.shifts, self.problem) & oncall_set)
                 continue
             if isinstance(params, CounterParams) and (params.min is None or params.min == 0):
                 continue
@@ -679,13 +691,33 @@ def _coverage(b: ModelBuilder, rule: RuleInstance, p: TemplateParams) -> None:
     staff = [
         s for s in sorted(resolve_staff(p.staff, b.problem)) if b.index.staff[s].counts_for_coverage
     ]
-    shifts = resolve_shifts(p.shifts, b.problem)
+    shifts = resolve_coverage_shifts(p.shifts, b.problem)
+    multi_slot = len({b.index.shifts[c].slot for c in shifts}) > 1
     for day in resolve_dates(p.dates, b.problem):
         i = b.index.day(day)
-        if p.ward_id is None:
-            cell_vars = [v for s in staff for v in b.vars_for(s, i, shifts)]
+        if not multi_slot:
+            if p.ward_id is None:
+                cell_vars = [v for s in staff for v in b.vars_for(s, i, shifts)]
+            else:
+                cell_vars = [v for s in staff for v in b.ward_vars_for(s, i, p.ward_id, shifts)]
         else:
-            cell_vars = [v for s in staff for v in b.ward_vars_for(s, i, p.ward_id, shifts)]
+            # Mixed primary+oncall or multi-slot coverage: count each staff member at most once
+            # per day so 1 nurse holding e.g. D + SB is never double-counted as 2 people.
+            cell_vars = []
+            for s in staff:
+                s_vars = (
+                    b.vars_for(s, i, shifts)
+                    if p.ward_id is None
+                    else b.ward_vars_for(s, i, p.ward_id, shifts)
+                )
+                if not s_vars:
+                    continue
+                if len(s_vars) == 1:
+                    cell_vars.append(s_vars[0])
+                else:
+                    covered = b.model.new_bool_var(f"cov[{rule.id},{s},{i}]")
+                    b.model.add_max_equality(covered, s_vars)
+                    cell_vars.append(covered)
         if p.min is not None and p.min > 0:
             b.ge(cell_vars, p.min, rule)
         if p.max is not None:

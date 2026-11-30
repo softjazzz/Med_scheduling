@@ -302,11 +302,11 @@ def test_r2b_1_2a_8b_populated_0022_to_0026_upgrade_and_v1_punch_retry(
             )
             nd_tok = admin.issue_token(conn, nd)
 
-        # Upgrade populated DB 0022 -> 0026: MUST succeed with zero errors!
-        migrate.upgrade(owner_url, "0026")
+        # Upgrade populated DB 0022 -> 0027: MUST succeed with zero errors!
+        migrate.upgrade(owner_url, "0027")
 
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
-            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0026",)
+            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0027",)
             # Verify 0025 FIFO remaining_minutes math:
             # acc1: 480 - 200 (expire) = 280 -> consumed 280 by redeem(-380) => remaining = 0
             # acc2: 480 -> consumed remaining 100 by redeem(-380) => remaining = 380
@@ -438,13 +438,39 @@ def test_r2b_2b_specialist_grant_preserves_existing_org_assignment(
         },
     )
     assert r_grant.status_code == 201, r_grant.text
+    deleg_grant_id = uuid.UUID(r_grant.json()["grants"][0]["id"])
+    assert deleg_grant_id != env["dh_a_grant"]
 
-    kind_row = owner.execute(
-        "SELECT grant_kind, allow_cross_ward_copy FROM user_org_scope WHERE id = %s",
+    # Underlying org_assignment stays intact while coexisting with specialist_delegation
+    orig_row = owner.execute(
+        "SELECT grant_kind, allow_cross_ward_copy, revoked_at FROM user_org_scope WHERE id = %s",
         (env["dh_a_grant"],),
     ).fetchone()
-    assert kind_row == ("org_assignment", True)
-    # dept_head_nurse retains pregnancy read access on Ward A1
+    assert orig_row == ("org_assignment", False, None)
+    deleg_row = owner.execute(
+        "SELECT grant_kind, allow_cross_ward_copy, revoked_at FROM user_org_scope WHERE id = %s",
+        (deleg_grant_id,),
+    ).fetchone()
+    assert deleg_row == ("specialist_delegation", True, None)
+    # dept_head_nurse retains pregnancy read access on Ward A1 after grant
+    assert (
+        env["dh_a_api"].get(f"/wards/{wa1}/staff/{sa1_id}/pregnancy-lactation").status_code == 200
+    )
+
+    # Revoking the specialist delegation MUST leave org_assignment active and intact!
+    r_rev = env["nd_tenant_api"].post(f"/admin/specialist-grants/{deleg_grant_id}/revoke", {})
+    assert r_rev.status_code == 200, r_rev.text
+    orig_after = owner.execute(
+        "SELECT grant_kind, revoked_at FROM user_org_scope WHERE id = %s",
+        (env["dh_a_grant"],),
+    ).fetchone()
+    assert orig_after == ("org_assignment", None)
+    deleg_after = owner.execute(
+        "SELECT revoked_at FROM user_org_scope WHERE id = %s",
+        (deleg_grant_id,),
+    ).fetchone()
+    assert deleg_after is not None and deleg_after[0] is not None
+    # dept_head_nurse STILL retains pregnancy read access on Ward A1 after revoking delegation
     assert (
         env["dh_a_api"].get(f"/wards/{wa1}/staff/{sa1_id}/pregnancy-lactation").status_code == 200
     )
@@ -673,14 +699,24 @@ def test_r2b_3_localized_nursing_dept_grant_scope_and_template_write_guards(
                 (uuid7(), t, target_nurse, wb1),
             )
 
-        # dept_head_nurse CAN insert ward grant inside own department via RLS
-        with db.tx_for_principal(p_dh_a) as conn:
+        # S27 AC-02: dept_head_nurse direct write to user_org_scope MUST be DENIED
+        # even inside own department
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            db.tx_for_principal(p_dh_a) as conn,
+        ):
             conn.execute(
                 "INSERT INTO user_org_scope "
                 "(id, tenant_id, user_id, scope_level, scope_id, access_mode, grant_kind) "
                 "VALUES (%s, %s, %s, 'ward', %s, 'write', 'specialist_delegation')",
                 (uuid7(), t, target_nurse, wa1),
             )
+        with db.tx_for_principal(p_dh_a) as conn:
+            updated = conn.execute(
+                "UPDATE user_org_scope SET allow_cross_ward_copy = true WHERE id = %s RETURNING id",
+                (env["dh_a_grant"],),
+            ).fetchall()
+            assert updated == []
 
         # 3. Hospital shift template write guards: localized & read-only nursing_dept -> 403
         tmpl_body = {

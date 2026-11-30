@@ -335,7 +335,7 @@ def test_p0_02_single_and_joint_solve_preserve_oncall_and_locks(
                             "template": "T02",
                             "priority": "hard",
                             "business_label": "必排二值",
-                            "params": {"shifts": {"codes": ["OC2"]}, "min": 1},
+                            "params": {"shifts": {"codes": ["OC2"]}, "min": 1, "max": 1},
                         }
                     },
                 ],
@@ -364,7 +364,7 @@ def test_p0_02_single_and_joint_solve_preserve_oncall_and_locks(
                             "template": "T02",
                             "priority": "hard",
                             "business_label": "必配备班",
-                            "params": {"shifts": {"codes": ["SB"]}, "min": 1},
+                            "params": {"shifts": {"codes": ["SB"]}, "min": 1, "max": 1},
                         }
                     },
                 ],

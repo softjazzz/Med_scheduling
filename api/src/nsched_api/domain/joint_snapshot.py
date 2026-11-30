@@ -17,6 +17,7 @@ from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
 from nsched_api.db import Conn
 from nsched_api.domain.config import (
     NON_COVERAGE_LABELS,
+    NON_INDEPENDENT_LABELS,
     engine_shift,
     engine_staff,
     load_shift_types,
@@ -565,9 +566,14 @@ def _assemble_joint_problem(
             rule = copy.deepcopy(raw_rule)
             tmpl = str(rule.get("template", ""))
             orig_rid = str(rule["id"])
-            # P0-06: Governance mentor capacity is emitted once per service ward (below)
-            # so a mentor supporting ward B is never double-counted across WA and WB rules.
-            if tmpl == "T08" and orig_rid == "gov-mentor-capacity":
+            # P0-06 & R3-A Item 2: Governance mentor capacity, pregnancy/lactation restrictions,
+            # and independent-duty bans are emitted directly below across ALL serviceable wards
+            # (even when a nurse's home ward has no night/high-risk/tier2 shifts of its own!).
+            if (
+                (tmpl == "T08" and orig_rid == "gov-mentor-capacity")
+                or orig_rid.startswith("gov-restrict-")
+                or orig_rid == "gov-independent-duty"
+            ):
                 continue
             rule["id"] = _safe_rule_id(wcode, orig_rid, used_rule_ids)
             params = rule.get("params") or {}
@@ -673,6 +679,108 @@ def _assemble_joint_problem(
 
             rule["params"] = params
             combined_rules.append(rule)
+
+        # R3-A Item 2: Build pregnancy/lactation restriction rules directly from active DB
+        # restriction windows across ALL serviceable wards (even if home ward has no night shifts).
+        ordered_ward_set = set(ordered_ward_ids)
+        home_preg_on = bool(
+            single_snap.governance_effective.get("pregnancy_prohibition_enabled", True)
+        )
+        restriction_rows = conn.execute(
+            """
+            SELECT staff_code, start_date, end_date
+              FROM effective_ward_restriction_windows(%s, %s, %s)
+            """,
+            (wid, start_date, end_date),
+        ).fetchall()
+        per_staff_idx: dict[str, int] = {}
+        for rrow in restriction_rows:
+            scode = str(rrow["staff_code"])
+            jid = code_map.get(scode)
+            if jid is None:
+                continue
+            ori = staff_origin.get(jid)
+            sup_wids = (
+                (support_ward_uuids_by_staff.get(ori[3], set()) & ordered_ward_set)
+                if ori is not None
+                else set()
+            )
+            serviceable_wids = sorted({wid} | sup_wids)
+            banned_ecodes: set[str] = set()
+            for swid in serviceable_wids:
+                sw_preg_on = bool(
+                    ward_snaps[swid].governance_effective.get("pregnancy_prohibition_enabled", True)
+                )
+                if home_preg_on or sw_preg_on:
+                    banned_ecodes.update(ward_night_ecodes[swid])
+                    banned_ecodes.update(ward_high_risk_ecodes[swid])
+                    banned_ecodes.update(ward_tier2_ecodes[swid])
+            if not banned_ecodes:
+                continue
+            idx = per_staff_idx.get(scode, 0) + 1
+            per_staff_idx[scode] = idx
+            combined_rules.append(
+                {
+                    "id": _safe_rule_id(wcode, f"gov-restrict-{scode[:44]}-{idx}", used_rule_ids),
+                    "template": "T03",
+                    "priority": "hard",
+                    "business_label": "受限班次禁排",
+                    "params": {
+                        "staff": {"ids": [jid]},
+                        "shifts": {"codes": sorted(banned_ecodes)},
+                        "mode": "deny",
+                        "ranges": [
+                            {
+                                "start": rrow["start_date"].isoformat(),
+                                "end": rrow["end_date"].isoformat(),
+                            }
+                        ],
+                    },
+                }
+            )
+
+        # Also emit independent-duty bans directly across serviceable wards even if home ward
+        # has no night/tier2/tier3 shifts.
+        home_indep_on = bool(
+            single_snap.governance_effective.get("independent_duty_check_enabled", True)
+        )
+        non_indep_staff = [
+            s for s in raw_staff_by_ward[wid] if set(s.get("labels") or ()) & NON_INDEPENDENT_LABELS
+        ]
+        if non_indep_staff:
+            indep_by_banned: dict[tuple[str, ...], list[str]] = {}
+            for s in non_indep_staff:
+                jid = code_map.get(str(s["code"]))
+                if jid is None:
+                    continue
+                sup_wids = support_ward_uuids_by_staff.get(s["id"], set()) & ordered_ward_set
+                banned_indep: set[str] = set()
+                for swid in sorted({wid} | sup_wids):
+                    sw_indep_on = bool(
+                        ward_snaps[swid].governance_effective.get(
+                            "independent_duty_check_enabled", True
+                        )
+                    )
+                    if home_indep_on or sw_indep_on:
+                        banned_indep.update(ward_night_ecodes[swid])
+                        banned_indep.update(ward_tier2_ecodes[swid])
+                        banned_indep.update(ward_tier3_ecodes[swid])
+                if banned_indep:
+                    indep_by_banned.setdefault(tuple(sorted(banned_indep)), []).append(jid)
+            for b_codes, jids in indep_by_banned.items():
+                combined_rules.append(
+                    {
+                        "id": _safe_rule_id(wcode, "gov-independent-duty", used_rule_ids),
+                        "template": "T03",
+                        "priority": "hard",
+                        "business_label": "无独立值班资质禁排夜班及听班",
+                        "params": {
+                            "staff": {"ids": sorted(jids)},
+                            "shifts": {"codes": list(b_codes)},
+                            "mode": "deny",
+                        },
+                    }
+                )
 
         # P0-06: Unified service-ward mentor capacity rule counting ALL interns (local + external
         # supporters) against ALL qualified mentors (local + external supporters) serving in `wid`.
@@ -1000,6 +1108,7 @@ def build_joint_snapshot(
             p,
             fixed=fixed_local,
             oncall_fixed=oc_fixed_local or None,
+            expand_seasonal_shifts=False,
         )
         ward_period_metas.append((wid, p, 1))
 
@@ -1158,6 +1267,7 @@ def build_fortnight_joint_snapshot(
             fixed=fixed_local,
             oncall_fixed=oc_fixed_local or None,
             extra_period_ids=[p2["id"]],
+            expand_seasonal_shifts=False,
         )
         ward_period_metas.append((wid, p1, 1))
         ward_period_metas.append((wid, p2, 2))

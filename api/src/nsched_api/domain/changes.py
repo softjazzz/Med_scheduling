@@ -23,6 +23,7 @@ from nsched_engine.index import ProblemIndex
 from nsched_engine.problem.models import History
 from nsched_engine.problem.validate import ValidatedProblem
 
+from nsched_api.domain.quality import map_roster_to_seasonal, map_shift_for_day, seasonal_maps
 from nsched_api.domain.workbench import rule_labels
 
 Roster = dict[tuple[str, date], str]
@@ -44,7 +45,9 @@ def _with_rules(problem: ValidatedProblem, rules: Iterable[Any]) -> ValidatedPro
 
 
 def violations(problem: ValidatedProblem, roster: Mapping[tuple[str, date], str]) -> set[Key]:
-    return {(v.rule_id, v.staff_id, v.dates) for v in evaluate(problem, roster).violations}
+    orig_day_to_ecode, _ = seasonal_maps(problem)
+    eval_roster = map_roster_to_seasonal(roster, orig_day_to_ecode)
+    return {(v.rule_id, v.staff_id, v.dates) for v in evaluate(problem, eval_roster).violations}
 
 
 class ChangeChecker:
@@ -52,6 +55,7 @@ class ChangeChecker:
 
     def __init__(self, problem: ValidatedProblem) -> None:
         hard = hard_only(problem)
+        self._seasonal_map, self._seasonal_aliases = seasonal_maps(problem)
         self.shared = _with_rules(hard, [r for r in hard.rules if r.template not in PERSONAL])
         self._personal_rules = [r for r in hard.rules if r.template in PERSONAL]
         self._hard = hard
@@ -79,14 +83,27 @@ class ChangeChecker:
             )
         return self._cache[staff]
 
+    def shared_violations(self, roster: Mapping[tuple[str, date], str]) -> set[Key]:
+        eval_roster = map_roster_to_seasonal(roster, self._seasonal_map)
+        return {
+            (v.rule_id, v.staff_id, v.dates) for v in evaluate(self.shared, eval_roster).violations
+        }
+
     def personal(self, roster: Roster, staff: str) -> set[Key]:
-        own = {k: v for k, v in roster.items() if k[0] == staff}
-        return violations(self._personal(staff), own)
+        own = {
+            (s, d): map_shift_for_day(v, d, self._seasonal_map)
+            for (s, d), v in roster.items()
+            if s == staff
+        }
+        return {
+            (v.rule_id, v.staff_id, v.dates)
+            for v in evaluate(self._personal(staff), own).violations
+        }
 
     def new(self, before: Roster, after: Roster, people: Iterable[str], shared_before=None):
         """Hard violations ``after`` has and ``before`` has not, for a change to ``people``."""
-        found = violations(self.shared, after) - (
-            shared_before if shared_before is not None else violations(self.shared, before)
+        found = self.shared_violations(after) - (
+            shared_before if shared_before is not None else self.shared_violations(before)
         )
         for staff in people:
             found |= self.personal(after, staff) - self.personal(before, staff)
@@ -108,15 +125,25 @@ def _labels(problem: ValidatedProblem, keys: set[Key]) -> list[str]:
     return sorted({labels.get(k[0], k[0]) for k in keys})
 
 
-def _remaining(problem: ValidatedProblem, index: ProblemIndex, roster: Roster, staff: str):
+def _remaining(
+    problem: ValidatedProblem,
+    index: ProblemIndex,
+    roster: Roster,
+    staff: str,
+    seasonal_map: Mapping[tuple[str, date], str] | None = None,
+):
     member = next(s for s in problem.staff if s.id == staff)
     if not isinstance(member.params.get("target_minutes"), int):
         return None
     target = index.prorated_target(staff, None)
     shifts = {s.code: s for s in problem.shift_types}
-    paid = sum(
-        shifts[c].paid_minutes for (s, _d), c in roster.items() if s == staff and c in shifts
-    )
+    paid = 0
+    for (s, d), c in roster.items():
+        if s != staff:
+            continue
+        eff = map_shift_for_day(c, d, seasonal_map) if seasonal_map else c
+        if eff in shifts:
+            paid += shifts[eff].paid_minutes
     return target - paid
 
 
@@ -129,7 +156,7 @@ def cover_candidates(
     nights = {s.code for s in problem.shift_types if "night" in s.tags}
     gap = dict(roster)
     gap[(absent, day)] = rest_code(problem)
-    shared_before = violations(checker.shared, gap)
+    shared_before = checker.shared_violations(gap)
     candidates, unsuitable = [], []
     for member in problem.staff:
         staff = member.id
@@ -145,8 +172,12 @@ def cover_candidates(
             {
                 "staff": staff,
                 "current": gap.get((staff, day)),
-                "remaining_minutes": _remaining(problem, index, gap, staff),
-                "nights": sum(1 for (s, _d), c in gap.items() if s == staff and c in nights),
+                "remaining_minutes": _remaining(problem, index, gap, staff, checker._seasonal_map),
+                "nights": sum(
+                    1
+                    for (s, d), c in gap.items()
+                    if s == staff and map_shift_for_day(c, d, checker._seasonal_map) in nights
+                ),
             }
         )
     candidates.sort(
@@ -184,7 +215,7 @@ def swap_problems(
 def swap_candidates(problem: ValidatedProblem, roster: Roster, day: date, staff: str) -> dict:
     mine = roster.get((staff, day))
     checker = ChangeChecker(problem)
-    shared_before = violations(checker.shared, roster)
+    shared_before = checker.shared_violations(roster)
     candidates, unsuitable = [], 0
     for member in problem.staff:
         other = member.id

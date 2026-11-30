@@ -10,11 +10,12 @@ from __future__ import annotations
 import calendar
 import math
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from nsched_engine.problem.models import StaffSelector
+from nsched_engine.problem.models import ShiftSelector, StaffSelector
 from nsched_engine.problem.validate import MAX_HISTORY_DAYS
 from nsched_engine.templates.params import RAW_SELECTOR_FIELDS
 
@@ -29,7 +30,12 @@ from nsched_api.domain.config import (
     load_staff,
 )
 from nsched_api.domain.ledgers import balances, definitions, engine_key
-from nsched_api.domain.rosters import cells_to_roster, load_head_cells
+from nsched_api.domain.rosters import (
+    _normalize_segments,
+    cells_to_roster,
+    load_head_cells,
+    period_dates,
+)
 from nsched_api.domain.rule_governance import resolve_effective_governance
 from nsched_api.domain.rule_memory import for_period
 from nsched_api.domain.rules import head_entries
@@ -302,6 +308,170 @@ def _external_published_nights(
     return external, sorted(replaced)
 
 
+def _date_ranges_from_dates(dates: Sequence[date]) -> list[dict[str, str]]:
+    if not dates:
+        return []
+    ordered = sorted(set(dates))
+    ranges: list[dict[str, str]] = []
+    run_start = run_end = ordered[0]
+    for d in ordered[1:]:
+        if d == run_end + timedelta(days=1):
+            run_end = d
+        else:
+            ranges.append({"start": run_start.isoformat(), "end": run_end.isoformat()})
+            run_start = run_end = d
+    ranges.append({"start": run_start.isoformat(), "end": run_end.isoformat()})
+    return ranges
+
+
+def seasonal_shift_variants(
+    shifts: Sequence[Mapping[str, Any]],
+    dates: Sequence[date],
+) -> tuple[
+    list[dict[str, Any]],
+    dict[str, list[tuple[str, frozenset[date]]]],
+    dict[str, str],
+    list[dict[str, Any]],
+]:
+    """Expand shifts whose winter/summer segments change mid-period into date-gated engine variants.
+
+    When every shift has uniform segments across ``dates``, produces the exact single-date
+    ``engine_shift`` list with zero aliases and zero extra rules.
+    """
+    if not dates:
+        return ([engine_shift(s, on_date=None) for s in shifts], {}, {}, [])
+
+    used_codes: set[str] = {str(s["code"]) for s in shifts} | {"__ONCALL_ONLY__"}
+    all_dates_set = frozenset(dates)
+    engine_shifts: list[dict[str, Any]] = []
+    variants_by_orig: dict[str, list[tuple[str, frozenset[date]]]] = {}
+    alias_to_orig: dict[str, str] = {}
+    seasonal_rules: list[dict[str, Any]] = []
+    used_rule_ids: set[str] = set()
+
+    def _alloc_code(orig: str) -> str:
+        seq = 1
+        while True:
+            suffix = f".{seq}"
+            cand = f"{orig[: 16 - len(suffix)]}{suffix}"
+            if cand not in used_codes:
+                used_codes.add(cand)
+                return cand
+            seq += 1
+
+    for s in shifts:
+        orig = str(s["code"])
+        bucket_order: list[tuple[tuple[str, str, int], ...]] = []
+        bucket_dates: dict[tuple[tuple[str, str, int], ...], list[date]] = {}
+        bucket_es: dict[tuple[tuple[str, str, int], ...], dict[str, Any]] = {}
+        for d in dates:
+            es = engine_shift(s, on_date=d)
+            segs_norm = _normalize_segments(es.get("segments"))
+            es["segments"] = segs_norm
+            bkey = tuple((x["start"], x["end"], x["day_offset"]) for x in segs_norm)
+            if bkey not in bucket_dates:
+                bucket_order.append(bkey)
+                bucket_dates[bkey] = []
+                bucket_es[bkey] = es
+            bucket_dates[bkey].append(d)
+
+        if len(bucket_order) <= 1:
+            engine_shifts.append(bucket_es[bucket_order[0]])
+            continue
+
+        orig_variants: list[tuple[str, frozenset[date]]] = []
+        for b_idx, bkey in enumerate(bucket_order):
+            ecode = orig if b_idx == 0 else _alloc_code(orig)
+            es_out = dict(bucket_es[bkey])
+            es_out["code"] = ecode
+            engine_shifts.append(es_out)
+            bdates_set = frozenset(bucket_dates[bkey])
+            orig_variants.append((ecode, bdates_set))
+            if ecode != orig:
+                alias_to_orig[ecode] = orig
+            forbidden_dates = sorted(all_dates_set - bdates_set)
+            if forbidden_dates:
+                safe_ecode = (
+                    "".join(
+                        ch if (ch.isascii() and (ch.isalnum() or ch in "_.:-")) else "_"
+                        for ch in ecode
+                    )
+                    or "S"
+                )
+                base_rid = f"season-{b_idx}-{safe_ecode}"[:56]
+                rid = base_rid
+                rseq = 1
+                while rid in used_rule_ids:
+                    rid = f"{base_rid[:52]}-{rseq}"
+                    rseq += 1
+                used_rule_ids.add(rid)
+                seasonal_rules.append(
+                    {
+                        "id": rid,
+                        "template": "T03",
+                        "priority": "hard",
+                        "business_label": f"季节时段切换（{orig}）",
+                        "params": {
+                            "staff": {},
+                            "shifts": {"codes": [ecode]},
+                            "mode": "deny",
+                            "ranges": _date_ranges_from_dates(forbidden_dates),
+                        },
+                    }
+                )
+        variants_by_orig[orig] = orig_variants
+
+    return engine_shifts, variants_by_orig, alias_to_orig, seasonal_rules
+
+
+def _expand_rules_for_seasonal_variants(
+    rules: list[dict[str, Any]],
+    variants_by_orig: Mapping[str, list[tuple[str, frozenset[date]]]],
+) -> None:
+    if not variants_by_orig:
+        return
+    extra_by_orig = {
+        orig: [ecode for ecode, _bdates in variants if ecode != orig]
+        for orig, variants in variants_by_orig.items()
+    }
+
+    def _expand_sel(sel: Any) -> None:
+        if not isinstance(sel, dict) or not isinstance(sel.get("codes"), list):
+            return
+        codes_list: list[str] = sel["codes"]
+        for orig, extras in extra_by_orig.items():
+            if orig in codes_list:
+                for ec in extras:
+                    if ec not in codes_list:
+                        codes_list.append(ec)
+
+    for rule in rules:
+        if str(rule.get("id") or "").startswith("season-"):
+            continue
+        tmpl = str(rule.get("template") or "")
+        params = rule.get("params") or {}
+        for field_name, kind in RAW_SELECTOR_FIELDS.get(tmpl, {}).items():
+            if kind is ShiftSelector:
+                _expand_sel(params.get(field_name))
+        if tmpl in ("T05", "T13") and isinstance(params.get("steps"), list):
+            for step in params["steps"]:
+                _expand_sel(step)
+
+
+def _pick_seasonal_variant(
+    orig_code: str,
+    on_date: date,
+    variants_by_orig: Mapping[str, list[tuple[str, frozenset[date]]]],
+) -> str:
+    variants = variants_by_orig.get(orig_code)
+    if not variants:
+        return orig_code
+    for ecode, bdates in variants:
+        if on_date in bdates:
+            return ecode
+    return variants[0][0]
+
+
 def build(
     conn: Conn,
     ward_id: uuid.UUID,
@@ -313,6 +483,7 @@ def build(
     oncall_fixed: list[dict[str, Any]] | None = None,
     apply_default_governance: bool = False,
     extra_period_ids: list[uuid.UUID] | None = None,
+    expand_seasonal_shifts: bool = True,
 ) -> Snapshot:
     """``fixed``: locked or published cells (S08, S10) as engine ``Fixed`` entries;
     ``baseline`` and ``extra_rules`` serve gap repair (S10). Cells of people or shift
@@ -345,7 +516,15 @@ def build(
     codes = {s["code"] for s in staff}
     shift_codes = {s["code"] for s in shifts}
     shift_by_code = {s["code"]: s for s in shifts}
-    engine_shifts = [engine_shift(s, on_date=period["start_date"]) for s in shifts]
+    if expand_seasonal_shifts:
+        all_dates = period_dates(period["start_date"], period["end_date"])
+        engine_shifts, seasonal_variants, _seasonal_alias_to_orig, seasonal_rules = (
+            seasonal_shift_variants(shifts, all_dates)
+        )
+    else:
+        engine_shifts = [engine_shift(s, on_date=period["start_date"]) for s in shifts]
+        seasonal_variants = {}
+        seasonal_rules = []
     has_oncall_shift = any(
         es.get("slot") in ("standby", "oncall_tier2", "oncall_tier3") for es in engine_shifts
     )
@@ -549,19 +728,39 @@ def build(
             replaced_period_ids={str(pid) for pid in all_period_ids},
         )
 
+    if seasonal_variants:
+        _expand_rules_for_seasonal_variants(rules, seasonal_variants)
+        rules.extend(seasonal_rules)
+
     def known(cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [c for c in cells if c["staff_id"] in codes and c["shift_code"] in shift_codes]
+        out: list[dict[str, Any]] = []
+        for c in cells:
+            if c["staff_id"] not in codes or c["shift_code"] not in shift_codes:
+                continue
+            if seasonal_variants:
+                raw_d = c["date"]
+                d_obj = raw_d if isinstance(raw_d, date) else date.fromisoformat(str(raw_d))
+                mapped = _pick_seasonal_variant(str(c["shift_code"]), d_obj, seasonal_variants)
+                out.append(dict(c) | {"shift_code": mapped})
+            else:
+                out.append(c)
+        return out
 
     slot_by_code = {es["code"]: es.get("slot", "primary") for es in engine_shifts}
 
     def known_oncall(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [
-            c
-            for c in items
-            if c["staff_id"] in codes
-            and c["shift_code"] in slot_by_code
-            and slot_by_code[c["shift_code"]] == c.get("slot")
-        ]
+        out: list[dict[str, Any]] = []
+        for c in items:
+            if c["staff_id"] not in codes:
+                continue
+            sc = str(c["shift_code"])
+            if seasonal_variants and sc in seasonal_variants:
+                raw_d = c["date"]
+                d_obj = raw_d if isinstance(raw_d, date) else date.fromisoformat(str(raw_d))
+                sc = _pick_seasonal_variant(sc, d_obj, seasonal_variants)
+            if sc in slot_by_code and slot_by_code[sc] == c.get("slot"):
+                out.append(dict(c) | {"shift_code": sc} if sc != c["shift_code"] else c)
+        return out
 
     history: dict[str, Any] = {
         "tail": history_tail(conn, ward_id, period["start_date"], codes, shift_codes)

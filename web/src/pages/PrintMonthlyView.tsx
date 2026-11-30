@@ -1,13 +1,13 @@
 // S34 T5 / AC-02: Printable monthly roster (#/print-monthly/<wardId>/<month>).
 
-import { Button, Result, Spin } from "antd";
+import { Button, Result, Space, Spin } from "antd";
 import { useEffect } from "react";
 
 import { api } from "../api/client";
 import type { MonthlyRosterResponse, ShiftType } from "../api/types";
 import { useSession } from "../context";
 import { dayLabel } from "../labels";
-import { buildOncallByCell } from "../printHelpers";
+import { buildOncallByCell, evaluatePrintMonthlyPhase } from "../printHelpers";
 import { useLoad } from "../useLoad";
 
 export function PrintMonthlyView({ wardId, month }: { wardId: string; month: string }) {
@@ -21,20 +21,22 @@ export function PrintMonthlyView({ wardId, month }: { wardId: string; month: str
   );
   const shiftsQ = useLoad(() => get<ShiftType[]>("/shift-types"), [ward?.id]);
 
-  const ready = Boolean(
-    ward &&
-      !monthlyQ.loading &&
-      !shiftsQ.loading &&
-      !monthlyQ.stale &&
-      !shiftsQ.stale &&
-      monthlyQ.data &&
-      shiftsQ.data &&
-      monthlyQ.data.ward_id === ward.id &&
-      monthlyQ.data.month === month,
-  );
+  const anyLoading = monthlyQ.loading || shiftsQ.loading;
+  const anyStale = monthlyQ.stale || shiftsQ.stale;
+  const loadError = monthlyQ.error ?? shiftsQ.error;
+  const viewState = evaluatePrintMonthlyPhase({
+    wardId: ward?.id,
+    month,
+    isNurse,
+    data: monthlyQ.data,
+    shiftsLoaded: Boolean(shiftsQ.data),
+    anyLoading,
+    anyStale,
+    error: loadError,
+  });
+  const ready = viewState.phase === "ready";
   const data = ready ? monthlyQ.data : undefined;
-  const hasViolations = !isNurse && Boolean(data?.periods.some((p) => (p.hard_violations ?? 0) > 0));
-  const draft = !isNurse && Boolean(data?.has_draft_weeks || hasViolations);
+  const draft = viewState.draft;
 
   useEffect(() => {
     if (ready && ward) {
@@ -42,7 +44,36 @@ export function PrintMonthlyView({ wardId, month }: { wardId: string; month: str
     }
   }, [ready, ward, month, draft]);
 
-  if (!ward) return <Result status="403" title="没有这个科室的访问权限" />;
+  if (viewState.phase === "forbidden") return <Result status="403" title="没有这个科室的访问权限" />;
+  if (viewState.phase === "error") {
+    return (
+      <Result
+        status="error"
+        title="加载月度排班打印数据失败"
+        subTitle={viewState.error}
+        extra={
+          <Space>
+            <Button
+              type="primary"
+              onClick={() => {
+                void monthlyQ.reload();
+                void shiftsQ.reload();
+              }}
+            >
+              重试
+            </Button>
+            <Button
+              onClick={() => {
+                window.location.hash = "#/";
+              }}
+            >
+              返回
+            </Button>
+          </Space>
+        }
+      />
+    );
+  }
   if (!ready || !data) return <Spin fullscreen />;
 
   const names = new Map(data.staff.map((s) => [s.code, s.name]));

@@ -86,6 +86,7 @@ class ShiftType(EngineModel):
     ward_id: Ident | None = None
     counts_as_rest_day: bool | None = None
     counts_as_work_day: bool | None = None
+    is_night: bool | None = None
 
 
 class WardConfig(EngineModel):

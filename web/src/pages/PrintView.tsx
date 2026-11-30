@@ -1,14 +1,14 @@
 // Printable roster (S08 AC-15). All rows, no virtualisation. Only a published version
 // without hard violations prints without the draft mark, as in the Excel export (S21D).
 
-import { Button, Result, Spin } from "antd";
+import { Button, Result, Space, Spin } from "antd";
 import { useEffect } from "react";
 
 import { api } from "../api/client";
 import type { Period, RosterVersion, ShiftType, Staff } from "../api/types";
 import { useSession } from "../context";
 import { dayLabel } from "../labels";
-import { evaluatePrintState } from "../printHelpers";
+import { evaluatePrintViewPhase } from "../printHelpers";
 import { useLoad } from "../useLoad";
 
 export function PrintView({ wardId, periodId, version }: { wardId?: string; periodId: string; version: number }) {
@@ -23,7 +23,9 @@ export function PrintView({ wardId, periodId, version }: { wardId?: string; peri
   const rosterQ = useLoad(() => get<RosterVersion>(`/periods/${periodId}/rosters/${version}`), [base, periodId, version]);
   const staffQ = useLoad(() => get<Staff[]>("/staff?include_archived=true"), [base]);
   const shiftsQ = useLoad(() => get<ShiftType[]>("/shift-types"), [base]);
-  const { ready, published } = evaluatePrintState({
+  const anyLoading = periodQ.loading || rosterQ.loading || staffQ.loading || shiftsQ.loading;
+  const loadError = periodQ.error ?? rosterQ.error ?? staffQ.error ?? shiftsQ.error;
+  const viewState = evaluatePrintViewPhase({
     wardId: ward?.id,
     periodId,
     version,
@@ -31,23 +33,51 @@ export function PrintView({ wardId, periodId, version }: { wardId?: string; peri
     roster: rosterQ.data,
     staffLoaded: Boolean(staffQ.data),
     shiftsLoaded: Boolean(shiftsQ.data),
+    anyLoading,
     anyLoadingOrStale:
-      periodQ.loading ||
-      rosterQ.loading ||
-      staffQ.loading ||
-      shiftsQ.loading ||
-      periodQ.stale ||
-      rosterQ.stale ||
-      staffQ.stale ||
-      shiftsQ.stale,
+      anyLoading || periodQ.stale || rosterQ.stale || staffQ.stale || shiftsQ.stale,
+    error: loadError,
   });
+  const ready = viewState.phase === "ready";
+  const published = viewState.published;
 
   useEffect(() => {
     if (ready && ward) document.title = `${ward.name} 排班表（${published ? "已发布" : "草案"}）`;
   }, [ready, ward, published]);
 
-  if (!ward) return <Result status="403" title="没有这个科室的访问权限" />;
-  if (!ready) return <Spin fullscreen />;
+  if (viewState.phase === "forbidden") return <Result status="403" title="没有这个科室的访问权限" />;
+  if (viewState.phase === "error") {
+    return (
+      <Result
+        status="error"
+        title="加载排班打印数据失败"
+        subTitle={viewState.error}
+        extra={
+          <Space>
+            <Button
+              type="primary"
+              onClick={() => {
+                void periodQ.reload();
+                void rosterQ.reload();
+                void staffQ.reload();
+                void shiftsQ.reload();
+              }}
+            >
+              重试
+            </Button>
+            <Button
+              onClick={() => {
+                window.location.hash = "#/";
+              }}
+            >
+              返回
+            </Button>
+          </Space>
+        }
+      />
+    );
+  }
+  if (!ready || !ward) return <Spin fullscreen />;
   const roster = rosterQ.data!;
   const period = periodQ.data!;
   const names = new Map(staffQ.data!.map((s) => [s.code, s.name]));

@@ -1232,6 +1232,15 @@ def _matches_existing_punch(
             or bool(whe["night_allowance_eligible"]) != night_elig
         ):
             return False
+    delta_id = ex.get("settlement_delta_id")
+    if delta_id is not None:
+        delta = conn.execute(
+            "SELECT delta_night_count FROM settlement_delta_record "
+            "WHERE tenant_id = %s AND id = %s",
+            (tenant_id, delta_id),
+        ).fetchone()
+        if delta is not None and (int(delta["delta_night_count"]) > 0) != is_night_flag:
+            return False
     return True
 
 
@@ -1996,11 +2005,11 @@ def ingest_attendance_punches(
                                 source_version, idempotency_key, shift_code,
                                 workload_minutes, performance_minutes, is_night,
                                 night_allowance_eligible, overtime_eligible, perf_eligible,
-                                is_cross_midnight, note, created_by
+                                is_cross_midnight, work_date_attributed, note, created_by
                             )
                             VALUES (
                                 %s, %s, %s, %s, %s, %s, %s, 'actual', 'actual_attendance',
-                                %s, 1, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s
+                                %s, 1, %s, %s, %s, %s, %s, %s, %s, true, %s, true, %s, %s
                             )
                             ON CONFLICT (tenant_id, ward_id, idempotency_key) DO NOTHING
                             RETURNING id

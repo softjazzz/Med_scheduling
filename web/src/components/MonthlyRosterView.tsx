@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { api, download } from "../api/client";
 import type { MonthlyRosterResponse, ShiftType } from "../api/types";
 import { dayLabel } from "../labels";
-import { buildOncallByCell, formatMonthlyCell } from "../printHelpers";
+import { buildOncallByCell, formatMonthlyCell, resolveMonthlyExportDescriptor } from "../printHelpers";
 import { errorText, useLoad } from "../useLoad";
 
 export interface MonthlyRosterViewProps {
@@ -48,8 +48,20 @@ export function MonthlyRosterView({
 
   const holidays = useMemo(() => new Set(data?.holidays ?? []), [data]);
   const oncallByCell = useMemo(() => buildOncallByCell(data?.assignments), [data]);
-  const hasDraft = Boolean(data?.has_draft_weeks);
-  const canExport = Boolean(data && (!isNurse || data.periods.length > 0));
+  const exportDesc = useMemo(
+    () =>
+      resolveMonthlyExportDescriptor({
+        wardId,
+        requestedMonth: month,
+        isNurse,
+        data,
+        loading: monthlyQ.loading,
+        stale: monthlyQ.stale,
+      }),
+    [wardId, month, isNurse, data, monthlyQ.loading, monthlyQ.stale],
+  );
+  const hasDraft = exportDesc.hasDraft;
+  const canExport = exportDesc.canExport;
 
   return (
     <div className="monthly-view" data-testid="monthly-roster-view">
@@ -90,10 +102,9 @@ export function MonthlyRosterView({
             disabled={!canExport}
             data-testid="monthly-export-excel"
             onClick={() =>
-              void download(
-                `/wards/${wardId}/rosters/monthly/export.xlsx?month=${encodeURIComponent(month)}`,
-                `月度排班-${month}${hasDraft ? "-草案" : ""}.xlsx`,
-              ).catch((err: unknown) => onError(errorText(err)))
+              void download(exportDesc.url, exportDesc.filename).catch((err: unknown) =>
+                onError(errorText(err)),
+              )
             }
           >
             导出月度 Excel
@@ -102,7 +113,7 @@ export function MonthlyRosterView({
             icon={<PrinterOutlined />}
             disabled={!canExport}
             data-testid="monthly-print-btn"
-            onClick={() => window.open(`#/print-monthly/${wardId}/${month}`, "_blank")}
+            onClick={() => window.open(`#/print-monthly/${wardId}/${exportDesc.month}`, "_blank")}
           >
             打印月表
           </Button>

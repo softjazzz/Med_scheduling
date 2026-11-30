@@ -591,7 +591,14 @@ def _select_deduplicated_night_entries(
     raw_entries = conn.execute(
         """
         SELECT e.id, e.ward_id, e.staff_id, e.staff_ward_id, e.work_date, e.shift_code,
-               e.is_cross_midnight, e.caliber, e.source_kind, e.created_at, s.labels
+               e.is_cross_midnight, e.work_date_attributed, e.caliber, e.source_kind,
+               e.idempotency_key, e.created_at, s.labels,
+               EXISTS (
+                   SELECT 1
+                     FROM attendance_punch_record apr
+                    WHERE apr.tenant_id = e.tenant_id
+                      AND apr.work_hour_entry_id = e.id
+               ) AS has_punch_record
           FROM work_hour_entry e
           JOIN staff s
             ON s.id = e.staff_id
@@ -609,17 +616,28 @@ def _select_deduplicated_night_entries(
     grouped: dict[tuple[uuid.UUID, date], list[dict[str, Any]]] = {}
     for row in raw_entries:
         wdate: date = row["work_date"]
-        # Align start-date-keyed cross-midnight entries (published_plan, manual_supplement,
-        # approved_adjustment, or legacy pre-fix cross-month manual actual_attendance) with
-        # attributed-date actual_attendance when cross_midnight_attribution is shift_end_date.
-        if bool(row["is_cross_midnight"]) and cross_midnight_attribution == "shift_end_date":
-            if str(row["source_kind"]) != "actual_attendance" or (
-                wdate.strftime("%Y-%m") != settlement_month
-                and (wdate + timedelta(days=1)).strftime("%Y-%m") == settlement_month
-            ):
-                dedup_date = wdate + timedelta(days=1)
-            else:
-                dedup_date = wdate
+        source_kind = str(row["source_kind"])
+        idem = str(row.get("idempotency_key") or "")
+        # R3-Fix 4: Explicit attribution-date marker eliminates fragile adjacency guessing:
+        # - Non-actual_attendance rows (published_plan, manual_supplement, etc.) store shift
+        #   start date, so shift_end_date cross-midnight shifts advance by +1 day.
+        # - actual_attendance rows with work_date_attributed=true (all current-API manual rows
+        #   regardless of default/custom idempotency_key, plus gate/Excel punches) ALREADY store
+        #   the authoritative attributed date and are NEVER shifted onto an adjacent night.
+        # - Only genuine pre-0027 legacy manual actual_attendance rows (work_date_attributed=false,
+        #   no punch record, non-'att:' key) stored shift start date unconditionally and advance
+        #   by +1 day under shift_end_date to deduplicate cleanly with published_plan.
+        is_attributed = source_kind == "actual_attendance" and (
+            bool(row.get("work_date_attributed"))
+            or bool(row.get("has_punch_record"))
+            or idem.startswith("att:")
+        )
+        if (
+            bool(row["is_cross_midnight"])
+            and cross_midnight_attribution == "shift_end_date"
+            and not is_attributed
+        ):
+            dedup_date = wdate + timedelta(days=1)
         else:
             dedup_date = wdate
         grouped.setdefault((row["staff_id"], dedup_date), []).append(dict(row))

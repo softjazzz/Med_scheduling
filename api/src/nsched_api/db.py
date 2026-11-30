@@ -84,6 +84,8 @@ class Database:
         has_tenant_write_scope: bool = False,
         campus_data_read_ids: Collection[uuid.UUID] = (),
         campus_data_write_ids: Collection[uuid.UUID] = (),
+        department_data_read_ids: Collection[uuid.UUID] = (),
+        department_data_write_ids: Collection[uuid.UUID] = (),
         actor_role: str | None = None,
         actor_user_id: uuid.UUID | None = None,
         actor_staff_id: uuid.UUID | None = None,
@@ -105,6 +107,8 @@ class Database:
                 "set_config('app.has_tenant_write_scope', %s, true), "
                 "set_config('app.campus_data_read_ids', %s, true), "
                 "set_config('app.campus_data_write_ids', %s, true), "
+                "set_config('app.department_data_read_ids', %s, true), "
+                "set_config('app.department_data_write_ids', %s, true), "
                 "set_config('app.actor_role', %s, true), "
                 "set_config('app.actor_user_id', %s, true), "
                 "set_config('app.actor_staff_id', %s, true)",
@@ -122,6 +126,8 @@ class Database:
                     "true" if has_tenant_write_scope else "false",
                     ",".join(str(x) for x in campus_data_read_ids),
                     ",".join(str(x) for x in campus_data_write_ids),
+                    ",".join(str(x) for x in department_data_read_ids),
+                    ",".join(str(x) for x in department_data_write_ids),
                     "" if actor_role is None else actor_role,
                     "" if actor_user_id is None else str(actor_user_id),
                     "" if actor_staff_id is None else str(actor_staff_id),
@@ -146,6 +152,8 @@ class Database:
         has_tenant_write: bool = bool(getattr(principal, "has_tenant_write_scope", False))
         campus_data_read: Collection[uuid.UUID] = getattr(principal, "campus_data_read_ids", ())
         campus_data_write: Collection[uuid.UUID] = getattr(principal, "campus_data_write_ids", ())
+        dept_data_read: Collection[uuid.UUID] = getattr(principal, "department_data_read_ids", ())
+        dept_data_write: Collection[uuid.UUID] = getattr(principal, "department_data_write_ids", ())
         staff_id: uuid.UUID | None = getattr(principal, "staff_id", None)
         return self.tx(
             principal.tenant_id,
@@ -161,6 +169,8 @@ class Database:
             has_tenant_write_scope=has_tenant_write,
             campus_data_read_ids=campus_data_read,
             campus_data_write_ids=campus_data_write,
+            department_data_read_ids=dept_data_read,
+            department_data_write_ids=dept_data_write,
             actor_role=principal.role,
             actor_user_id=principal.user_id,
             actor_staff_id=staff_id,
@@ -194,5 +204,7 @@ class Database:
             write_ward_ids=wards,
             read_department_ids=depts,
             write_department_ids=depts,
+            department_data_read_ids=depts,
+            department_data_write_ids=depts,
             actor_role="worker",
         )

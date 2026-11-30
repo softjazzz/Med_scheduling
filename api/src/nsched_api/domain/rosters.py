@@ -172,11 +172,47 @@ def load_version_solve_input_shifts(
     si = conn.execute("SELECT problem FROM solve_input WHERE id = %s", (input_id,)).fetchone()
     if si is None or not isinstance(si.get("problem"), Mapping):
         return {}
+    problem = si["problem"]
+    night_rule_codes: set[str] = set()
+    for rule in problem.get("rules") or ():
+        if not isinstance(rule, Mapping):
+            continue
+        rid = str(rule.get("id") or "")
+        if rid in (
+            "gov-night-interval",
+            "gov-monthly-night-max",
+            "gov-consecutive-night-max",
+        ) or any(
+            marker in rid
+            for marker in (
+                ":gov-night-interval",
+                ":gov-monthly-night-max",
+                ":gov-consecutive-night-max",
+            )
+        ):
+            params = rule.get("params")
+            if isinstance(params, Mapping):
+                shifts_sel = params.get("shifts")
+                if isinstance(shifts_sel, Mapping) and isinstance(shifts_sel.get("codes"), list):
+                    night_rule_codes.update(str(c) for c in shifts_sel["codes"])
     out: dict[str, dict[str, Any]] = {}
-    for st in si["problem"].get("shift_types") or ():
+    for st in problem.get("shift_types") or ():
         if isinstance(st, Mapping) and st.get("code"):
-            out[str(st["code"])] = dict(st)
+            code = str(st["code"])
+            entry = dict(st)
+            if "is_night" not in entry and code in night_rule_codes:
+                entry["_rule_is_night"] = True
+            out[code] = entry
     return out
+
+
+def _segments_cross_midnight(segments: Sequence[Mapping[str, Any]]) -> bool:
+    for seg in segments:
+        start = str(seg.get("start") or "")
+        end = str(seg.get("end") or "")
+        if start and end and end <= start:
+            return True
+    return False
 
 
 def _infer_frozen_is_night(
@@ -193,8 +229,16 @@ def _infer_frozen_is_night(
         in_raw = input_shift.get("is_night")
         if isinstance(in_raw, bool):
             return in_raw
+        if str(input_shift.get("state") or "work") != "work":
+            return False
         in_tags = set(input_shift.get("tags") or ())
-        if "night" in in_tags:
+        if "night" in in_tags or input_shift.get("_rule_is_night"):
+            return True
+        eff_slot = str(item.get("slot") or input_shift.get("slot") or "primary")
+        frozen_segs = _normalize_segments(item.get("segments")) or _normalize_segments(
+            input_shift.get("segments")
+        )
+        if eff_slot == "primary" and "day" not in in_tags and _segments_cross_midnight(frozen_segs):
             return True
         if (
             current_shift is not None
@@ -206,7 +250,11 @@ def _infer_frozen_is_night(
             cur_segs = _normalize_segments(current_shift.get("segments"))
             if not in_segs or not cur_segs or in_segs == cur_segs:
                 return True
-        return False
+        if "day" in in_tags:
+            return False
+        # Genuinely ambiguous legacy shift (no explicit is_night, no 'night'/'day' tag, no
+        # night governance rule, non-overnight segments): do NOT fabricate authoritative False.
+        return None
     if current_shift is not None:
         return bool(current_shift.get("is_night") or "night" in (current_shift.get("tags") or ()))
     return None
@@ -225,7 +273,7 @@ def assignments_from_cells(
     input_shifts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[Assignment]:
     """Build normalized primary assignments from a legacy ``cells`` grid."""
-    effective_date = period_start if period_start is not None else (dates[0] if dates else None)
+    _ = period_start
     ward_scope = {"level": "ward", "id": str(ward_id)}
     reused = _parent_index(parent_assignments)
     items: list[Assignment] = []
@@ -249,9 +297,7 @@ def assignments_from_cells(
                 in_segs
                 if in_segs
                 else (
-                    _normalize_segments(effective_shift_segments(shift, effective_date))
-                    if shift
-                    else []
+                    _normalize_segments(effective_shift_segments(shift, dates[i])) if shift else []
                 )
             )
             if in_shift is not None and in_shift.get("paid_minutes") is not None:
@@ -324,9 +370,10 @@ def resolve_assignments(
     preserve_unchanged_parent: bool = False,
     mutated_slots: set[tuple[str, str, str]] | None = None,
     parent_input_shifts: Mapping[str, Mapping[str, Any]] | None = None,
+    staff_id_by_code: Mapping[str, uuid.UUID | str] | None = None,
 ) -> list[Assignment]:
     """Validate and enrich client assignments from trusted server templates and org scopes."""
-    effective_date = period_start if period_start is not None else (dates[0] if dates else None)
+    _ = period_start
     allowed_dates = {d.isoformat() for d in dates}
     ward_scope = {"level": "ward", "id": str(ward_id)}
     reused = _parent_index(parent_assignments)
@@ -506,6 +553,40 @@ def resolve_assignments(
                 {"path": f"assignments[{idx}].staff", "message": f"人员不在病区中 {staff}"}
             )
             continue
+        authoritative_local_sid: str | None = None
+        if not is_ext and staff_id_by_code is not None:
+            resolved_sid = staff_id_by_code.get(staff)
+            if resolved_sid is not None:
+                authoritative_local_sid = str(resolved_sid)
+                raw_sid = raw.get("staff_id")
+                if (
+                    raw_sid is not None
+                    and str(raw_sid).strip() != ""
+                    and str(raw_sid) != authoritative_local_sid
+                ):
+                    errors.append(
+                        {
+                            "path": f"assignments[{idx}].staff_id",
+                            "message": f"人员 {staff} 的 staff_id 与本病区档案不一致",
+                        }
+                    )
+                    continue
+        if is_ext and parent_joint_item is not None:
+            parent_ext_sid = parent_joint_item.get("staff_id")
+            raw_sid = raw.get("staff_id")
+            if (
+                parent_ext_sid is not None
+                and raw_sid is not None
+                and str(raw_sid).strip() != ""
+                and str(raw_sid) != str(parent_ext_sid)
+            ):
+                errors.append(
+                    {
+                        "path": f"assignments[{idx}].staff_id",
+                        "message": f"外援人员 {staff} 的 staff_id 与原支援记录不一致",
+                    }
+                )
+                continue
         if day_iso not in allowed_dates:
             errors.append(
                 {"path": f"assignments[{idx}].date", "message": f"日期超出周期 {day_iso}"}
@@ -585,6 +666,8 @@ def resolve_assignments(
                 entry_out["is_night"] = p_night
             if parent_joint_item.get("staff_id") is not None:
                 entry_out["staff_id"] = str(parent_joint_item["staff_id"])
+            elif authoritative_local_sid is not None:
+                entry_out["staff_id"] = authoritative_local_sid
         elif preserved_parent_item is not None:
             p_segs = _normalize_segments(preserved_parent_item.get("segments"))
             if not p_segs and in_shift is not None:
@@ -606,10 +689,13 @@ def resolve_assignments(
             }
             if p_night is not None:
                 entry_out["is_night"] = p_night
-            if preserved_parent_item.get("staff_id") is not None:
+            if authoritative_local_sid is not None:
+                entry_out["staff_id"] = authoritative_local_sid
+            elif preserved_parent_item.get("staff_id") is not None:
                 entry_out["staff_id"] = str(preserved_parent_item["staff_id"])
         else:
             assert shift is not None
+            day_obj = day_raw if isinstance(day_raw, date) else date.fromisoformat(day_iso)
             entry_out = {
                 "assignment_id": str(aid),
                 "staff": staff,
@@ -618,12 +704,14 @@ def resolve_assignments(
                 "shift_code": code,
                 "shift_version": shift.get("version"),
                 "service_scope": scope_out,
-                "segments": _normalize_segments(effective_shift_segments(shift, effective_date)),
+                "segments": _normalize_segments(effective_shift_segments(shift, day_obj)),
                 "paid_minutes": int(shift.get("paid_minutes", 0)),
                 "is_night": bool(shift.get("is_night") or "night" in (shift.get("tags") or ())),
                 "source": source,
             }
-            if raw.get("staff_id") is not None:
+            if authoritative_local_sid is not None:
+                entry_out["staff_id"] = authoritative_local_sid
+            elif raw.get("staff_id") is not None:
                 entry_out["staff_id"] = str(raw["staff_id"])
         if is_ext:
             entry_out["is_external_support"] = True

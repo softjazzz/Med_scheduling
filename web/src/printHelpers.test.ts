@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import type { Assignment, Period, RosterVersion } from "./api/types";
-import { buildOncallByCell, evaluatePrintState, formatMonthlyCell } from "./printHelpers";
+import type { Assignment, MonthlyRosterResponse, Period, RosterVersion } from "./api/types";
+import { buildOncallSchedulesScopeKey } from "./components/OncallSchedulesTab";
+import {
+  buildOncallByCell,
+  evaluatePrintMonthlyPhase,
+  evaluatePrintState,
+  evaluatePrintViewPhase,
+  formatMonthlyCell,
+  resolveMonthlyExportDescriptor,
+} from "./printHelpers";
 
 const SAMPLE_PERIOD: Period = {
   id: "period-1",
@@ -177,5 +185,159 @@ describe("P1-18(b): Monthly matrix & print on-call display", () => {
     expect(formatMonthlyCell("", byCell.get("S02|2026-12-08") ?? [])).toBe("二值");
     expect(formatMonthlyCell("N", [])).toBe("N");
     expect(formatMonthlyCell("", [], "·")).toBe("·");
+  });
+});
+
+const SAMPLE_MONTHLY_DRAFT: MonthlyRosterResponse = {
+  ward_id: "ward-1",
+  ward_name: "心内一区",
+  month: "2026-06",
+  dates: ["2026-06-01"],
+  holidays: [],
+  staff: [{ code: "S01", name: "甲", labels: ["N2"], pools: ["rotating"] }],
+  cells: { S01: ["A"] },
+  assignments: [],
+  day_sources: {},
+  day_counts: {},
+  periods: [
+    {
+      id: "p-jun",
+      start_date: "2026-06-01",
+      end_date: "2026-06-07",
+      version: 1,
+      published: false,
+      hard_violations: 0,
+    },
+  ],
+  has_draft_weeks: true,
+  staff_summary: {},
+};
+
+const SAMPLE_MONTHLY_PUBLISHED: MonthlyRosterResponse = {
+  ...SAMPLE_MONTHLY_DRAFT,
+  month: "2026-07",
+  periods: [
+    {
+      id: "p-jul",
+      start_date: "2026-07-01",
+      end_date: "2026-07-07",
+      version: 2,
+      published: true,
+      hard_violations: 0,
+    },
+  ],
+  has_draft_weeks: false,
+};
+
+describe("R3-B: MonthlyRosterView export filename snapshot binding", () => {
+  it("disables export and never stamps previous month draft status onto new month during switch", () => {
+    // Switching requestedMonth to 2026-07 while 2026-06 draft snapshot is still loaded/stale
+    const switching = resolveMonthlyExportDescriptor({
+      wardId: "ward-1",
+      requestedMonth: "2026-07",
+      isNurse: false,
+      data: SAMPLE_MONTHLY_DRAFT,
+      loading: true,
+      stale: true,
+    });
+    expect(switching.canExport).toBe(false);
+    expect(switching.month).toBe("2026-06");
+    expect(switching.filename).toBe("月度排班-2026-06-草案.xlsx");
+    expect(switching.filename).not.toContain("2026-07");
+
+    // Once 2026-07 published snapshot settles, export enables with published filename
+    const settled = resolveMonthlyExportDescriptor({
+      wardId: "ward-1",
+      requestedMonth: "2026-07",
+      isNurse: false,
+      data: SAMPLE_MONTHLY_PUBLISHED,
+      loading: false,
+      stale: false,
+    });
+    expect(settled.canExport).toBe(true);
+    expect(settled.month).toBe("2026-07");
+    expect(settled.hasDraft).toBe(false);
+    expect(settled.filename).toBe("月度排班-2026-07.xlsx");
+    expect(settled.url).toBe("/wards/ward-1/rosters/monthly/export.xlsx?month=2026-07");
+  });
+});
+
+describe("R3-B: OncallSchedulesTab date-range stale-mutation scope guard", () => {
+  it("changes scope key whenever date_from or date_to changes so stale writes cannot reload new range", () => {
+    const june = buildOncallSchedulesScopeKey("oncall_tier2", "department", "dept-1", "2026-06-01", "2026-06-07");
+    const july = buildOncallSchedulesScopeKey("oncall_tier2", "department", "dept-1", "2026-07-01", "2026-07-07");
+    const extended = buildOncallSchedulesScopeKey("oncall_tier2", "department", "dept-1", "2026-06-01", "2026-06-14");
+    expect(june).not.toBe(july);
+    expect(june).not.toBe(extended);
+    expect(june).toBe(
+      buildOncallSchedulesScopeKey("oncall_tier2", "department", "dept-1", "2026-06-01", "2026-06-07"),
+    );
+  });
+});
+
+describe("R3-B: PrintView & PrintMonthlyView first-load error state", () => {
+  it("PrintView renders explicit error phase instead of infinite spinner when initial fetch fails", () => {
+    const failed = evaluatePrintViewPhase({
+      wardId: "ward-1",
+      periodId: "period-1",
+      version: 2,
+      period: undefined,
+      roster: undefined,
+      staffLoaded: false,
+      shiftsLoaded: false,
+      anyLoading: false,
+      anyLoadingOrStale: true,
+      error: "没有找到这个排班版本",
+    });
+    expect(failed).toEqual({
+      phase: "error",
+      published: false,
+      error: "没有找到这个排班版本",
+    });
+
+    // While retry is in flight, transition back to loading
+    const retrying = evaluatePrintViewPhase({
+      wardId: "ward-1",
+      periodId: "period-1",
+      version: 2,
+      period: undefined,
+      roster: undefined,
+      staffLoaded: false,
+      shiftsLoaded: false,
+      anyLoading: true,
+      anyLoadingOrStale: true,
+      error: "没有找到这个排班版本",
+    });
+    expect(retrying.phase).toBe("loading");
+  });
+
+  it("PrintMonthlyView renders explicit error phase instead of infinite spinner when initial fetch fails", () => {
+    const failed = evaluatePrintMonthlyPhase({
+      wardId: "ward-1",
+      month: "2026-07",
+      isNurse: false,
+      data: undefined,
+      shiftsLoaded: false,
+      anyLoading: false,
+      anyStale: true,
+      error: "加载月度班表失败",
+    });
+    expect(failed).toEqual({
+      phase: "error",
+      draft: false,
+      error: "加载月度班表失败",
+    });
+
+    const ok = evaluatePrintMonthlyPhase({
+      wardId: "ward-1",
+      month: "2026-07",
+      isNurse: false,
+      data: SAMPLE_MONTHLY_PUBLISHED,
+      shiftsLoaded: true,
+      anyLoading: false,
+      anyStale: false,
+      error: null,
+    });
+    expect(ok).toEqual({ phase: "ready", draft: false, error: null });
   });
 });

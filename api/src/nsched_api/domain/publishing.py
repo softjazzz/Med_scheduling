@@ -27,6 +27,7 @@ from nsched_api.domain.approvals import (
     load_active_approval,
     load_latest_approval_for_version,
 )
+from nsched_api.domain.config import load_staff
 from nsched_api.domain.notifications import dispatch_roster_published_bcc
 from nsched_api.domain.org import ward_topology, writable_ward_departments
 from nsched_api.domain.rosters import (
@@ -579,6 +580,9 @@ def publish_roster_mutation(
     topology = ward_topology(conn, scope.ward_id)
     ward_depts = writable_ward_departments(conn, scope.principal)
     parent_input_shifts = load_version_solve_input_shifts(conn, base_row)
+    staff_id_by_code = {
+        str(s["code"]): s["id"] for s in load_staff(conn, scope.ward_id, include_archived=True)
+    }
     resolved_assignments = resolve_assignments(
         raw_next_assignments,
         ward_id=scope.ward_id,
@@ -594,6 +598,7 @@ def publish_roster_mutation(
         preserve_unchanged_parent=True,
         mutated_slots=mutated_slots,
         parent_input_shifts=parent_input_shifts,
+        staff_id_by_code=staff_id_by_code,
     )
     candidate_cells = project_primary_cells(
         resolved_assignments, dates, staff_codes=sorted(set(base_row["cells"]) | staff_codes)

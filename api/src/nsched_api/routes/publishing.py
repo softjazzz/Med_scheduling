@@ -390,6 +390,9 @@ def execute_swap(
 
         topology = ward_topology(conn, scope.ward_id)
         ward_depts = writable_ward_departments(conn, scope.principal)
+        all_staff_id_by_code = {
+            str(s["code"]): s["id"] for s in load_staff(conn, scope.ward_id, include_archived=True)
+        }
         resolved_assignments = resolve_assignments(
             raw_next,
             ward_id=scope.ward_id,
@@ -408,6 +411,7 @@ def execute_swap(
                 (body.staff_b, day_iso, "primary"),
             },
             parent_input_shifts=parent_input_shifts,
+            staff_id_by_code=all_staff_id_by_code,
         )
         cells = project_primary_cells(
             resolved_assignments, dates, staff_codes=sorted(set(base_cells) | staff_codes)

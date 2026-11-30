@@ -63,6 +63,19 @@ function fmtWindow(startIso: string, endIso: string): string {
   return `${startIso.slice(0, 16).replace("T", " ")} ~ ${endIso.slice(0, 16).replace("T", " ")}`;
 }
 
+/** R3-B: Include date_from & date_to in the active scope key so stale post-mutation refreshes
+ * from a previous date range cannot overwrite a newly selected range.
+ */
+export function buildOncallSchedulesScopeKey(
+  tier: OncallTier,
+  scopeLevel: OncallScopeLevel,
+  scopeId: string | null,
+  dateFrom: string,
+  dateTo: string,
+): string {
+  return `${tier}:${scopeLevel}:${scopeId ?? ""}:${dateFrom}:${dateTo}`;
+}
+
 export function OncallSchedulesTab({
   tier,
   scopeLevel,
@@ -83,7 +96,9 @@ export function OncallSchedulesTab({
   const [manualOpen, setManualOpen] = useState(false);
   const [manualForm] = Form.useForm<ManualScheduleForm>();
 
-  const scopeKey = `${tier}:${scopeLevel}:${scopeId ?? ""}`;
+  const dateFrom = dateRange[0].format("YYYY-MM-DD");
+  const dateTo = dateRange[1].format("YYYY-MM-DD");
+  const scopeKey = buildOncallSchedulesScopeKey(tier, scopeLevel, scopeId, dateFrom, dateTo);
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
   const mountedRef = useRef(true);
@@ -102,8 +117,6 @@ export function OncallSchedulesTab({
     }
   }, [activeDefs, selectedDefId]);
 
-  const dateFrom = dateRange[0].format("YYYY-MM-DD");
-  const dateTo = dateRange[1].format("YYYY-MM-DD");
   const draftCount = schedules.filter((s) => s.status === "draft").length;
 
   const handleGenerate = async () => {

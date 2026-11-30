@@ -16,6 +16,7 @@ from nsched_api.domain.approvals import invalidate_active_approvals
 from nsched_api.domain.config import effective_shift_segments, load_shift_types, load_staff
 from nsched_api.domain.diagnosis import diagnosis_out
 from nsched_api.domain.issue_text import translate
+from nsched_api.domain.quality import seasonal_maps
 from nsched_api.domain.rosters import (
     _normalize_segments,
     cells_to_roster,
@@ -536,9 +537,14 @@ def write_result(
         ).fetchone()
         assert period is not None
         dates = period_dates(period["start_date"], period["end_date"])
-        cleaned_roster = {k: ("" if v == ONCALL_ONLY_CODE else v) for k, v in result.roster.items()}
+        ward_shifts = load_shift_types(conn, ward_id)
+        shift_by_code = {s["code"]: s for s in ward_shifts}
+        seasonal_alias_to_orig = seasonal_maps(problem)[1]
+        cleaned_roster = {
+            k: ("" if v == ONCALL_ONLY_CODE else seasonal_alias_to_orig.get(v, v))
+            for k, v in result.roster.items()
+        }
         cells = roster_to_cells(cleaned_roster, dates)
-        shift_by_code = {s["code"]: s for s in load_shift_types(conn, ward_id)}
         staff_id_by_code = {str(s["code"]): str(s["id"]) for s in load_staff(conn, ward_id)}
         ward_scope = {"level": "ward", "id": str(ward_id)}
         assign_source = "repair" if is_repair else "auto"
@@ -583,7 +589,8 @@ def write_result(
             full_assignments.append(entry)
 
         for oc in result.oncall_assignments:
-            shift_meta = shift_by_code.get(oc.shift_code)
+            real_oc_code = seasonal_alias_to_orig.get(oc.shift_code, oc.shift_code)
+            shift_meta = shift_by_code.get(real_oc_code)
             oc_key = f"{oc.staff_id}|{oc.date.isoformat()}|{oc.slot}"
             preserved_scope = preserved_oc_scopes.get(oc_key)
             if (
@@ -602,7 +609,7 @@ def write_result(
                 "staff": oc.staff_id,
                 "date": oc.date.isoformat(),
                 "slot": oc.slot,
-                "shift_code": oc.shift_code,
+                "shift_code": real_oc_code,
                 "shift_version": shift_meta.get("version") if shift_meta else None,
                 "service_scope": oc_scope,
                 "segments": (
