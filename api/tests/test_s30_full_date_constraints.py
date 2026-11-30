@@ -723,32 +723,32 @@ def test_cross_ward_night_aggregation_48h_cross_month_and_replacement_dedup(
         == 201
     )
 
-    # Same nurse by employee_no='E8888' in both ward_a (S001) and ward_b (B001)
-    assert (
-        head_a.post(
-            f"/wards/{ward_a}/staff",
-            {
-                "code": "S001",
-                "employee_no": "E8888",
-                "name": "合成跨区护士",
-                "labels": ["N3"],
-                "pools": ["rotating"],
-            },
-        ).status_code
-        == 201
+    # Same nurse transferred from ward_b (B001) to ward_a (S001) with verified lineage
+    resp_b = head_b.post(
+        f"/wards/{ward_b}/staff",
+        {
+            "code": "B001",
+            "employee_no": "E8888",
+            "name": "合成跨区护士",
+            "labels": ["N3"],
+            "pools": ["rotating"],
+        },
     )
-    assert (
-        head_b.post(
-            f"/wards/{ward_b}/staff",
-            {
-                "code": "B001",
-                "employee_no": "E8888",
-                "name": "合成跨区护士",
-                "labels": ["N3"],
-                "pools": ["rotating"],
-            },
-        ).status_code
-        == 201
+    assert resp_b.status_code == 201, resp_b.text
+    resp_a = head_a.post(
+        f"/wards/{ward_a}/staff",
+        {
+            "code": "S001",
+            "employee_no": "E8888",
+            "name": "合成跨区护士",
+            "labels": ["N3"],
+            "pools": ["rotating"],
+        },
+    )
+    assert resp_a.status_code == 201, resp_a.text
+    owner.execute(
+        "UPDATE staff SET previous_staff_id = %s WHERE id = %s",
+        (uuid.UUID(resp_b.json()["id"]), uuid.UUID(resp_a.json()["id"])),
     )
 
     # Publish 2 nights in ward_b in October (2026-10-25 and 2026-10-31)

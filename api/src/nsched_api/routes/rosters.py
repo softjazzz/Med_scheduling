@@ -41,7 +41,9 @@ from nsched_api.domain.rosters import (
     insert_version,
     is_stale,
     load_version,
+    load_version_solve_input_shifts,
     move_head,
+    normalize_frozen_assignments,
     period_dates,
     project_primary_cells,
     resolve_assignments,
@@ -99,6 +101,7 @@ class AssignmentInput(BaseModel):
     segments: list[dict[str, Any]] | None = None
     paid_minutes: int | None = None
     is_night: bool | None = None
+    night_status: Literal["true", "false", "unknown"] | None = None
     source: str | None = Field(default=None, max_length=32)
     is_external_support: bool = False
     home_ward_id: str | None = Field(default=None, max_length=64)
@@ -286,17 +289,6 @@ def list_versions(
         ]
 
 
-def _snapshot_shift_map(conn: Conn, input_id: uuid.UUID) -> dict[str, dict[str, Any]]:
-    snap = conn.execute("SELECT problem FROM solve_input WHERE id = %s", (input_id,)).fetchone()
-    if snap is None:
-        return {}
-    return {
-        str(s["code"]): s
-        for s in (snap["problem"].get("shift_types") or [])
-        if isinstance(s, dict) and s.get("code")
-    }
-
-
 @router.get("/wards/{ward_id}/periods/{period_id}/rosters/{version}")
 def get_version(
     scope: ReadScope,
@@ -310,16 +302,23 @@ def get_version(
             raise ApiError(403, "ROSTER_NOT_PUBLISHED", "该班表版本尚未发布")
         row = load_version(conn, period_id, version)
         ward = _ward(conn, scope.ward_id)
+        dates = period_dates(period["start_date"], period["end_date"])
         shift_map = (
-            {} if row["assignments"] is not None else _snapshot_shift_map(conn, row["input_id"])
+            {} if row["assignments"] is not None else load_version_solve_input_shifts(conn, row)
         )
         dep_chk = (
             None
             if scope.principal.is_nurse or row.get("depends_on_period_id") is None
             else evaluate_week1_dependency(conn, scope.ward_id, row)
         )
-    dates = period_dates(period["start_date"], period["end_date"])
-    assignments = version_assignments(row, dates, scope.ward_id, shift_map)
+        assignments = version_assignments(
+            row,
+            dates,
+            scope.ward_id,
+            shift_map,
+            conn=conn,
+            input_shifts=shift_map if row["assignments"] is None else None,
+        )
     if scope.principal.is_nurse:
         summary = {
             k: v
@@ -506,11 +505,16 @@ def get_quality(
             ).fetchone()
             stages = result["stages"] if result else None
         roster = cells_to_roster(row["cells"], period["start_date"])
+        norm_assignments = (
+            normalize_frozen_assignments(conn, row, row["assignments"])
+            if row["assignments"] is not None
+            else None
+        )
         return quality_report(
             problem,
             roster,
             stages,
-            assignments=row["assignments"],
+            assignments=norm_assignments,
             ward_id=scope.ward_id,
             conn=conn,
         )
@@ -585,6 +589,12 @@ def validate_cells(
     with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         base_row = load_version(conn, period_id, body.base_version) if body.base_version else None
+        published_row = (
+            load_version(conn, period_id, period["published_version"])
+            if period.get("published_version") is not None
+            else None
+        )
+        ref_row = base_row if base_row is not None else published_row
         dates = period_dates(period["start_date"], period["end_date"])
         resolved: list[dict[str, Any]] | None = None
         if body.assignments is not None:
@@ -594,6 +604,21 @@ def validate_cells(
             shift_by_code = {s["code"]: s for s in load_shift_types(conn, scope.ward_id)}
             topology = ward_topology(conn, scope.ward_id)
             ward_depts = writable_ward_departments(conn, scope.principal)
+            ref_input_shifts = (
+                load_version_solve_input_shifts(conn, ref_row) if ref_row is not None else None
+            )
+            ref_parent_assignments = (
+                version_assignments(
+                    ref_row,
+                    dates,
+                    scope.ward_id,
+                    shift_by_code,
+                    conn=conn,
+                    input_shifts=ref_input_shifts,
+                )
+                if ref_row is not None
+                else None
+            )
             resolved = resolve_assignments(
                 [a.model_dump(mode="python") for a in body.assignments],
                 ward_id=scope.ward_id,
@@ -603,8 +628,10 @@ def validate_cells(
                 principal=scope.principal,
                 topology=topology,
                 ward_departments=ward_depts,
-                parent_assignments=base_row["assignments"] if base_row is not None else None,
+                parent_assignments=ref_parent_assignments,
                 period_start=period["start_date"],
+                preserve_unchanged_parent=(published_row is not None),
+                parent_input_shifts=ref_input_shifts,
                 staff_id_by_code=staff_id_by_code,
             )
             cells = project_primary_cells(resolved, dates, sorted(staff_codes))
@@ -616,29 +643,34 @@ def validate_cells(
             assert body.cells is not None
             _check_cells(body.cells, len(dates))
             cells = body.cells
-            if base_row is not None and base_row.get("assignments"):
-                base_assignments = list(base_row["assignments"])
-                if cells == base_row["cells"]:
+            if ref_row is not None and ref_row.get("assignments"):
+                base_assignments = normalize_frozen_assignments(
+                    conn, ref_row, ref_row["assignments"]
+                )
+                if cells == ref_row["cells"]:
                     resolved = base_assignments
                 else:
                     ward_id_str = str(scope.ward_id)
                     preserved_external = [
                         item for item in base_assignments if bool(item.get("is_external_support"))
                     ]
-                    preserved_non_ward_scope = {
-                        (str(item["staff"]), str(item["date"]), str(item["shift_code"])): item[
-                            "service_scope"
-                        ]
+                    preserved_special = {
+                        (str(item["staff"]), str(item["date"]), str(item["shift_code"])): item
                         for item in base_assignments
                         if item.get("slot") == "primary"
                         and not bool(item.get("is_external_support"))
-                        and isinstance(item.get("service_scope"), dict)
                         and (
-                            item["service_scope"].get("level") != "ward"
-                            or str(item["service_scope"].get("id") or "") != ward_id_str
+                            item.get("night_status") == "unknown"
+                            or (
+                                isinstance(item.get("service_scope"), dict)
+                                and (
+                                    item["service_scope"].get("level") != "ward"
+                                    or str(item["service_scope"].get("id") or "") != ward_id_str
+                                )
+                            )
                         )
                     }
-                    if preserved_external or preserved_non_ward_scope:
+                    if preserved_external or preserved_special:
                         shift_by_code = {
                             s["code"]: s for s in load_shift_types(conn, scope.ward_id)
                         }
@@ -650,13 +682,16 @@ def validate_cells(
                             parent_assignments=base_assignments,
                             period_start=period["start_date"],
                         )
+                        rebuilt: list[dict[str, Any]] = []
                         for item in projected:
-                            scope_override = preserved_non_ward_scope.get(
+                            orig_special = preserved_special.get(
                                 (str(item["staff"]), str(item["date"]), str(item["shift_code"]))
                             )
-                            if scope_override is not None:
-                                item["service_scope"] = scope_override
-                        resolved = [*projected, *preserved_external]
+                            if orig_special is not None:
+                                rebuilt.append(dict(orig_special))
+                            else:
+                                rebuilt.append(item)
+                        resolved = [*rebuilt, *preserved_external]
         snap = build(conn, scope.ward_id, period)
         problem = validated(snap, "请先修正配置")
         return validation(
@@ -780,6 +815,7 @@ def save_manual_version(
                 dates=dates,
                 shift_by_code=shift_by_code,
                 period_start=period["start_date"],
+                ward_id=scope.ward_id,
             )
             cells = body.cells
             assignments = assignments_from_cells(
@@ -794,6 +830,22 @@ def save_manual_version(
         else:
             topology = ward_topology(conn, scope.ward_id)
             ward_depts = writable_ward_departments(conn, scope.principal)
+            ref_row = parent if parent is not None else published_row
+            ref_input_shifts = (
+                load_version_solve_input_shifts(conn, ref_row) if ref_row is not None else None
+            )
+            ref_parent_assignments = (
+                version_assignments(
+                    ref_row,
+                    dates,
+                    scope.ward_id,
+                    shift_by_code,
+                    conn=conn,
+                    input_shifts=ref_input_shifts,
+                )
+                if ref_row is not None
+                else None
+            )
             assignments = resolve_assignments(
                 [a.model_dump(mode="python") for a in body.assignments],
                 ward_id=scope.ward_id,
@@ -803,8 +855,10 @@ def save_manual_version(
                 principal=scope.principal,
                 topology=topology,
                 ward_departments=ward_depts,
-                parent_assignments=parent.get("assignments") if parent else None,
+                parent_assignments=ref_parent_assignments,
                 period_start=period["start_date"],
+                preserve_unchanged_parent=(published_row is not None),
+                parent_input_shifts=ref_input_shifts,
                 staff_id_by_code=staff_id_by_code,
             )
             cells = project_primary_cells(assignments, dates, sorted(staff_codes))

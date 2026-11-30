@@ -427,12 +427,16 @@ def test_0020_fail_closed_rls_nurse_guard_trigger_and_conflict_fn(
     period_w2 = uuid.uuid4()
     rv_w2 = uuid.uuid4()
     st_n = uuid.uuid4()
-    # Add shadow staff in w2 with same employee_no E001 to simulate cross-ward support
+    # Link w2 staff as s1's predecessor via previous_staff_id (Codex R5 P1-2 lineage)
     s1_support = uuid.uuid4()
     owner.execute(
         "INSERT INTO staff (id, tenant_id, ward_id, code, employee_no, name) "
         "VALUES (%s, %s, %s, 'S01SUP', 'E001', '张护士支援')",
         (s1_support, t, w2),
+    )
+    owner.execute(
+        "UPDATE staff SET previous_staff_id = %s WHERE id = %s",
+        (s1_support, s1),
     )
     owner.execute(
         "INSERT INTO shift_type "

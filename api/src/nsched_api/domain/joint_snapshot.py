@@ -527,7 +527,7 @@ def _assemble_joint_problem(
     seen_ext_night_keys: set[tuple[str, str]] = set()
     seen_ext_night_slots: set[tuple[str, str, str]] = set()
     seen_unverified_keys: set[tuple[str, str]] = set()
-    combined_tail_keys: set[tuple[str, str]] = set()
+    combined_tail_index: dict[tuple[str, str], int] = {}
     staff_night_ecodes_by_jid: dict[str, list[str]] = {}
     max_joint_night_interval = 48
     all_joint_period_ids = {str(p_week["id"]) for _wid, p_week, _widx in ward_period_metas}
@@ -970,8 +970,9 @@ def _assemble_joint_problem(
             if jid is not None:
                 orig_sc = str(tail_item["shift_code"])
                 mapped_sc = _pick_variant_code(wid, orig_sc, None, ward_code_variants)
+                tkey = (jid, str(tail_item["date"]))
+                combined_tail_index[tkey] = len(combined_tail)
                 combined_tail.append(dict(tail_item) | {"staff_id": jid, "shift_code": mapped_sc})
-                combined_tail_keys.add((jid, str(tail_item["date"])))
         for oc_tail_item in hist.get("oncall_tail", []):
             jid = code_map.get(str(oc_tail_item["staff_id"]))
             if jid is not None:
@@ -1183,11 +1184,26 @@ def _assemble_joint_problem(
             if not (hist_first <= ext_day < start_date):
                 continue
             jid = str(ext_item["staff_id"])
-            if (jid, str(ext_item["date"])) in combined_tail_keys:
-                continue
             n_codes = staff_night_ecodes_by_jid.get(jid)
             if not n_codes:
                 continue
+            tkey = (jid, str(ext_item["date"]))
+            existing_idx = combined_tail_index.get(tkey)
+            if existing_idx is not None:
+                existing_sc = str(combined_tail[existing_idx]["shift_code"])
+                if existing_sc in n_codes or bool(
+                    (shift_catalog.get(existing_sc) or {}).get("is_night")
+                ):
+                    continue
+                # R5-A P0-2: Home ward's published rest/day cell (e.g. OFF) MUST NOT mask an
+                # authoritative external-support night on the same (staff, day) for T07!
+                combined_tail[existing_idx] = {
+                    "staff_id": jid,
+                    "date": str(ext_item["date"]),
+                    "shift_code": n_codes[0],
+                }
+                continue
+            combined_tail_index[tkey] = len(combined_tail)
             combined_tail.append(
                 {
                     "staff_id": jid,
@@ -1195,7 +1211,6 @@ def _assemble_joint_problem(
                     "shift_code": n_codes[0],
                 }
             )
-            combined_tail_keys.add((jid, str(ext_item["date"])))
 
     history_out: dict[str, Any] = {"tail": combined_tail}
     if combined_oncall_tail:

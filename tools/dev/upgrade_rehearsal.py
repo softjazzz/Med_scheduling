@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0028", version == [{"version_num": "0028"}])
+        self.check("upgraded_to_0029", version == [{"version_num": "0029"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0028"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0029"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -437,6 +437,23 @@ class Rehearsal:
         maintained = self.root / "after-maintenance.dump"
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
+
+        db = "rehearsal_down_0029"
+        self.restore(maintained, db)
+        down_0029_ok = (
+            self.downgrade(db, "0028")
+            and self.rows(db, "SELECT version_num FROM alembic_version")
+            == [{"version_num": "0028"}]
+            and bool(
+                self.rows(
+                    db,
+                    "SELECT proname FROM pg_proc WHERE proname IN "
+                    "('published_external_night_audit', 'published_support_staff_night_audit', "
+                    "'published_external_night_assignments')",
+                )
+            )
+        )
+        self.check("downgrade_0029_to_0028_lossless", down_0029_ok)
 
         db = "rehearsal_down_0028"
         self.restore(maintained, db)

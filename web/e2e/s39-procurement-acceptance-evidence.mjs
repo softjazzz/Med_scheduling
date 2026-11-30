@@ -171,7 +171,10 @@ export async function verifyS39ProcurementAcceptanceEvidence(args) {
   const draftJobRes = await apiCall("POST", `/wards/${wardId}/periods/${draftPeriod.id}/solve-jobs`, {
     time_limit_s: 20,
   });
-  assert.ok(draftJobRes.ok, `S39 start draft solve job: ${draftJobRes.status}`);
+  assert.ok(
+    draftJobRes.ok,
+    `S39 start draft solve job: ${draftJobRes.status} ${JSON.stringify(draftJobRes.data)}`,
+  );
   const draftJob = await waitForJob(draftJobRes.data.id);
   assert.equal(draftJob.status, "succeeded", "S39 draft solve job succeeded");
 

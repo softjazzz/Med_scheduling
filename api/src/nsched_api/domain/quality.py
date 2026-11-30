@@ -37,16 +37,25 @@ _SEASONAL_LABEL_PREFIX = "季节时段切换（"
 _ONCALL_ONLY_CODE = "__ONCALL_ONLY__"
 
 
-def is_system_seasonal_rule(rule: Mapping[str, Any]) -> bool:
-    """Return True ONLY for system-generated seasonal shift-gating T03 deny rules.
+def is_current_system_seasonal_rule(rule: Mapping[str, Any]) -> bool:
+    """Return True ONLY for current system-generated seasonal rules (reserved ``season-sys:``).
+
+    Used when building new snapshots so user custom rules matching legacy ``season-*`` IDs
+    or labels are NEVER skipped during seasonal shift expansion.
+    """
+    return str(rule.get("id") or "").startswith(SEASON_SYSTEM_RULE_PREFIX)
+
+
+def is_legacy_or_system_seasonal_rule(rule: Mapping[str, Any]) -> bool:
+    """Return True for system-generated seasonal shift-gating T03 deny rules, including
+    legacy pre-R4 frozen snapshots identified by their exact structural signature.
 
     Never matches user custom rules that happen to start with ``season-`` (e.g.
-    ``season-night-ban``). Recognizes both the reserved ``season-sys:`` prefix and
-    legacy pre-R4 system seasonal rules by their exact structural signature.
+    ``season-night-ban``) when they lack the exact legacy signature.
     """
-    rid = str(rule.get("id") or "")
-    if rid.startswith(SEASON_SYSTEM_RULE_PREFIX):
+    if is_current_system_seasonal_rule(rule):
         return True
+    rid = str(rule.get("id") or "")
     if not rid.startswith("season-"):
         return False
     if str(rule.get("template") or "") != "T03":
@@ -74,6 +83,39 @@ def is_system_seasonal_rule(rule: Mapping[str, Any]) -> bool:
     )
 
 
+def is_system_seasonal_rule(rule: Mapping[str, Any]) -> bool:
+    """Backwards-compatible alias for ``is_legacy_or_system_seasonal_rule``."""
+    return is_legacy_or_system_seasonal_rule(rule)
+
+
+def system_seasonal_rule_indices(rules: Sequence[Mapping[str, Any]]) -> set[int]:
+    """Return indices of genuine system seasonal gating rules in ``rules``.
+
+    When modern ``season-sys:*`` rules exist, ONLY those are treated as system seasonal
+    rules. Otherwise, legacy ``season-*`` rules are treated as system seasonal rules ONLY
+    when an actual split alias (``ecode != orig``) exists for that ``orig`` shift code
+    (matching ``seasonal_maps`` so non-seasonal wards never skip custom rules spoofing
+    the legacy seasonal signature).
+    """
+    if any(is_current_system_seasonal_rule(r) for r in rules):
+        return {idx for idx, r in enumerate(rules) if is_current_system_seasonal_rule(r)}
+    legacy_candidates: list[tuple[int, str, str]] = []
+    for idx, r in enumerate(rules):
+        if not is_legacy_or_system_seasonal_rule(r):
+            continue
+        label = str(r.get("business_label") or "")
+        if not (label.startswith(_SEASONAL_LABEL_PREFIX) and label.endswith("）")):
+            continue
+        orig = label[len(_SEASONAL_LABEL_PREFIX) : -1]
+        codes = ((r.get("params") or {}).get("shifts") or {}).get("codes") or ()
+        if isinstance(codes, Sequence) and not isinstance(codes, str) and len(codes) == 1:
+            legacy_candidates.append((idx, orig, str(codes[0])))
+    if not legacy_candidates:
+        return set()
+    origs_with_alias = {orig for _idx, orig, ecode in legacy_candidates if ecode != orig}
+    return {idx for idx, orig, _ecode in legacy_candidates if orig in origs_with_alias}
+
+
 def _unwrap_code(code: str, alias_to_orig: Mapping[str, str] | None) -> str:
     if not alias_to_orig:
         return code
@@ -93,10 +135,14 @@ def seasonal_maps(
     orig_day_to_ecode: dict[tuple[str, date], str] = {}
     alias_to_orig: dict[str, str] = {}
     all_days = horizon_dates(problem.horizon)
+    has_modern_sys = any(r.id.startswith(SEASON_SYSTEM_RULE_PREFIX) for r in problem.rules)
+    legacy_candidates: list[tuple[str, str, Any]] = []
     for rule in problem.rules:
         if rule.template != "T03":
             continue
         is_new_sys = rule.id.startswith(SEASON_SYSTEM_RULE_PREFIX)
+        if has_modern_sys and not is_new_sys:
+            continue
         if not (is_new_sys or rule.id.startswith("season-")):
             continue
         params = problem.params.get(rule.id)
@@ -119,11 +165,26 @@ def seasonal_maps(
         if not (label.startswith(_SEASONAL_LABEL_PREFIX) and label.endswith("）")):
             continue
         orig = label[len(_SEASONAL_LABEL_PREFIX) : -1]
-        for ecode in params.shifts.codes:
+        if is_new_sys:
+            for ecode in params.shifts.codes:
+                if ecode != orig:
+                    alias_to_orig[ecode] = orig
+                for day in all_days:
+                    if not any(rng.contains(day) for rng in params.ranges):
+                        orig_day_to_ecode[(orig, day)] = ecode
+        else:
+            legacy_candidates.append((orig, next(iter(params.shifts.codes)), params.ranges))
+    if legacy_candidates:
+        # Only treat legacy `season-*` rules as system seasonal splits when an actual
+        # split alias (ecode != orig) exists for that orig shift code.
+        origs_with_alias = {orig for orig, ecode, _ranges in legacy_candidates if ecode != orig}
+        for orig, ecode, ranges in legacy_candidates:
+            if orig not in origs_with_alias:
+                continue
             if ecode != orig:
                 alias_to_orig[ecode] = orig
             for day in all_days:
-                if not any(rng.contains(day) for rng in params.ranges):
+                if not any(rng.contains(day) for rng in ranges):
                     orig_day_to_ecode[(orig, day)] = ecode
     return orig_day_to_ecode, alias_to_orig
 

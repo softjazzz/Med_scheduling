@@ -30,7 +30,7 @@ from nsched_api.domain.config import (
     load_staff,
 )
 from nsched_api.domain.ledgers import balances, definitions, engine_key
-from nsched_api.domain.quality import SEASON_SYSTEM_RULE_PREFIX, is_system_seasonal_rule
+from nsched_api.domain.quality import SEASON_SYSTEM_RULE_PREFIX, is_current_system_seasonal_rule
 from nsched_api.domain.rosters import (
     _normalize_segments,
     cells_to_roster,
@@ -59,7 +59,7 @@ def request_rules(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Leave -> hard T04; wishes -> normal-priority T11 (S07-Q2)."""
     rules = []
     for r in requests:
-        rid = f"req-{r['id'].hex[:12]}"
+        rid = f"req-{r['id'].hex}"
         staff = {"ids": [r["code"]]}
         span = {"start": r["start_date"].isoformat(), "end": r["end_date"].isoformat()}
         if r["kind"] == "leave":
@@ -472,7 +472,7 @@ def _expand_rules_for_seasonal_variants(
                         codes_list.append(ec)
 
     for rule in rules:
-        if is_system_seasonal_rule(rule):
+        if is_current_system_seasonal_rule(rule):
             continue
         tmpl = str(rule.get("template") or "")
         params = rule.get("params") or {}
@@ -793,9 +793,46 @@ def build(
                 out.append(dict(c) | {"shift_code": sc} if sc != c["shift_code"] else c)
         return out
 
-    history: dict[str, Any] = {
-        "tail": history_tail(conn, ward_id, period["start_date"], codes, shift_codes)
-    }
+    tail_entries = history_tail(conn, ward_id, period["start_date"], codes, shift_codes)
+    if external_nights and night_codes:
+        ward_id_str = str(ward_id)
+        replaced_set = set(replaced_ids)
+        night_code_set = set(night_codes)
+        hist_first = period["start_date"] - timedelta(days=MAX_HISTORY_DAYS)
+        tail_idx: dict[tuple[str, str], int] = {
+            (str(t["staff_id"]), str(t["date"])): i for i, t in enumerate(tail_entries)
+        }
+        for ext_item in external_nights:
+            if str(ext_item.get("slot") or "primary") != "primary":
+                continue
+            if str(ext_item.get("assignment_id") or "") in replaced_set:
+                continue
+            if str(ext_item.get("source_ward_id") or "") == ward_id_str:
+                continue
+            ext_day = date.fromisoformat(str(ext_item["date"]))
+            if not (hist_first <= ext_day < period["start_date"]):
+                continue
+            s_code = str(ext_item["staff_id"])
+            if s_code not in codes:
+                continue
+            ext_sc = str(ext_item.get("shift_code") or "")
+            mapped_night = ext_sc if ext_sc in night_code_set else night_codes[0]
+            tkey = (s_code, ext_day.isoformat())
+            existing_i = tail_idx.get(tkey)
+            if existing_i is not None:
+                if str(tail_entries[existing_i]["shift_code"]) in night_code_set:
+                    continue
+                tail_entries[existing_i] = {
+                    "staff_id": s_code,
+                    "date": ext_day.isoformat(),
+                    "shift_code": mapped_night,
+                }
+            else:
+                tail_idx[tkey] = len(tail_entries)
+                tail_entries.append(
+                    {"staff_id": s_code, "date": ext_day.isoformat(), "shift_code": mapped_night}
+                )
+    history: dict[str, Any] = {"tail": tail_entries}
     oc_tail = history_oncall_tail(conn, ward_id, period["start_date"], codes, shift_by_code)
     if oc_tail:
         history["oncall_tail"] = oc_tail

@@ -219,15 +219,24 @@ def _infer_frozen_is_night(
     item: Mapping[str, Any],
     *,
     input_shift: Mapping[str, Any] | None,
-    current_shift: Mapping[str, Any] | None,
+    current_shift: Mapping[str, Any] | None = None,
 ) -> bool | None:
-    """Resolve frozen is_night via 3-state precedence without fabricating False or
-    letting live template mutations retroactively reclassify old shifts."""
-    if item.get("night_status") == "unknown":
+    """Resolve frozen is_night via 3-state precedence strictly from frozen evidence.
+
+    Never consults live ``current_shift`` templates so mutating a shift template
+    (night->day or day->night) can never retroactively reclassify historical shifts.
+    """
+    _ = current_shift
+    ns = item.get("night_status")
+    if ns == "unknown":
         return None
     raw = item.get("is_night")
     if isinstance(raw, bool):
         return raw
+    if ns == "true":
+        return True
+    if ns == "false":
+        return False
     if input_shift is not None:
         in_raw = input_shift.get("is_night")
         if isinstance(in_raw, bool):
@@ -249,15 +258,23 @@ def _infer_frozen_is_night(
         # night governance rule, non-overnight segments): do NOT trust live current_shift
         # and do NOT fabricate authoritative False.
         return None
-    if current_shift is not None:
-        if str(current_shift.get("state") or "work") != "work":
-            return False
-        return bool(current_shift.get("is_night") or "night" in (current_shift.get("tags") or ()))
+    # Frozen solve_input shift missing (input_id IS NULL or code absent from solve_input):
+    # determine strictly from frozen assignment evidence only, never from live shift_type.
+    item_state = item.get("state")
+    if isinstance(item_state, str) and item_state and item_state != "work":
+        return False
     eff_slot = str(item.get("slot") or "primary")
-    if eff_slot == "primary" and _segments_cross_midnight(
-        _normalize_segments(item.get("segments"))
-    ):
+    raw_segs = item.get("segments")
+    frozen_segs = _normalize_segments(raw_segs)
+    if eff_slot == "primary" and _segments_cross_midnight(frozen_segs):
         return True
+    if (
+        eff_slot == "primary"
+        and isinstance(raw_segs, list)
+        and len(frozen_segs) == 0
+        and int(item.get("paid_minutes") or 0) == 0
+    ):
+        return False
     return None
 
 
@@ -272,6 +289,7 @@ def assignments_from_cells(
     deterministic_ids: bool = False,
     period_start: date | None = None,
     input_shifts: Mapping[str, Mapping[str, Any]] | None = None,
+    from_live_templates: bool = True,
 ) -> list[Assignment]:
     """Build normalized primary assignments from a legacy ``cells`` grid."""
     _ = period_start
@@ -307,7 +325,17 @@ def assignments_from_cells(
                 paid_min = int(shift.get("paid_minutes", 0))
             else:
                 paid_min = 0
-            inferred_night = _infer_frozen_is_night({}, input_shift=in_shift, current_shift=shift)
+            if in_shift is not None or not from_live_templates:
+                inferred_night = _infer_frozen_is_night({}, input_shift=in_shift)
+            elif shift is not None:
+                if str(shift.get("state") or "work") != "work":
+                    inferred_night = False
+                else:
+                    inferred_night = bool(
+                        shift.get("is_night") or "night" in (shift.get("tags") or ())
+                    )
+            else:
+                inferred_night = None
             entry: Assignment = {
                 "assignment_id": aid,
                 "staff": staff,
@@ -329,6 +357,41 @@ def assignments_from_cells(
     return items
 
 
+def normalize_frozen_assignments(
+    conn: Conn | None,
+    row: Mapping[str, Any] | None,
+    assignments: Sequence[Mapping[str, Any]],
+    *,
+    input_shifts: Mapping[str, Mapping[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize legacy assignments missing both ``is_night`` and ``night_status``
+    strictly from frozen evidence (never live shift templates)."""
+    if not any("is_night" not in a and "night_status" not in a for a in assignments):
+        return [dict(a) for a in assignments]
+    if input_shifts is not None:
+        resolved_input_shifts = input_shifts
+    elif conn is not None and row is not None and "input_id" in row:
+        resolved_input_shifts = load_version_solve_input_shifts(conn, row)
+    else:
+        resolved_input_shifts = {}
+    normalized: list[dict[str, Any]] = []
+    for item in assignments:
+        if "is_night" not in item and "night_status" not in item:
+            inferred = _infer_frozen_is_night(
+                item,
+                input_shift=resolved_input_shifts.get(str(item.get("shift_code") or "")),
+            )
+            cloned = dict(item)
+            if inferred is not None:
+                cloned["is_night"] = inferred
+            else:
+                cloned["night_status"] = "unknown"
+            normalized.append(cloned)
+        else:
+            normalized.append(dict(item))
+    return normalized
+
+
 def version_assignments(
     row: Mapping[str, Any],
     dates: list[date],
@@ -341,6 +404,8 @@ def version_assignments(
     """Return stored assignments, or deterministically project legacy single-shift rows."""
     stored = row.get("assignments")
     if stored is not None:
+        if conn is not None or input_shifts is not None:
+            return normalize_frozen_assignments(conn, row, stored, input_shifts=input_shifts)
         return list(stored)
     resolved_input_shifts = input_shifts
     if resolved_input_shifts is None and conn is not None:
@@ -354,6 +419,7 @@ def version_assignments(
         source=source,
         deterministic_ids=True,
         input_shifts=resolved_input_shifts,
+        from_live_templates=False,
     )
 
 
@@ -395,7 +461,9 @@ def resolve_assignments(
         p_scope_id = (
             str(p_scope.get("id") or str(ward_id)) if isinstance(p_scope, Mapping) else str(ward_id)
         )
-        if preserve_unchanged_parent and not pitem.get("is_external_support"):
+        if not pitem.get("is_external_support") and (
+            preserve_unchanged_parent or pitem.get("night_status") == "unknown"
+        ):
             unchanged_parent_map[(p_staff, p_date, p_slot, p_code, p_scope_level, p_scope_id)] = (
                 pitem
             )
@@ -597,12 +665,11 @@ def resolve_assignments(
             continue
         preserved_parent_item: Mapping[str, Any] | None = None
         if (
-            preserve_unchanged_parent
-            and parent_joint_item is None
+            parent_joint_item is None
             and not is_ext
             and (mutated_slots is None or (staff, day_iso, slot) not in mutated_slots)
         ):
-            preserved_parent_item = unchanged_parent_map.get(
+            cand_parent = unchanged_parent_map.get(
                 (
                     staff,
                     day_iso,
@@ -612,6 +679,10 @@ def resolve_assignments(
                     str(scope_out.get("id") or str(ward_id)),
                 )
             )
+            if cand_parent is not None and (
+                preserve_unchanged_parent or cand_parent.get("night_status") == "unknown"
+            ):
+                preserved_parent_item = cand_parent
 
         shift = shift_by_code.get(code)
         if shift is None and parent_joint_item is None and preserved_parent_item is None:
@@ -737,56 +808,76 @@ def resolve_assignments(
     return resolved
 
 
-def check_legacy_cells_write_lossless(
+def _check_version_legacy_cells_compatible(
+    row: Mapping[str, Any],
     *,
-    parent: Mapping[str, Any] | None,
-    published: Mapping[str, Any] | None,
+    ward_id: uuid.UUID | None,
     incoming_cells: Mapping[str, list[str]],
     dates: list[date],
     shift_by_code: Mapping[str, Mapping[str, Any]],
-    period_start: date | None = None,
+    is_published: bool,
 ) -> None:
-    """Reject a legacy ``cells``-only write if it cannot losslessly represent the base version."""
-    _ = period_start
-    if parent is not None:
-        if parent.get("has_multi_assignments"):
-            raise ApiError(
-                409,
-                "LEGACY_CELLS_WRITE_LOSSY",
-                "当前班表包含同日多班或听班安排，旧格式写回会导致安排丢失",
-                "请升级客户端并以 assignments 格式提交变更",
-            )
-        stored = parent.get("assignments")
-        if stored is not None and has_non_primary_or_multi(stored):
-            raise ApiError(
-                409,
-                "LEGACY_CELLS_WRITE_LOSSY",
-                "当前班表包含同日多班或听班安排，旧格式写回会导致安排丢失",
-                "请升级客户端并以 assignments 格式提交变更",
-            )
-
-    if published is None:
-        return
-    pub_assignments = published.get("assignments")
-    if pub_assignments is None:
-        return
-    if published.get("has_multi_assignments") or has_non_primary_or_multi(pub_assignments):
+    prefix = "已发布班表" if is_published else "当前班表"
+    if row.get("has_multi_assignments"):
         raise ApiError(
             409,
             "LEGACY_CELLS_WRITE_LOSSY",
-            "已发布班表包含同日多班或听班安排，旧格式写回会导致安排丢失",
+            f"{prefix}包含同日多班或听班安排，旧格式写回会导致安排丢失",
             "请升级客户端并以 assignments 格式提交变更",
         )
+    stored = row.get("assignments")
+    if stored is None:
+        return
+    if has_non_primary_or_multi(stored):
+        raise ApiError(
+            409,
+            "LEGACY_CELLS_WRITE_LOSSY",
+            f"{prefix}包含同日多班或听班安排，旧格式写回会导致安排丢失",
+            "请升级客户端并以 assignments 格式提交变更",
+        )
+    eff_ward_id = (
+        str(ward_id)
+        if ward_id is not None
+        else (str(row["ward_id"]) if row.get("ward_id") is not None else None)
+    )
     date_index = {d.isoformat(): i for i, d in enumerate(dates)}
-    for item in pub_assignments:
+    for item in stored:
+        if bool(item.get("is_external_support")):
+            raise ApiError(
+                409,
+                "LEGACY_CELLS_WRITE_LOSSY",
+                f"{prefix}包含跨病区支援安排，旧格式写回会导致支援元数据丢失",
+                "请升级客户端并以 assignments 格式提交变更",
+            )
+        scope = item.get("service_scope")
+        if isinstance(scope, Mapping):
+            s_level = str(scope.get("level") or "ward")
+            s_id = str(scope.get("id") or "")
+            if s_level != "ward" or (eff_ward_id is not None and s_id and s_id != eff_ward_id):
+                raise ApiError(
+                    409,
+                    "LEGACY_CELLS_WRITE_LOSSY",
+                    f"{prefix}包含跨病区外派服务范围，旧格式写回会导致服务病区信息丢失",
+                    "请升级客户端并以 assignments 格式提交变更",
+                )
         if item.get("slot") != "primary":
             continue
         staff = str(item["staff"])
         idx = date_index.get(str(item["date"]))
         if idx is None:
             continue
-        row = incoming_cells.get(staff)
-        if row is None or idx >= len(row) or row[idx] != item["shift_code"]:
+        cell_row = incoming_cells.get(staff)
+        if cell_row is None or idx >= len(cell_row) or cell_row[idx] != item["shift_code"]:
+            continue
+        # Untouched cell carrying night_status='unknown' cannot be losslessly rebuilt from cells.
+        if item.get("night_status") == "unknown":
+            raise ApiError(
+                409,
+                "LEGACY_CELLS_WRITE_LOSSY",
+                f"{prefix}包含待核实夜班性质的历史班次，旧格式写回会丢失历史判定标记",
+                "请以 assignments 格式提交以保留历史班次的夜班状态标记",
+            )
+        if not is_published:
             continue
         # Untouched published cell: verify bare code still matches frozen template attributes.
         current = shift_by_code.get(str(item["shift_code"]))
@@ -810,6 +901,7 @@ def check_legacy_cells_write_lossless(
             or frozen_segs != cur_segs
             or frozen_paid != cur_paid
             or (isinstance(frozen_night, bool) and frozen_night != cur_night)
+            or (not isinstance(frozen_night, bool) and bool(frozen_segs))
         ):
             raise ApiError(
                 409,
@@ -817,6 +909,38 @@ def check_legacy_cells_write_lossless(
                 "已发布班次的同码班种模板已更新，旧格式写回会丢失历史版本时段或计薪属性",
                 "请以 assignments 格式提交以保留已发布班次的历史版本",
             )
+
+
+def check_legacy_cells_write_lossless(
+    *,
+    parent: Mapping[str, Any] | None,
+    published: Mapping[str, Any] | None,
+    incoming_cells: Mapping[str, list[str]],
+    dates: list[date],
+    shift_by_code: Mapping[str, Mapping[str, Any]],
+    period_start: date | None = None,
+    ward_id: uuid.UUID | None = None,
+) -> None:
+    """Reject a legacy ``cells``-only write if it cannot losslessly represent the base version."""
+    _ = period_start
+    if parent is not None:
+        _check_version_legacy_cells_compatible(
+            parent,
+            ward_id=ward_id,
+            incoming_cells=incoming_cells,
+            dates=dates,
+            shift_by_code=shift_by_code,
+            is_published=False,
+        )
+    if published is not None:
+        _check_version_legacy_cells_compatible(
+            published,
+            ward_id=ward_id,
+            incoming_cells=incoming_cells,
+            dates=dates,
+            shift_by_code=shift_by_code,
+            is_published=True,
+        )
 
 
 def load_head_cells(conn: Conn, period_id: uuid.UUID, version: int) -> Cells:

@@ -39,6 +39,7 @@ from nsched_api.domain.rosters import (
     load_version,
     load_version_solve_input_shifts,
     move_head,
+    normalize_frozen_assignments,
     period_dates,
     project_primary_cells,
     resolve_assignments,
@@ -267,6 +268,14 @@ def check_publishable(
             assignments = row_or_cells.get("assignments")
     else:
         cells = row_or_cells
+
+    if (
+        assignments is not None
+        and isinstance(row_or_cells, Mapping)
+        and "input_id" in row_or_cells
+        and any("is_night" not in a and "night_status" not in a for a in assignments)
+    ):
+        assignments = normalize_frozen_assignments(conn, row_or_cells, assignments)
 
     snap = build(conn, ward_id, period)
     problem = validated(snap, "请先修正配置")

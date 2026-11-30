@@ -372,6 +372,72 @@ def sync_shift_template(
                     "目标病区不属于当前医院或无同步权限",
                 )
 
+    def _sanitize_replay(conn: Conn, cached: Any) -> Any:
+        if not isinstance(cached, dict) or scope.principal.has_tenant_write_scope:
+            return cached
+        allowed = {str(w) for w in scope.principal.write_ward_ids}
+        raw_ids = [str(w) for w in (cached.get("synced_ward_ids") or [])]
+        visible_ids = [w for w in raw_ids if w in allowed]
+        if len(visible_ids) == len(raw_ids):
+            return cached
+        cached_created = int(cached.get("created_count") or 0)
+        cached_updated = int(cached.get("updated_count") or 0)
+        audit_row = conn.execute(
+            """
+            SELECT detail
+              FROM audit_event
+             WHERE tenant_id = %s
+               AND actor_user_id = %s
+               AND action = 'hospital_shift_template.sync'
+               AND target_type = 'hospital_shift_template'
+               AND target_id = %s
+               AND detail->'synced_ward_ids' = %s
+               AND coalesce((detail->>'created_count')::integer, -1) = %s
+               AND coalesce((detail->>'updated_count')::integer, -1) = %s
+             ORDER BY at DESC, id DESC
+             LIMIT 1
+            """,
+            (
+                scope.tenant_id,
+                scope.principal.user_id,
+                str(template_id),
+                Jsonb(raw_ids),
+                cached_created,
+                cached_updated,
+            ),
+        ).fetchone()
+        detail = audit_row["detail"] if audit_row is not None else None
+        if (
+            isinstance(detail, dict)
+            and isinstance(detail.get("created_ward_ids"), list)
+            and isinstance(detail.get("updated_ward_ids"), list)
+        ):
+            visible_created = sum(1 for w in detail["created_ward_ids"] if str(w) in allowed)
+            visible_updated = sum(1 for w in detail["updated_ward_ids"] if str(w) in allowed)
+        else:
+            if cached_updated == 0:
+                visible_created = len(visible_ids)
+                visible_updated = 0
+            elif cached_created == 0:
+                visible_created = 0
+                visible_updated = len(visible_ids)
+            else:
+                st_rows = conn.execute(
+                    "SELECT ward_id, version FROM shift_type "
+                    "WHERE tenant_id = %s AND template_id = %s AND ward_id = ANY(%s) "
+                    "AND archived_at IS NULL",
+                    (scope.tenant_id, template_id, [uuid.UUID(w) for w in visible_ids]),
+                ).fetchall()
+                v1_count = sum(1 for r in st_rows if int(r["version"]) == 1)
+                visible_created = min(v1_count, cached_created, len(visible_ids))
+                visible_updated = len(visible_ids) - visible_created
+        return {
+            **cached,
+            "synced_ward_ids": visible_ids,
+            "created_count": visible_created,
+            "updated_count": visible_updated,
+        }
+
     def operation(conn: Conn) -> tuple[int, Any]:
         tmpl = conn.execute(
             "SELECT id, code, archived_at FROM hospital_shift_template "
@@ -381,8 +447,10 @@ def sync_shift_template(
         if tmpl is None or tmpl["archived_at"] is not None:
             raise ApiError(404, "SHIFT_TEMPLATE_NOT_FOUND", "没有找到这个班种模板")
         synced = _run_sync(conn, template_id, payload.ward_ids)
-        created_count = sum(1 for r in synced if r["action"] == "created")
-        updated_count = sum(1 for r in synced if r["action"] == "updated")
+        created_ward_ids = [str(r["ward_id"]) for r in synced if r["action"] == "created"]
+        updated_ward_ids = [str(r["ward_id"]) for r in synced if r["action"] == "updated"]
+        created_count = len(created_ward_ids)
+        updated_count = len(updated_ward_ids)
         synced_ward_ids = [str(r["ward_id"]) for r in synced]
         audit.record(
             conn,
@@ -396,6 +464,8 @@ def sync_shift_template(
                 "created_count": created_count,
                 "updated_count": updated_count,
                 "synced_ward_ids": synced_ward_ids,
+                "created_ward_ids": created_ward_ids,
+                "updated_ward_ids": updated_ward_ids,
             },
         )
         return 200, {
@@ -411,6 +481,7 @@ def sync_shift_template(
         payload.model_dump(mode="json"),
         operation,
         authorize=_authorize_sync,
+        sanitize_replay=_sanitize_replay,
     )
 
 

@@ -185,20 +185,46 @@ export async function verifyS33FortnightSplitPublish(args) {
     headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
   });
   const w1Roster = await w1RosterResp.json();
-  const staffCodes = Object.keys(w1Roster.cells).sort();
+  const day0Date = "2027-04-05";
+  const baseAssignments = Array.isArray(w1Roster.assignments) ? w1Roster.assignments : [];
+  const localDay0ByStaff = new Map();
+  for (const a of baseAssignments) {
+    if (
+      a.date === day0Date &&
+      (a.slot ?? "primary") === "primary" &&
+      !a.is_external_support &&
+      (!a.service_ward_id || a.service_ward_id === s33.ward_a)
+    ) {
+      localDay0ByStaff.set(a.staff, a.shift_code);
+    }
+  }
+  const staffCodes = [...localDay0ByStaff.keys()].sort();
   let pair = null;
   for (let i = 0; i < staffCodes.length && !pair; i += 1) {
     for (let j = i + 1; j < staffCodes.length && !pair; j += 1) {
-      const c1 = w1Roster.cells[staffCodes[i]][0];
-      const c2 = w1Roster.cells[staffCodes[j]][0];
+      const c1 = localDay0ByStaff.get(staffCodes[i]);
+      const c2 = localDay0ByStaff.get(staffCodes[j]);
       if (c1 !== c2) pair = { s1: staffCodes[i], c1, s2: staffCodes[j], c2 };
     }
   }
-  assert.ok(pair, "S33: expected two nurses with different day-0 shifts to swap cleanly");
+  assert.ok(pair, "S33: expected two local nurses with different day-0 shifts to swap cleanly");
 
   const nextCells = structuredClone(w1Roster.cells);
   nextCells[pair.s1][0] = pair.c2;
   nextCells[pair.s2][0] = pair.c1;
+  const nextAssignments = baseAssignments.map((a) => {
+    if (a.date === day0Date && (a.slot ?? "primary") === "primary" && !a.is_external_support) {
+      if (a.staff === pair.s1) {
+        const { segments: _s, is_night: _n, night_status: _ns, ...rest } = a;
+        return { ...rest, shift_code: pair.c2 };
+      }
+      if (a.staff === pair.s2) {
+        const { segments: _s, is_night: _n, night_status: _ns, ...rest } = a;
+        return { ...rest, shift_code: pair.c1 };
+      }
+    }
+    return a;
+  });
   const saveV2Resp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_a}/periods/${s33.ward_a_w1}/rosters`, {
     method: "POST",
     headers: {
@@ -209,6 +235,7 @@ export async function verifyS33FortnightSplitPublish(args) {
     body: JSON.stringify({
       expected_version: 1,
       cells: nextCells,
+      assignments: nextAssignments,
       locks: w1Roster.locks ?? [],
       note: "S33 验收第 1 周改版",
       unlock_reason: "S33 验收第 1 周改版",
