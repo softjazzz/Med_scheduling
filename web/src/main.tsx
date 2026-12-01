@@ -2,6 +2,7 @@ import "./styles.css";
 import "./tokens.css";
 import "./aurora.css";
 import "./shell.css";
+import "./pages.css";
 
 import { App as AntApp, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";

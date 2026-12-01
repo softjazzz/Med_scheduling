@@ -168,6 +168,14 @@ jobs:
         working-directory: web
         run: node e2e/s29-templates-governance.mjs
 
+      - name: Real Chrome E2E (S40 workbench UI polish)
+        working-directory: web
+        run: node e2e/s40-ui-polish.mjs
+
+      - name: Real Chrome E2E (S40 management pages)
+        working-directory: web
+        run: node e2e/s40-pages.mjs
+
   harness:
     name: Harness (nsched-bridge typecheck & tests)
     runs-on: ubuntu-latest

@@ -1,0 +1,59 @@
+/* S40 stage 3 (AC-06): management pages and dashboards share one surface system.
+   Page titles come from the shell (.app-title); nothing here repeats them.
+   Uses tokens.css only. */
+
+/* Section rhythm: 16px between blocks inside a page. */
+.page .mb { margin-bottom: var(--space-4); }
+
+/* Top filter bar: L2 panel. */
+.page > .toolbar {
+  margin-bottom: var(--space-4);
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: rgba(255, 255, 255, .78);
+}
+
+/* Cards: L2 — white, line border (ConfigProvider), 16px radius, first shadow step. */
+.page .ant-card { box-shadow: var(--shadow-1); }
+.page .ant-card .ant-card { box-shadow: none; }
+.page .ant-card-head-title { font-weight: 600; }
+
+/* Tables and tabs placed straight on the page get the same white container. */
+.page > .ant-table-wrapper,
+.page > .ant-tabs {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+}
+.page > .ant-table-wrapper { overflow: hidden; }
+.page > .ant-table-wrapper .ant-pagination { margin: 12px 16px; }
+.page > .ant-tabs { padding: 4px 16px 16px; }
+.page .ant-table-thead > tr > th { font-weight: 600; }
+/* Narrow screens: a table scrolls inside itself instead of widening the page
+   (fixes a 23px overflow on 分级听班 at 390px). */
+.page .ant-table-content { overflow-x: auto; }
+
+/* Page-level empty state (e.g. no period yet): a calm panel, not loose on the aurora. */
+.app-content > .ant-empty {
+  margin: 0;
+  padding: 48px 24px;
+  border: 1px solid var(--edge-glass);
+  border-radius: var(--radius-panel);
+  background: rgba(255, 255, 255, .72);
+}
+.app-content > .ant-empty .ant-empty-description { color: var(--ink-3); }
+
+/* Dashboard metric cards: 12px caption, one value size, equal heights per row. */
+.s34-dashboard .ant-row > .ant-col > .ant-card { height: 100%; }
+/* (0,3,0) to beat AntD's `.ant-statistic .ant-statistic-title` rule. */
+.s34-dashboard .ant-statistic .ant-statistic-title { margin-bottom: 6px; font-size: var(--fs-caption); color: var(--ink-3); }
+.s34-dashboard .ant-statistic .ant-statistic-content { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
+
+@media (max-width: 767px) {
+  .page > .toolbar { padding: 10px 12px; }
+  .page > .ant-tabs { padding: 2px 12px 12px; }
+  .app-content > .ant-empty { padding: 32px 16px; }
+  .s34-dashboard .ant-statistic .ant-statistic-content { font-size: 22px; }
+}
