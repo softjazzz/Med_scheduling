@@ -99,7 +99,7 @@ def test_killed_api_recovers_committed_claim_and_lost_receipt(
         with ThreadPoolExecutor(max_workers=1) as pool:
             sending = pool.submit(send)
             assert entered.wait(10), "isolated confirmation did not reach transport"
-            child.terminate()
+            child.kill()
             child.join(timeout=10)
             assert not child.is_alive()
             assert sending.result(timeout=10) is None

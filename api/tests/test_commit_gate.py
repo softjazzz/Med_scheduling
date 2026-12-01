@@ -25,6 +25,8 @@ def test_full_check_preserves_steps_and_passes_the_selected_wsl_distribution(
     tmp_path: Path, distribution: str | None, exit_code: int
 ) -> None:
     """S25 AC-07: exercise the public PS runner; substitute external commands only."""
+    if sys.platform != "win32":
+        pytest.skip("Windows PowerShell check runner requires Windows")
     shell = shutil.which("pwsh") or shutil.which("powershell")
     if shell is None:
         pytest.skip("Windows PowerShell check runner requires PowerShell")

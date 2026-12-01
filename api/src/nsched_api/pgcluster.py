@@ -31,7 +31,7 @@ _KNOWN_BIN_DIRS = (
 
 
 def find_bin_dir() -> Path:
-    """``NSCHED_PG_BIN``, then ``PATH``, then the usual Windows install locations."""
+    """``NSCHED_PG_BIN``, then ``PATH``, then common Windows/Linux PostgreSQL install locations."""
     configured = os.environ.get("NSCHED_PG_BIN")
     if configured:
         return Path(configured)
@@ -41,6 +41,16 @@ def find_bin_dir() -> Path:
     for candidate in _KNOWN_BIN_DIRS:
         if (Path(candidate) / "initdb.exe").exists():
             return Path(candidate)
+    linux_root = Path("/usr/lib/postgresql")
+    if linux_root.is_dir():
+        for ver_dir in sorted(
+            linux_root.iterdir(),
+            key=lambda p: int(p.name) if p.name.isdigit() else -1,
+            reverse=True,
+        ):
+            bin_dir = ver_dir / "bin"
+            if (bin_dir / "initdb").exists():
+                return bin_dir
     raise RuntimeError("PostgreSQL binaries not found; set NSCHED_PG_BIN to the bin directory")
 
 

@@ -912,6 +912,7 @@ def main() -> None:
             )
             specialist_token = admin.issue_token(conn, specialist_user)
             nursing_dept_user = admin.create_user(conn, tenant, "演示护理部", "nursing_dept")
+            admin.grant_org_scope(conn, tenant, nursing_dept_user, "tenant", tenant, "write")
             nursing_dept_token = admin.issue_token(conn, nursing_dept_user)
             s32 = seed_s32_joint(conn, tenant)
             s33 = seed_s33_fortnight(conn, tenant)
