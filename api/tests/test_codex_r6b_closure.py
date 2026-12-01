@@ -1623,12 +1623,17 @@ def test_r6b_p1_5_0027_zero_amount_deltas_strict_published_provenance_no_draft_o
             ).fetchone()
             assert comp_row == (0, -12000, "2026-10"), comp_row
 
-        # Preflight before-resume MUST explicitly flag the 1 ambiguous 0027 delta!
+        # Preflight before-resume MUST explicitly flag and block the 1 ambiguous 0027 delta!
         udb = UpgradeDatabase(cluster, dbname, t, wa, nd)
         after_path = tmp_path / "p15_after_0030.json"
         pf_after = preflight(udb, "before-resume", after_path)
-        assert pf_after.returncode == 0, pf_after.stdout
+        assert pf_after.returncode == 2, pf_after.stdout
         rep_after = json.loads(after_path.read_text(encoding="utf-8"))
+        assert rep_after["status"] == "blocked", rep_after
+        assert rep_after["can_resume"] is False, rep_after
+        assert "PREFLIGHT_RECONCILIATION_BLOCKED_AMBIGUOUS_EXT_DELTAS" in rep_after["blockers"], (
+            rep_after
+        )
         assert rep_after["reconciliation_counts"]["ambiguous_0027_zero_amount_ext_deltas"] == 1, (
             rep_after
         )

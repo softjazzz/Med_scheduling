@@ -567,8 +567,30 @@ def _assemble_joint_problem(
     combined_unverified_nights: list[dict[str, Any]] = []
     combined_replaced_ids: set[str] = set()
     seen_ext_night_keys: set[tuple[str, str]] = set()
-    seen_ext_night_slots: set[tuple[str, str, str]] = set()
+    seen_ext_night_mirrors: set[
+        tuple[str, str, str, str, str, tuple[tuple[str, str, int], ...]]
+    ] = set()
     seen_unverified_keys: set[tuple[str, str]] = set()
+
+    def _ext_mirror_key(
+        jid_val: str,
+        work_iso: str,
+        slot_str: str,
+        scope_str: str,
+        shift_code_str: str,
+        raw_segs: Any,
+    ) -> tuple[str, str, str, str, str, tuple[tuple[str, str, int], ...]] | None:
+        if not scope_str or not shift_code_str:
+            return None
+        norm = _normalize_external_segments(raw_segs)
+        if not norm:
+            return None
+        seg_sig = tuple(
+            (str(sg["start"])[:5], str(sg["end"])[:5], int(sg.get("day_offset") or 0))
+            for sg in norm
+        )
+        return (jid_val, work_iso, slot_str, scope_str, shift_code_str, seg_sig)
+
     combined_tail_index: dict[tuple[str, str], int] = {}
     staff_night_ecodes_by_jid: dict[str, list[str]] = {}
     max_joint_night_interval = 48
@@ -1030,10 +1052,25 @@ def _assemble_joint_problem(
             jid = code_map.get(str(ext_item["staff_id"]))
             if jid is not None:
                 aid = str(ext_item["assignment_id"])
-                slot_key = (jid, str(ext_item["date"]), str(ext_item.get("slot") or "primary"))
-                if (jid, aid) not in seen_ext_night_keys:
+                work_iso = str(ext_item["date"])
+                slot_str = str(ext_item.get("slot") or "primary")
+                eff_scope = str(
+                    ext_item.get("service_scope_id") or ext_item.get("source_ward_id") or ""
+                )
+                mkey = _ext_mirror_key(
+                    jid,
+                    work_iso,
+                    slot_str,
+                    eff_scope,
+                    str(ext_item.get("shift_code") or ""),
+                    ext_item.get("segments"),
+                )
+                if (jid, aid) not in seen_ext_night_keys and (
+                    mkey is None or mkey not in seen_ext_night_mirrors
+                ):
                     seen_ext_night_keys.add((jid, aid))
-                    seen_ext_night_slots.add(slot_key)
+                    if mkey is not None:
+                        seen_ext_night_mirrors.add(mkey)
                     combined_external_nights.append(dict(ext_item) | {"staff_id": jid})
         for unv_item in single_snap.unverified_historical_nights:
             jid = code_map.get(str(unv_item["staff_id"]))
@@ -1066,10 +1103,25 @@ def _assemble_joint_problem(
                 jid = code_map.get(str(ext_item["staff_id"]))
                 if jid is not None:
                     aid = str(ext_item["assignment_id"])
-                    slot_key = (jid, str(ext_item["date"]), str(ext_item.get("slot") or "primary"))
-                    if (jid, aid) not in seen_ext_night_keys:
+                    work_iso = str(ext_item["date"])
+                    slot_str = str(ext_item.get("slot") or "primary")
+                    eff_scope = str(
+                        ext_item.get("service_scope_id") or ext_item.get("source_ward_id") or ""
+                    )
+                    mkey = _ext_mirror_key(
+                        jid,
+                        work_iso,
+                        slot_str,
+                        eff_scope,
+                        str(ext_item.get("shift_code") or ""),
+                        ext_item.get("segments"),
+                    )
+                    if (jid, aid) not in seen_ext_night_keys and (
+                        mkey is None or mkey not in seen_ext_night_mirrors
+                    ):
                         seen_ext_night_keys.add((jid, aid))
-                        seen_ext_night_slots.add(slot_key)
+                        if mkey is not None:
+                            seen_ext_night_mirrors.add(mkey)
                         combined_external_nights.append(dict(ext_item) | {"staff_id": jid})
             for unv_item in extra_unv:
                 jid = code_map.get(str(unv_item["staff_id"]))
@@ -1185,7 +1237,8 @@ def _assemble_joint_problem(
             sup_rows = conn.execute(
                 """
                 SELECT staff_id, assignment_id, work_date, shift_code, slot, segments,
-                       source_ward_id, source_period_id, source_version, night_status
+                       service_scope_id, source_ward_id, source_period_id, source_version,
+                       night_status
                   FROM published_support_staff_night_audit(%s, %s, %s)
                 """,
                 (wid, audit_start, audit_end),
@@ -1224,21 +1277,30 @@ def _assemble_joint_problem(
                     continue
                 work_iso = srow["work_date"].isoformat()
                 slot_str = str(srow["slot"] or "primary")
-                if (jid, aid) in seen_ext_night_keys or (
+                norm_segs = _normalize_external_segments(srow["segments"])
+                eff_scope = str(srow.get("service_scope_id") or srow.get("source_ward_id") or "")
+                mkey = _ext_mirror_key(
                     jid,
                     work_iso,
                     slot_str,
-                ) in seen_ext_night_slots:
+                    eff_scope,
+                    str(srow["shift_code"] or ""),
+                    norm_segs,
+                )
+                if (jid, aid) in seen_ext_night_keys or (
+                    mkey is not None and mkey in seen_ext_night_mirrors
+                ):
                     continue
                 seen_ext_night_keys.add((jid, aid))
-                seen_ext_night_slots.add((jid, work_iso, slot_str))
+                if mkey is not None:
+                    seen_ext_night_mirrors.add(mkey)
                 ext_entry: dict[str, Any] = {
                     "assignment_id": aid,
                     "staff_id": jid,
                     "date": work_iso,
                     "shift_code": str(srow["shift_code"]),
                     "slot": slot_str,
-                    "segments": _normalize_external_segments(srow["segments"]),
+                    "segments": norm_segs,
                     "source_version": int(srow["source_version"] or 1),
                 }
                 if srow["source_ward_id"] is not None:

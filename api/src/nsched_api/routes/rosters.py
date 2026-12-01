@@ -730,11 +730,17 @@ def cell_candidates(
         if not period["start_date"] <= body.date <= period["end_date"]:
             raise ApiError(422, "DATE_OUT_OF_PERIOD", "日期不在这个排班周期内")
         dates = period_dates(period["start_date"], period["end_date"])
+        base_row = (
+            load_version(conn, period_id, body.base_version) if body.base_version > 0 else None
+        )
+        published_row = (
+            load_version(conn, period_id, period["published_version"])
+            if period.get("published_version") is not None
+            else None
+        )
+        ref_row = base_row if base_row is not None else published_row
         resolved: list[dict[str, Any]] | None = None
         if body.assignments is not None:
-            base_row = (
-                load_version(conn, period_id, body.base_version) if body.base_version > 0 else None
-            )
             active_staff = load_staff(conn, scope.ward_id)
             staff_codes = {s["code"] for s in active_staff}
             staff_id_by_code = {str(s["code"]): s["id"] for s in active_staff}
@@ -742,18 +748,18 @@ def cell_candidates(
             topology = ward_topology(conn, scope.ward_id)
             ward_depts = writable_ward_departments(conn, scope.principal)
             base_input_shifts = (
-                load_version_solve_input_shifts(conn, base_row) if base_row is not None else None
+                load_version_solve_input_shifts(conn, ref_row) if ref_row is not None else None
             )
             base_parent_assignments = (
                 version_assignments(
-                    base_row,
+                    ref_row,
                     dates,
                     scope.ward_id,
                     _shift_by_code(conn, scope.ward_id, include_archived=True),
                     conn=conn,
                     input_shifts=base_input_shifts,
                 )
-                if base_row is not None
+                if ref_row is not None
                 else None
             )
             resolved = resolve_assignments(
@@ -767,6 +773,7 @@ def cell_candidates(
                 ward_departments=ward_depts,
                 parent_assignments=base_parent_assignments,
                 period_start=period["start_date"],
+                preserve_unchanged_parent=(period.get("published_version") is not None),
                 parent_input_shifts=base_input_shifts,
                 staff_id_by_code=staff_id_by_code,
             )
@@ -778,19 +785,18 @@ def cell_candidates(
         elif body.cells is not None:
             _check_cells(body.cells, len(dates))
             cells = body.cells
-            if body.base_version > 0:
-                base_row = load_version(conn, period_id, body.base_version)
+            if ref_row is not None:
                 shift_by_code = _shift_by_code(conn, scope.ward_id, include_archived=True)
-                base_input_shifts = load_version_solve_input_shifts(conn, base_row)
+                base_input_shifts = load_version_solve_input_shifts(conn, ref_row)
                 base_assignments = version_assignments(
-                    base_row,
+                    ref_row,
                     dates,
                     scope.ward_id,
                     shift_by_code,
                     conn=conn,
                     input_shifts=base_input_shifts,
                 )
-                if cells == base_row["cells"]:
+                if cells == ref_row["cells"]:
                     resolved = base_assignments
                 else:
                     resolved = merge_cells_with_parent_assignments(
@@ -949,15 +955,16 @@ def save_manual_version(
                 _check_cells(body.cells, len(dates))
                 if body.cells != cells:
                     raise ApiError(422, "ROSTER_PAYLOAD_CONFLICT", "班表格子与安排列表不一致")
-            check_float_out_edit_consistency(
-                conn,
-                ward_id=scope.ward_id,
-                principal=scope.principal,
-                parent_assignments=ref_parent_assignments,
-                incoming_assignments=assignments,
-                staff_id_by_code=staff_id_by_code,
-            )
             has_multi = has_non_primary_or_multi(assignments)
+
+        check_float_out_edit_consistency(
+            conn,
+            ward_id=scope.ward_id,
+            principal=scope.principal,
+            parent_assignments=ref_parent_assignments,
+            incoming_assignments=assignments,
+            staff_id_by_code=staff_id_by_code,
+        )
 
         assign_by_id = {str(a["assignment_id"]): a for a in assignments if a.get("assignment_id")}
         bad = []

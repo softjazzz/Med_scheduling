@@ -878,6 +878,70 @@ def resolve_assignments(
     return resolved
 
 
+def _ext_support_staff_matches(item: Mapping[str, Any], staff_code: str, staff_id: str) -> bool:
+    it_sid = str(item.get("staff_id") or "")
+    if staff_id and it_sid:
+        return it_sid == staff_id and str(item.get("staff") or "") == staff_code
+    return str(item.get("staff") or "") == staff_code
+
+
+def has_mutated_cross_ward_assignments(
+    ward_id: uuid.UUID,
+    parent_assignments: Sequence[Mapping[str, Any]] | None,
+    incoming_assignments: Sequence[Mapping[str, Any]],
+) -> bool:
+    """Return True if ``incoming_assignments`` modifies or removes any cross-ward float-out
+    or incoming external-support assignment from ``parent_assignments``."""
+    if not parent_assignments:
+        return False
+    ward_id_str = str(ward_id)
+    incoming_local_by_key: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
+    incoming_ext_by_key: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
+    for item in incoming_assignments:
+        d_iso = str(item["date"])
+        slot = str(item.get("slot") or "primary")
+        if item.get("is_external_support"):
+            ek = (d_iso, slot, str(item.get("home_ward_id") or ""))
+            incoming_ext_by_key.setdefault(ek, []).append(item)
+        else:
+            lk = (str(item["staff"]), d_iso, slot)
+            incoming_local_by_key.setdefault(lk, []).append(item)
+
+    for pitem in parent_assignments:
+        p_staff = str(pitem["staff"])
+        p_date = str(pitem["date"])
+        p_slot = str(pitem.get("slot") or "primary")
+        p_code = str(pitem["shift_code"])
+        if pitem.get("is_external_support"):
+            p_home = str(pitem.get("home_ward_id") or "")
+            p_sid = str(pitem.get("staff_id") or "")
+            inc_exts = [
+                it
+                for it in incoming_ext_by_key.get((p_date, p_slot, p_home), ())
+                if _ext_support_staff_matches(it, p_staff, p_sid)
+            ]
+            if not any(str(it.get("shift_code") or "") == p_code for it in inc_exts):
+                return True
+            continue
+        scope = pitem.get("service_scope")
+        if not isinstance(scope, Mapping) or str(scope.get("level") or "") != "ward":
+            continue
+        target_wid_str = str(scope.get("id") or "")
+        if not target_wid_str or target_wid_str == ward_id_str:
+            continue
+        inc_items = incoming_local_by_key.get((p_staff, p_date, p_slot), ())
+        untouched = any(
+            str(it.get("shift_code") or "") == p_code
+            and isinstance(it.get("service_scope"), Mapping)
+            and str(it["service_scope"].get("level") or "") == "ward"
+            and str(it["service_scope"].get("id") or "") == target_wid_str
+            for it in inc_items
+        )
+        if not untouched:
+            return True
+    return False
+
+
 def check_float_out_edit_consistency(
     conn: Conn,
     *,
@@ -887,21 +951,34 @@ def check_float_out_edit_consistency(
     incoming_assignments: Sequence[Mapping[str, Any]],
     staff_id_by_code: Mapping[str, uuid.UUID | str] | None = None,
 ) -> None:
-    """Enforce cross-ward consistency when single-ward save edits or revokes an existing
-    float-out assignment (R7-A Item 3).
+    """Enforce bidirectional cross-ward consistency when a single-ward save or change request
+    edits or revokes an existing cross-ward float-out OR incoming external-support assignment
+    (R7-A Item 3 & R8-A P1-1).
 
+    Direction A (Home Ward -> Host Ward float-out):
     - If caller lacks write permission on ``target_ward_id`` -> 403 FORBIDDEN_SERVICE_SCOPE.
-    - Even if caller has write permission on ``target_ward_id`` (e.g. dept_head_nurse), if
-      ``target_ward_id`` has a published or current-head external support assignment matching
-      the nurse/date/slot that contradicts this single-ward change -> 409
-      CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED.
+    - Even with write permission, if ``target_ward_id`` still holds a matching external support
+      row contradicting this single-ward change -> 409 CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED.
+
+    Direction B (Host Ward -> Home Ward incoming external support):
+    - If caller lacks write permission on ``home_ward_id`` -> 403 FORBIDDEN_SERVICE_SCOPE.
+    - Even with write permission, if ``home_ward_id`` still holds a matching float-out row
+      targeting this ward -> 409 CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED.
     """
     if not parent_assignments:
         return
     ward_id_str = str(ward_id)
     parent_float_outs: list[tuple[str, str, str, str, str, str]] = []
+    parent_ext_supports: list[tuple[str, str, str, str, str, str]] = []
     for pitem in parent_assignments:
+        p_staff = str(pitem["staff"])
+        p_date = str(pitem["date"])
+        p_slot = str(pitem.get("slot") or "primary")
+        p_code = str(pitem["shift_code"])
         if pitem.get("is_external_support"):
+            p_home_wid_str = str(pitem.get("home_ward_id") or "")
+            p_sid = str(pitem.get("staff_id") or "")
+            parent_ext_supports.append((p_staff, p_date, p_slot, p_code, p_home_wid_str, p_sid))
             continue
         scope = pitem.get("service_scope")
         if not isinstance(scope, Mapping):
@@ -911,32 +988,31 @@ def check_float_out_edit_consistency(
         target_wid_str = str(scope.get("id") or "")
         if not target_wid_str or target_wid_str == ward_id_str:
             continue
-        p_staff = str(pitem["staff"])
-        p_date = str(pitem["date"])
-        p_slot = str(pitem.get("slot") or "primary")
-        p_code = str(pitem["shift_code"])
         p_sid = str(pitem.get("staff_id") or "")
         if not p_sid and staff_id_by_code and p_staff in staff_id_by_code:
             p_sid = str(staff_id_by_code[p_staff])
         parent_float_outs.append((p_staff, p_date, p_slot, p_code, target_wid_str, p_sid))
 
-    if not parent_float_outs:
+    if not parent_float_outs and not parent_ext_supports:
         return
 
     incoming_by_key: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
+    incoming_ext_by_key: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
     for item in incoming_assignments:
+        d_iso = str(item["date"])
+        slot = str(item.get("slot") or "primary")
         if item.get("is_external_support"):
+            ek = (d_iso, slot, str(item.get("home_ward_id") or ""))
+            incoming_ext_by_key.setdefault(ek, []).append(item)
             continue
-        k = (str(item["staff"]), str(item["date"]), str(item.get("slot") or "primary"))
+        k = (str(item["staff"]), d_iso, slot)
         incoming_by_key.setdefault(k, []).append(item)
 
-    target_assignments_cache: dict[tuple[uuid.UUID, date], list[Mapping[str, Any]]] = {}
+    ward_assignments_cache: dict[tuple[uuid.UUID, date], list[Mapping[str, Any]]] = {}
 
-    def _load_target_ext_assignments(
-        target_uuid: uuid.UUID, on_date: date
-    ) -> list[Mapping[str, Any]]:
-        ckey = (target_uuid, on_date)
-        cached = target_assignments_cache.get(ckey)
+    def _load_ward_assignments(other_uuid: uuid.UUID, on_date: date) -> list[Mapping[str, Any]]:
+        ckey = (other_uuid, on_date)
+        cached = ward_assignments_cache.get(ckey)
         if cached is not None:
             return cached
         found: list[Mapping[str, Any]] = []
@@ -948,7 +1024,7 @@ def check_float_out_edit_consistency(
                AND start_date <= %s
                AND end_date >= %s
             """,
-            (target_uuid, on_date, on_date),
+            (other_uuid, on_date, on_date),
         ).fetchall()
         for prow in periods:
             versions: list[int] = []
@@ -964,11 +1040,12 @@ def check_float_out_edit_consistency(
             ).fetchall()
             for rv in rv_rows:
                 for a in rv.get("assignments") or ():
-                    if isinstance(a, Mapping) and a.get("is_external_support"):
+                    if isinstance(a, Mapping):
                         found.append(a)
-        target_assignments_cache[ckey] = found
+        ward_assignments_cache[ckey] = found
         return found
 
+    # Direction A: Home Ward A -> Host Ward B float-out
     for p_staff, p_date, p_slot, p_code, target_wid_str, p_sid in parent_float_outs:
         inc_items = incoming_by_key.get((p_staff, p_date, p_slot), ())
         untouched = any(
@@ -1007,7 +1084,9 @@ def check_float_out_edit_consistency(
             and str(it["service_scope"].get("id") or "") == target_wid_str
         }
         on_date = date.fromisoformat(p_date)
-        for t_item in _load_target_ext_assignments(target_uuid, on_date):
+        for t_item in _load_ward_assignments(target_uuid, on_date):
+            if not t_item.get("is_external_support"):
+                continue
             if str(t_item.get("date") or "") != p_date:
                 continue
             if str(t_item.get("slot") or "primary") != p_slot:
@@ -1028,6 +1107,67 @@ def check_float_out_edit_consistency(
                     "CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED",
                     "受援病区已存在对应的跨区支援记录，单侧修改或撤销会导致两区班表矛盾，请通过大科联合排班或同步调整受援病区",
                 )
+
+    # Direction B: Host Ward B -> Home Ward A incoming external support
+    for p_staff, p_date, p_slot, p_code, p_home_wid_str, p_sid in parent_ext_supports:
+        inc_exts = [
+            it
+            for it in incoming_ext_by_key.get((p_date, p_slot, p_home_wid_str), ())
+            if _ext_support_staff_matches(it, p_staff, p_sid)
+        ]
+        untouched = any(str(it.get("shift_code") or "") == p_code for it in inc_exts)
+        if untouched:
+            continue
+
+        try:
+            home_uuid = uuid.UUID(p_home_wid_str)
+        except ValueError:
+            raise ApiError(
+                403,
+                "FORBIDDEN_SERVICE_SCOPE",
+                "跨区入援班次涉及归属病区，当前账号无权单侧修改或删除",
+                "归属病区标识不合法或无写权",
+            ) from None
+
+        if not principal.can_write_ward(home_uuid):
+            raise ApiError(
+                403,
+                "FORBIDDEN_SERVICE_SCOPE",
+                "跨区入援班次涉及归属病区，当前账号无权单侧修改或删除",
+                "当前账号未获归属病区的排班写权",
+            )
+
+        same_home_codes = {str(it.get("shift_code") or "") for it in inc_exts}
+        on_date = date.fromisoformat(p_date)
+        for h_item in _load_ward_assignments(home_uuid, on_date):
+            if h_item.get("is_external_support"):
+                continue
+            if str(h_item.get("date") or "") != p_date:
+                continue
+            if str(h_item.get("slot") or "primary") != p_slot:
+                continue
+            h_scope = h_item.get("service_scope")
+            if (
+                not isinstance(h_scope, Mapping)
+                or str(h_scope.get("level") or "") != "ward"
+                or str(h_scope.get("id") or "") != ward_id_str
+            ):
+                continue
+            h_sid = str(h_item.get("staff_id") or "")
+            h_staff = str(h_item.get("staff") or "")
+            staff_matches = h_sid == p_sid if p_sid and h_sid else h_staff == p_staff
+            if not staff_matches:
+                continue
+            h_shift = str(h_item.get("shift_code") or "")
+            if not same_home_codes or h_shift not in same_home_codes:
+                raise ApiError(
+                    409,
+                    "CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED",
+                    "归属病区仍存在对应的跨区外派记录，单侧保存无法同步两侧班表，请通过大科联合排班或同步调整两区",
+                )
+
+
+check_cross_ward_edit_consistency = check_float_out_edit_consistency
 
 
 def _check_version_legacy_cells_compatible(

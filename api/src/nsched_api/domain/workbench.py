@@ -176,9 +176,46 @@ def evaluate_cell_candidates(
         and s.code not in seasonal_alias_to_orig
         and s.code not in hist_denied_codes
     )
+    shift_by_code = {s.code: s for s in problem.shift_types}
     has_unknown_assigns = any(a.get("night_status") == "unknown" for a in (assignments or ()))
+    has_frozen_diff = False
+    for a in assignments or ():
+        if a.get("is_external_support"):
+            continue
+        a_raw_day = a.get("date")
+        if a_raw_day is None:
+            continue
+        a_day = a_raw_day if isinstance(a_raw_day, date) else date.fromisoformat(str(a_raw_day))
+        a_code = str(a.get("shift_code") or "")
+        a_eff_code = map_shift_for_day(a_code, a_day, seasonal_orig_day_map)
+        a_shift = shift_by_code.get(a_eff_code)
+        if a_shift is None:
+            continue
+        live_n = bool(a_shift.is_night) or ("night" in (a_shift.tags or ()))
+        a_n = a.get("is_night")
+        if isinstance(a_n, bool) and a_n != live_n:
+            has_frozen_diff = True
+            break
+        a_segs = [
+            (str(sg["start"])[:5], str(sg["end"])[:5], int(sg.get("day_offset") or 0))
+            for sg in (a.get("segments") or ())
+            if isinstance(sg, Mapping) and sg.get("start") and sg.get("end")
+        ]
+        live_segs = [
+            (sg.start.strftime("%H:%M"), sg.end.strftime("%H:%M"), sg.day_offset)
+            for sg in (a_shift.segments or ())
+        ]
+        if a_segs and a_segs != live_segs:
+            has_frozen_diff = True
+            break
+        if a.get("paid_minutes") is not None and int(a["paid_minutes"]) != int(
+            a_shift.paid_minutes or 0
+        ):
+            has_frozen_diff = True
+            break
     needs_full_eval = (
         has_unknown_assigns
+        or has_frozen_diff
         or bool(unverified_historical_nights)
         or _has_cross_ward_support(assignments, ward_id)
     )
@@ -209,7 +246,6 @@ def evaluate_cell_candidates(
 
     if needs_full_eval:
         target_iso = target_date.isoformat()
-        shift_by_code = {s.code: s for s in problem.shift_types}
         options: list[dict[str, Any]] = []
         for shift in problem.shift_types:
             if (
@@ -227,37 +263,73 @@ def evaluate_cell_candidates(
                 cand_roster[(staff, target_date)] = shift.code
             elif not cand_roster.get((staff, target_date)):
                 cand_roster[(staff, target_date)] = ONCALL_ONLY_CODE
-            cand_assignments: list[dict[str, Any]] = [
-                dict(a)
-                for a in (assignments or ())
-                if not (
+            orig_item: Mapping[str, Any] | None = None
+            cand_assignments: list[dict[str, Any]] = []
+            for a in assignments or ():
+                a_day_iso = a["date"].isoformat() if isinstance(a["date"], date) else str(a["date"])
+                if (
                     not a.get("is_external_support")
                     and str(a.get("staff") or "") == staff
-                    and (a["date"].isoformat() if isinstance(a["date"], date) else str(a["date"]))
-                    == target_iso
+                    and a_day_iso == target_iso
                     and str(a.get("slot") or "primary") == shift.slot
-                )
+                ):
+                    if orig_item is None and str(a.get("shift_code") or "") == shift.code:
+                        orig_item = a
+                    continue
+                cand_assignments.append(dict(a))
+
+            live_is_night = bool(eff_shift.is_night) or ("night" in (eff_shift.tags or ()))
+            live_segs_sig = [
+                (seg.start.strftime("%H:%M"), seg.end.strftime("%H:%M"), seg.day_offset)
+                for seg in (eff_shift.segments or ())
             ]
-            cand_item: dict[str, Any] = {
-                "staff": staff,
-                "date": target_iso,
-                "slot": shift.slot,
-                "shift_code": shift.code,
-                "is_night": bool(eff_shift.is_night) or ("night" in (eff_shift.tags or ())),
-                "segments": [
-                    {
-                        "start": seg.start.strftime("%H:%M"),
-                        "end": seg.end.strftime("%H:%M"),
-                        "day_offset": seg.day_offset,
-                    }
-                    for seg in (eff_shift.segments or ())
-                ],
-                "paid_minutes": int(eff_shift.paid_minutes or 0),
-                "source": "manual",
-            }
-            if service_scope:
-                cand_item["service_scope"] = {"level": "ward", "id": service_scope}
-            cand_assignments.append(cand_item)
+            live_paid = int(eff_shift.paid_minutes or 0)
+            keep_orig = False
+            if orig_item is not None:
+                if orig_item.get("night_status") == "unknown":
+                    keep_orig = True
+                else:
+                    o_night = orig_item.get("is_night")
+                    o_segs_sig = [
+                        (
+                            str(sg["start"])[:5],
+                            str(sg["end"])[:5],
+                            int(sg.get("day_offset") or 0),
+                        )
+                        for sg in (orig_item.get("segments") or ())
+                        if isinstance(sg, Mapping) and sg.get("start") and sg.get("end")
+                    ]
+                    o_paid = orig_item.get("paid_minutes")
+                    if (
+                        (isinstance(o_night, bool) and o_night != live_is_night)
+                        or (bool(o_segs_sig) and o_segs_sig != live_segs_sig)
+                        or (o_paid is not None and int(o_paid) != live_paid)
+                    ):
+                        keep_orig = True
+
+            if keep_orig and orig_item is not None:
+                cand_assignments.append(dict(orig_item))
+            else:
+                cand_item: dict[str, Any] = {
+                    "staff": staff,
+                    "date": target_iso,
+                    "slot": shift.slot,
+                    "shift_code": shift.code,
+                    "is_night": live_is_night,
+                    "segments": [
+                        {
+                            "start": seg.start.strftime("%H:%M"),
+                            "end": seg.end.strftime("%H:%M"),
+                            "day_offset": seg.day_offset,
+                        }
+                        for seg in (eff_shift.segments or ())
+                    ],
+                    "paid_minutes": live_paid,
+                    "source": "manual",
+                }
+                if service_scope:
+                    cand_item["service_scope"] = {"level": "ward", "id": service_scope}
+                cand_assignments.append(cand_item)
 
             snap_eval = evaluate_roster_snapshot(
                 problem,
@@ -2605,55 +2677,92 @@ def evaluate_roster_snapshot(
             new_hard_keys = {k for k, cnt in cf_hard.items() if cnt > base_hard.get(k, 0)}
             if new_hard_keys:
                 breached_staff = {sid for sid, _rid, _ds in new_hard_keys if sid}
+                has_global_breach = any(not sid for sid, _rid, _ds in new_hard_keys)
                 breached_global_dates = {
                     d for sid, _rid, ds in new_hard_keys if not sid for d in ds
                 }
-                by_staff_count: dict[tuple[bool, str], int] = {}
-                for uitem in in_period_unknown:
-                    uk = (bool(uitem.get("is_external_support")), str(uitem.get("staff") or ""))
-                    by_staff_count[uk] = by_staff_count.get(uk, 0) + 1
+                breached_global_any = any(not sid and not ds for sid, _rid, ds in new_hard_keys)
 
+                def _uitem_date(uitem: Mapping[str, Any]) -> str:
+                    raw_d = uitem.get("date")
+                    return raw_d.isoformat() if isinstance(raw_d, date) else str(raw_d or "")
+
+                def _emit_unverified(uitem: Mapping[str, Any]) -> dict[str, Any]:
+                    u_staff = str(uitem.get("staff") or "")
+                    u_date = _uitem_date(uitem)
+                    return {
+                        "assignment_id": str(
+                            uitem.get("assignment_id")
+                            or f"inperiod:{u_staff}:{u_date}:{uitem.get('slot', 'primary')}"
+                        ),
+                        "staff_id": u_staff,
+                        "date": u_date,
+                        "shift_code": str(uitem.get("shift_code") or ""),
+                        "slot": str(uitem.get("slot") or "primary"),
+                    }
+
+                staff_groups: dict[tuple[bool, str], list[Mapping[str, Any]]] = {}
+                global_candidates: list[Mapping[str, Any]] = []
                 for uitem in in_period_unknown:
                     u_is_ext = bool(uitem.get("is_external_support"))
                     u_staff = str(uitem.get("staff") or "")
-                    u_date_raw = uitem.get("date")
-                    u_date = (
-                        u_date_raw.isoformat()
-                        if isinstance(u_date_raw, date)
-                        else str(u_date_raw or "")
-                    )
+                    u_date = _uitem_date(uitem)
                     staff_hit = (
                         any(sid.endswith(f"_{u_staff}") for sid in breached_staff)
                         if u_is_ext
                         else (u_staff in breached_staff)
                     )
-                    global_hit = u_date in breached_global_dates
-                    if not (staff_hit or global_hit):
-                        continue
-                    if by_staff_count.get((u_is_ext, u_staff), 0) > 1 or (
-                        global_hit and not staff_hit and len(in_period_unknown) > 1
-                    ):
-                        solo_hard = _eval_cf({id(uitem)})
-                        solo_causes = any(cnt > base_hard.get(k, 0) for k, cnt in solo_hard.items())
-                        if not solo_causes:
-                            without_hard = _eval_cf(all_unknown_ids - {id(uitem)})
-                            needed_jointly = any(
-                                without_hard.get(k, 0) < cf_hard[k] for k in new_hard_keys
-                            )
-                            if not needed_jointly:
-                                continue
-                    extra_unverified.append(
-                        {
-                            "assignment_id": str(
-                                uitem.get("assignment_id")
-                                or f"inperiod:{u_staff}:{u_date}:{uitem.get('slot', 'primary')}"
-                            ),
-                            "staff_id": u_staff,
-                            "date": u_date,
-                            "shift_code": str(uitem.get("shift_code") or ""),
-                            "slot": str(uitem.get("slot") or "primary"),
-                        }
+                    global_hit = has_global_breach and (
+                        breached_global_any or u_date in breached_global_dates
                     )
+                    if staff_hit:
+                        staff_groups.setdefault((u_is_ext, u_staff), []).append(uitem)
+                    if global_hit:
+                        global_candidates.append(uitem)
+
+                emitted_ids: set[int] = set()
+
+                def _item_attributed(uitem: Mapping[str, Any]) -> bool:
+                    solo_hard = _eval_cf({id(uitem)})
+                    if any(cnt > base_hard.get(k, 0) for k, cnt in solo_hard.items()):
+                        return True
+                    without_hard = _eval_cf(all_unknown_ids - {id(uitem)})
+                    return any(without_hard.get(k, 0) < cf_hard[k] for k in new_hard_keys)
+
+                # R8-A P0-1: Group by (u_is_ext, u_staff); if per-item attribution returns 0 items
+                # for a breached staff group (e.g. 3 unknowns under cap=1 where removing any 1
+                # leaves 2 > 1 with the exact same 1 violation), FAIL CLOSED by emitting ALL
+                # in-period unknowns for that breached staff group.
+                for _gkey, group_items in staff_groups.items():
+                    if len(group_items) == 1:
+                        matched_group = list(group_items)
+                    else:
+                        matched_group = [uitem for uitem in group_items if _item_attributed(uitem)]
+                        if not matched_group:
+                            matched_group = list(group_items)
+                    for uitem in matched_group:
+                        if id(uitem) not in emitted_ids:
+                            emitted_ids.add(id(uitem))
+                            extra_unverified.append(_emit_unverified(uitem))
+
+                if has_global_breach:
+                    g_pool = global_candidates if global_candidates else list(in_period_unknown)
+                    if not any(id(u) in emitted_ids for u in g_pool):
+                        if len(g_pool) == 1:
+                            matched_global = list(g_pool)
+                        else:
+                            matched_global = [u for u in g_pool if _item_attributed(u)]
+                            if not matched_global:
+                                matched_global = list(g_pool)
+                        for uitem in matched_global:
+                            if id(uitem) not in emitted_ids:
+                                emitted_ids.add(id(uitem))
+                                extra_unverified.append(_emit_unverified(uitem))
+
+                if not emitted_ids:
+                    for uitem in in_period_unknown:
+                        emitted_ids.add(id(uitem))
+                        extra_unverified.append(_emit_unverified(uitem))
 
     return RosterEvaluation(
         problem=eval_problem,

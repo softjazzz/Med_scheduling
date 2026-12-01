@@ -295,7 +295,7 @@ class Rehearsal:
         self.backup(SOURCE, "before-upgrade")
         migrate.upgrade(self.cluster.url(OWNER_ROLE, SOURCE))
         version = self.rows(SOURCE, "SELECT version_num FROM alembic_version")
-        self.check("upgraded_to_0031", version == [{"version_num": "0031"}])
+        self.check("upgraded_to_0032", version == [{"version_num": "0032"}])
         keys = {OLD_KID: self.old_key}
         ward = self.ids["ward"]
         with self.api(SOURCE, keys, OLD_KID) as client:
@@ -366,7 +366,7 @@ class Rehearsal:
         restored = "rehearsal_restored"
         self.restore(dump, restored)
         version = self.rows(restored, "SELECT version_num FROM alembic_version")
-        self.check("backup_restored_to_new_database", version == [{"version_num": "0031"}])
+        self.check("backup_restored_to_new_database", version == [{"version_num": "0032"}])
         self.check("restored_storage_identical", self.fingerprint(restored) == source)
         self.check("source_unchanged_by_restore", self.fingerprint(SOURCE) == source)
 
@@ -438,6 +438,46 @@ class Rehearsal:
         t, w = self.ids["tenant"], self.ids["ward"]
         session, proposal, head = self.ids["legacy_session"], self.ids["proposal"], self.ids["head"]
 
+        db = "rehearsal_down_0032_clean"
+        self.restore(maintained, db)
+        down_0032_ok = self.downgrade(db, "0031") and self.rows(
+            db, "SELECT version_num FROM alembic_version"
+        ) == [{"version_num": "0031"}]
+        self.check("downgrade_0032_to_0031_lossless", down_0032_ok)
+
+        db = "rehearsal_down_0032_stateful"
+        self.restore(maintained, db)
+        dup_staff_id, dup_ward_id, dup_period_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        with self.connect(db) as conn:
+            conn.execute(
+                "INSERT INTO external_support_billed_state "
+                "(tenant_id, home_ward_id, staff_id, source_ward_id, source_period_id, "
+                "work_date, original_month, effective_source_version, effective_shift_code, "
+                "effective_is_night, effective_workload_minutes, effective_performance_minutes, "
+                "had_zero_delta_transition) VALUES "
+                "(%s, %s, %s, %s, %s, '2026-08-31', '2026-08', 2, '', false, 0, 0, false), "
+                "(%s, %s, %s, %s, %s, '2026-08-31', '2026-09', 2, 'N', true, 600, 600, false)",
+                (
+                    t,
+                    w,
+                    dup_staff_id,
+                    dup_ward_id,
+                    dup_period_id,
+                    t,
+                    w,
+                    dup_staff_id,
+                    dup_ward_id,
+                    dup_period_id,
+                ),
+            )
+        self.refused(
+            db,
+            "0032->0031",
+            "0031",
+            "SELECT original_month, effective_shift_code "
+            "FROM external_support_billed_state ORDER BY original_month",
+        )
+
         db = "rehearsal_down_0031_clean"
         self.restore(maintained, db)
         down_0031_ok = (
@@ -458,23 +498,24 @@ class Rehearsal:
 
         db = "rehearsal_down_0031_stateful"
         self.restore(maintained, db)
-        with self.connect(db) as conn:
-            conn.execute(
-                "INSERT INTO external_support_billed_state "
-                "(tenant_id, home_ward_id, staff_id, source_ward_id, source_period_id, "
-                "work_date, original_month, effective_source_version, effective_shift_code, "
-                "effective_is_night, effective_workload_minutes, effective_performance_minutes, "
-                "had_zero_delta_transition) VALUES "
-                "(%s, %s, %s, %s, %s, '2026-12-07', '2026-12', 2, 'N', true, 480, 480, true)",
-                (t, w, uuid.uuid4(), uuid.uuid4(), uuid.uuid4()),
+        if self.downgrade(db, "0031"):
+            with self.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO external_support_billed_state "
+                    "(tenant_id, home_ward_id, staff_id, source_ward_id, source_period_id, "
+                    "work_date, original_month, effective_source_version, effective_shift_code, "
+                    "effective_is_night, effective_workload_minutes, "
+                    "effective_performance_minutes, had_zero_delta_transition) VALUES "
+                    "(%s, %s, %s, %s, %s, '2026-12-07', '2026-12', 2, 'N', true, 480, 480, true)",
+                    (t, w, uuid.uuid4(), uuid.uuid4(), uuid.uuid4()),
+                )
+            self.refused(
+                db,
+                "0031->0030",
+                "0030",
+                "SELECT effective_shift_code, had_zero_delta_transition "
+                "FROM external_support_billed_state",
             )
-        self.refused(
-            db,
-            "0031->0030",
-            "0030",
-            "SELECT effective_shift_code, had_zero_delta_transition "
-            "FROM external_support_billed_state",
-        )
 
         db = "rehearsal_down_0030"
         self.restore(maintained, db)

@@ -34,6 +34,7 @@ from nsched_api.domain.rosters import (
     SLOT_ORDER,
     _assignment_staff_key,
     cells_to_roster,
+    check_float_out_edit_consistency,
     has_non_primary_or_multi,
     insert_version,
     load_version,
@@ -622,6 +623,14 @@ def publish_roster_mutation(
         preserve_unchanged_parent=True,
         mutated_slots=mutated_slots,
         parent_input_shifts=parent_input_shifts,
+        staff_id_by_code=staff_id_by_code,
+    )
+    check_float_out_edit_consistency(
+        conn,
+        ward_id=scope.ward_id,
+        principal=scope.principal,
+        parent_assignments=base_assignments,
+        incoming_assignments=resolved_assignments,
         staff_id_by_code=staff_id_by_code,
     )
     candidate_cells = project_primary_cells(

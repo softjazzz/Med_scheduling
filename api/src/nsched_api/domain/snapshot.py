@@ -36,7 +36,9 @@ from nsched_api.domain.rosters import (
     _normalize_segments,
     cells_to_roster,
     load_head_cells,
+    load_version_solve_input_shifts,
     period_dates,
+    segments_scheduled_minutes,
     version_assignments,
 )
 from nsched_api.domain.rule_governance import resolve_effective_governance
@@ -182,7 +184,15 @@ def _history_tail_frozen_items(
     if prev_rv is None:
         return []
     prev_dates = period_dates(prev["start_date"], prev["end_date"])
-    prev_assigns = version_assignments(prev_rv, prev_dates, ward_id, shift_by_code, conn=conn)
+    prev_input_shifts = load_version_solve_input_shifts(conn, prev_rv)
+    prev_assigns = version_assignments(
+        prev_rv,
+        prev_dates,
+        ward_id,
+        shift_by_code,
+        conn=conn,
+        input_shifts=prev_input_shifts,
+    )
     first = start - timedelta(days=MAX_HISTORY_DAYS)
     seen: set[tuple[str, str]] = set()
     out: list[dict[str, Any]] = []
@@ -207,13 +217,64 @@ def _history_tail_frozen_items(
         seen.add(key)
         raw_is_night = item.get("is_night")
         frozen_is_night = raw_is_night if isinstance(raw_is_night, bool) else None
+        in_shift = prev_input_shifts.get(shift_code)
+        frozen_segs = _normalize_external_segments(item.get("segments"))
+        if not frozen_segs and in_shift is not None:
+            frozen_segs = _normalize_external_segments(in_shift.get("segments"))
+        valid_states = ("work", "rest", "leave", "oncall_only")
+        raw_state = item.get("state")
+        frozen_state: str | None = None
+        if isinstance(raw_state, str) and raw_state in valid_states:
+            frozen_state = raw_state
+        elif (
+            in_shift is not None
+            and isinstance(in_shift.get("state"), str)
+            and in_shift["state"] in valid_states
+        ):
+            frozen_state = str(in_shift["state"])
+        elif frozen_segs:
+            frozen_state = "work"
+        raw_pm = item.get("paid_minutes")
+        if isinstance(raw_pm, int | float) and not isinstance(raw_pm, bool):
+            frozen_paid_minutes = int(raw_pm)
+        elif (
+            in_shift is not None
+            and isinstance(in_shift.get("paid_minutes"), int | float)
+            and not isinstance(in_shift.get("paid_minutes"), bool)
+        ):
+            frozen_paid_minutes = int(in_shift["paid_minutes"])
+        elif frozen_segs:
+            frozen_paid_minutes = segments_scheduled_minutes(frozen_segs)
+        elif shift_code in shift_by_code and (
+            frozen_state is None
+            or frozen_state == str(shift_by_code[shift_code].get("state") or "work")
+        ):
+            frozen_paid_minutes = int(shift_by_code[shift_code].get("paid_minutes") or 0)
+        else:
+            frozen_paid_minutes = 0
+        if frozen_state is None:
+            if (
+                isinstance(item.get("segments"), list)
+                and len(frozen_segs) == 0
+                and frozen_is_night is not True
+            ):
+                live_shift = shift_by_code.get(shift_code)
+                live_st = str(live_shift.get("state") or "work") if live_shift else "work"
+                if live_st in ("rest", "leave", "oncall_only"):
+                    frozen_state = live_st
+                else:
+                    frozen_state = "leave" if frozen_paid_minutes > 0 else "rest"
+            elif frozen_is_night is True:
+                frozen_state = "work"
         out.append(
             {
                 "staff_id": staff_code,
                 "date": day.isoformat(),
                 "shift_code": shift_code,
+                "state": frozen_state,
                 "is_night": frozen_is_night,
-                "segments": _normalize_external_segments(item.get("segments")),
+                "segments": frozen_segs,
+                "paid_minutes": frozen_paid_minutes,
             }
         )
     out.sort(key=lambda e: (e["staff_id"], e["date"]))
@@ -881,18 +942,25 @@ def build(
                 out.append(dict(c) | {"shift_code": sc} if sc != c["shift_code"] else c)
         return out
 
+    engine_shift_by_code: dict[str, dict[str, Any]] = {str(es["code"]): es for es in engine_shifts}
     night_code_set = {
         str(es["code"])
         for es in engine_shifts
         if bool(es.get("is_night")) or "night" in (es.get("tags") or ())
     }
-    existing_engine_codes = {str(es["code"]) for es in engine_shifts}
-    hist_night_alias_cache: dict[tuple[str, tuple[tuple[str, str, int], ...]], str] = {}
-    hist_day_alias_cache: dict[tuple[str, tuple[tuple[str, str, int], ...]], str] = {}
+    existing_engine_codes = set(engine_shift_by_code)
+    hist_alias_cache: dict[tuple[str, str, bool, tuple[tuple[str, str, int], ...], int], str] = {}
     hist_night_aliases: list[str] = []
     hist_day_aliases: list[str] = []
     historical_shift_aliases: dict[str, dict[str, Any]] = {}
     same_ward_hist_alias_by_orig: dict[str, list[str]] = {}
+
+    def _seg_sig(raw_segs: Sequence[Mapping[str, Any]]) -> tuple[tuple[str, str, int], ...]:
+        return tuple(
+            (str(sg["start"])[:5], str(sg["end"])[:5], int(sg.get("day_offset") or 0))
+            for sg in raw_segs
+            if isinstance(sg, Mapping) and sg.get("start") and sg.get("end")
+        )
 
     def _alloc_hist_alias(
         prefix: str,
@@ -900,20 +968,25 @@ def build(
         raw_segs: list[dict[str, Any]],
         *,
         is_night: bool,
+        paid_minutes: int = 0,
+        state: str = "work",
     ) -> str:
-        eff_segs = raw_segs or (
-            [{"start": "22:00", "end": "06:00", "day_offset": 0}]
-            if is_night
-            else [{"start": "08:00", "end": "16:00", "day_offset": 0}]
-        )
-        seg_sig = tuple(
-            (str(sg["start"])[:5], str(sg["end"])[:5], int(sg.get("day_offset") or 0))
-            for sg in eff_segs
-        )
-        base_sc = orig_sc or ("N" if is_night else "D")
-        cache = hist_night_alias_cache if is_night else hist_day_alias_cache
-        cache_key = (base_sc, seg_sig)
-        alias_code = cache.get(cache_key)
+        eff_state = state if state in ("work", "rest", "leave", "oncall_only") else "work"
+        eff_is_night = bool(is_night) if eff_state == "work" else False
+        if eff_state == "work":
+            eff_segs = raw_segs or (
+                [{"start": "22:00", "end": "06:00", "day_offset": 0}]
+                if eff_is_night
+                else [{"start": "08:00", "end": "16:00", "day_offset": 0}]
+            )
+            eff_paid_min = max(0, int(paid_minutes))
+        else:
+            eff_segs = []
+            eff_paid_min = 0
+        seg_sig = _seg_sig(eff_segs)
+        base_sc = orig_sc or ("N" if eff_is_night else ("D" if eff_state == "work" else "R"))
+        cache_key = (base_sc, eff_state, eff_is_night, seg_sig, eff_paid_min)
+        alias_code = hist_alias_cache.get(cache_key)
         if alias_code is None:
             seq = 1
             while True:
@@ -923,25 +996,47 @@ def build(
                     break
                 seq += 1
             existing_engine_codes.add(alias_code)
-            cache[cache_key] = alias_code
+            hist_alias_cache[cache_key] = alias_code
+            orig_es = engine_shift_by_code.get(orig_sc)
+            orig_tags = {str(t) for t in (orig_es.get("tags") or ())} if orig_es else set()
+            if eff_state == "work":
+                if eff_is_night:
+                    alias_tags = sorted((orig_tags - {"day"}) | {"night"})
+                    display_name = f"{base_sc}(历史夜班)"
+                else:
+                    alias_tags = sorted((orig_tags - {"night"}) | {"day"})
+                    display_name = f"{base_sc}(历史白班)"
+                counts_as_work = True
+                counts_as_rest = False
+            else:
+                alias_tags = sorted(orig_tags - {"night", "day"})
+                if eff_state == "rest":
+                    display_name = f"{base_sc}(历史休班)"
+                elif eff_state == "leave":
+                    display_name = f"{base_sc}(历史假期)"
+                else:
+                    display_name = f"{base_sc}(历史非上班)"
+                counts_as_work = False
+                counts_as_rest = eff_state == "rest"
             es_alias: dict[str, Any] = {
                 "code": alias_code,
-                "display_name": f"{base_sc}(历史夜班)" if is_night else f"{base_sc}(历史白班)",
-                "state": "work",
+                "display_name": display_name,
+                "state": eff_state,
                 "segments": eff_segs,
-                "paid_minutes": 0,
-                "tags": ["night"] if is_night else ["day"],
-                "is_night": is_night,
-                "counts_as_work_day": True,
-                "counts_as_rest_day": False,
+                "paid_minutes": eff_paid_min,
+                "tags": alias_tags,
+                "is_night": eff_is_night,
+                "counts_as_work_day": counts_as_work,
+                "counts_as_rest_day": counts_as_rest,
             }
             engine_shifts.append(es_alias)
+            engine_shift_by_code[alias_code] = es_alias
             historical_shift_aliases[alias_code] = {
                 "orig_code": orig_sc or base_sc,
-                "is_night": is_night,
+                "is_night": eff_is_night,
                 "shift": copy.deepcopy(es_alias),
             }
-            if is_night:
+            if eff_is_night:
                 hist_night_aliases.append(alias_code)
             else:
                 hist_day_aliases.append(alias_code)
@@ -956,22 +1051,73 @@ def build(
         s_code = str(pt["staff_id"])
         day_iso = str(pt["date"])
         orig_sc = str(pt["shift_code"])
+        frozen_state = pt.get("state")
         frozen_is_night = pt["is_night"]
         frozen_segs = list(pt["segments"])
-        if frozen_is_night is True and orig_sc not in night_code_set:
-            mapped_sc = _alloc_hist_alias("HN", orig_sc, frozen_segs, is_night=True)
-            aliases_for_orig = same_ward_hist_alias_by_orig.setdefault(orig_sc, [])
-            if mapped_sc not in aliases_for_orig:
-                aliases_for_orig.append(mapped_sc)
-        elif frozen_is_night is False and orig_sc in night_code_set:
-            mapped_sc = _alloc_hist_alias("HD", orig_sc, frozen_segs, is_night=False)
-            aliases_for_orig = same_ward_hist_alias_by_orig.setdefault(orig_sc, [])
-            if mapped_sc not in aliases_for_orig:
-                aliases_for_orig.append(mapped_sc)
-        elif orig_sc in shift_codes:
-            mapped_sc = orig_sc
+        frozen_paid_min = pt.get("paid_minutes")
+        live_es = engine_shift_by_code.get(orig_sc)
+        if live_es is not None:
+            live_state = str(live_es.get("state") or "work")
+            live_is_night = orig_sc in night_code_set
+            live_segs = _normalize_external_segments(live_es.get("segments"))
+            live_segs_sig = _seg_sig(live_segs)
+            live_paid_min = int(live_es.get("paid_minutes") or 0)
+            frozen_segs_sig = _seg_sig(frozen_segs)
+            state_diff = (frozen_state is not None) and (frozen_state != live_state)
+            night_diff = (frozen_is_night is not None) and (frozen_is_night != live_is_night)
+            segs_diff = bool(frozen_segs_sig) and (frozen_segs_sig != live_segs_sig)
+            paid_diff = (frozen_paid_min is not None) and (int(frozen_paid_min) != live_paid_min)
+            if state_diff or night_diff or segs_diff or paid_diff:
+                eff_state = frozen_state if frozen_state is not None else live_state
+                if eff_state == "work":
+                    eff_is_night = frozen_is_night if frozen_is_night is not None else live_is_night
+                    eff_segs = frozen_segs or live_segs
+                    prefix = "HN" if eff_is_night else "HD"
+                else:
+                    eff_is_night = False
+                    eff_segs = []
+                    prefix = "HR"
+                eff_paid_min = (
+                    int(frozen_paid_min) if frozen_paid_min is not None else live_paid_min
+                )
+                mapped_sc = _alloc_hist_alias(
+                    prefix,
+                    orig_sc,
+                    eff_segs,
+                    is_night=eff_is_night,
+                    paid_minutes=eff_paid_min,
+                    state=eff_state,
+                )
+                aliases_for_orig = same_ward_hist_alias_by_orig.setdefault(orig_sc, [])
+                if mapped_sc not in aliases_for_orig:
+                    aliases_for_orig.append(mapped_sc)
+            else:
+                mapped_sc = orig_sc
         else:
-            continue
+            eff_state = frozen_state or (
+                "work" if (frozen_is_night is True or bool(frozen_segs)) else None
+            )
+            if eff_state is None:
+                continue
+            eff_is_night = (frozen_is_night is True) if eff_state == "work" else False
+            eff_segs = frozen_segs if eff_state == "work" else []
+            eff_paid_min = (
+                int(frozen_paid_min)
+                if frozen_paid_min is not None
+                else (segments_scheduled_minutes(eff_segs) if eff_segs else 0)
+            )
+            prefix = "HN" if eff_is_night else ("HD" if eff_state == "work" else "HR")
+            mapped_sc = _alloc_hist_alias(
+                prefix,
+                orig_sc,
+                eff_segs,
+                is_night=eff_is_night,
+                paid_minutes=eff_paid_min,
+                state=eff_state,
+            )
+            aliases_for_orig = same_ward_hist_alias_by_orig.setdefault(orig_sc, [])
+            if mapped_sc not in aliases_for_orig:
+                aliases_for_orig.append(mapped_sc)
         tkey = (s_code, day_iso)
         tail_idx[tkey] = len(tail_entries)
         tail_entries.append({"staff_id": s_code, "date": day_iso, "shift_code": mapped_sc})
@@ -1004,7 +1150,10 @@ def build(
                 mapped_night = ext_sc
             else:
                 ext_segs = _normalize_external_segments(ext_item.get("segments"))
-                mapped_night = _alloc_hist_alias("HN", ext_sc, ext_segs, is_night=True)
+                ext_paid = segments_scheduled_minutes(ext_segs) if ext_segs else 0
+                mapped_night = _alloc_hist_alias(
+                    "HN", ext_sc, ext_segs, is_night=True, paid_minutes=ext_paid
+                )
                 hist_night_alias_set.add(mapped_night)
                 if is_same_ward and ext_sc:
                     aliases_for_orig = same_ward_hist_alias_by_orig.setdefault(ext_sc, [])

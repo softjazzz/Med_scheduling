@@ -494,10 +494,10 @@ def test_r7b_item5_null_granted_by_delegation_cleanup_preservation_and_preflight
                 f"Expected 0030 to miss both NULL granted_by copies: {leaked_on_30}"
             )
 
-        # Upgrade 0030 -> head (0031)!
+        # Upgrade 0030 -> head (0032)!
         migrate.upgrade(owner_url, "head")
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
-            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0031",)
+            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0032",)
 
             # (a1) & (a2) MUST be removed!
             for label, uid in (("exact-null", dh_exact), ("renewed-null", dh_renewed)):
@@ -539,12 +539,16 @@ def test_r7b_item5_null_granted_by_delegation_cleanup_preservation_and_preflight
                 r_preg = Api(tc, tok).get(f"/wards/{wa}/staff/{sa1_id}/pregnancy-lactation")
                 assert r_preg.status_code == 403, r_preg.text
 
-        # Verify upgrade_preflight flags the ambiguous row with remediation instructions!
+        # Verify upgrade_preflight flags and blocks the ambiguous row with remediation instructions!
         udb = UpgradeDatabase(cluster, dbname, t, wa, nd)
         pf_path = tmp_path / "item5a_after_0031.json"
         pf = preflight(udb, "before-resume", pf_path)
         assert pf_path.exists(), (pf.stdout, pf.stderr)
+        assert pf.returncode == 2, (pf.stdout, pf.stderr)
         rep = json.loads(pf_path.read_text(encoding="utf-8"))
+        assert rep["status"] == "blocked", rep
+        assert rep["can_upgrade"] is False and rep["can_resume"] is False, rep
+        assert "PREFLIGHT_RECONCILIATION_BLOCKED_NULL_GRANTED_BY" in rep["blockers"], rep
         assert (
             rep["reconciliation_counts"]["ambiguous_null_granted_by_dept_org_assignments"] == 1
         ), rep
@@ -1785,8 +1789,8 @@ def test_r7b_item7_settled_0029_wrongly_priced_delta_compensation_and_preflight(
             ).fetchone()
             assert adj_on_30 == (0,), f"Expected 0030 to miss settled 0029 wrong row: {adj_on_30}"
 
-        # Upgrade 0030 -> head (0031)!
-        migrate.upgrade(owner_url, "head")
+        # Upgrade 0030 -> 0031 first to verify 0031 compensation & idempotency directly!
+        migrate.upgrade(owner_url, "0031")
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
             # Original settled row MUST stay untouched at 8000!
             orig_row = conn.execute(
@@ -1827,6 +1831,9 @@ def test_r7b_item7_settled_0029_wrongly_priced_delta_compensation_and_preflight(
             ).fetchall()
             assert adj_rows_again == [(f"ext_plan_0031_adj:{orig_delta_id}", 4000)], adj_rows_again
 
+        # Upgrade 0031 -> head (0032)!
+        migrate.upgrade(owner_url, "head")
+
         # Subsequent unrelated republish of P1 (v3) in Host Ward B MUST produce 0 bogus delta!
         app_31 = create_app(privacy_settings(app_dsn))
         with psycopg.connect(owner_dsn, autocommit=True) as conn, TestClient(app_31) as tc:
@@ -1850,18 +1857,22 @@ def test_r7b_item7_settled_0029_wrongly_priced_delta_compensation_and_preflight(
             ).fetchall()
             assert v3_deltas == [], f"Unrelated republish emitted bogus delta: {v3_deltas}"
 
-        # Preflight MUST flag the insufficient-evidence settled 0029 delta with remediation!
+        # Preflight MUST flag and block insufficient-evidence settled 0029 delta!
         udb = UpgradeDatabase(cluster, dbname, t, wa, nd)
         pf_path = tmp_path / "item7a_preflight.json"
         pf = preflight(udb, "before-resume", pf_path)
         assert pf_path.exists(), (pf.stdout, pf.stderr)
+        assert pf.returncode == 2, (pf.stdout, pf.stderr)
         rep = json.loads(pf_path.read_text(encoding="utf-8"))
+        assert rep["status"] == "blocked", rep
+        assert rep["can_upgrade"] is False and rep["can_resume"] is False, rep
+        assert "PREFLIGHT_RECONCILIATION_BLOCKED_AMBIGUOUS_EXT_DELTAS" in rep["blockers"], rep
         assert rep["reconciliation_counts"]["ambiguous_settled_0029_ext_deltas"] == 1, rep
         assert "RECONCILE_0029_SETTLED_EXT_DELTAS_AMBIGUOUS" in rep["reconciliation_warnings"], rep
         actions = {a["code"]: a for a in rep.get("reconciliation_actions", [])}
         assert "RECONCILE_0029_SETTLED_EXT_DELTAS_AMBIGUOUS" in actions, rep
         act = actions["RECONCILE_0029_SETTLED_EXT_DELTAS_AMBIGUOUS"]
-        assert "upgrade_to_0031" in act["blocked_operation"], act
+        assert "upgrade_to_0032" in act["blocked_operation"], act
         assert "nursing_dept" in act["reconciler_role"], act
         assert "upgrade_preflight" in act["remediation"], act
     finally:
@@ -1892,7 +1903,7 @@ def test_r7b_item7_downgrade_guards_and_supported_preflight(
         owner_dsn = cluster.dsn(OWNER_ROLE, dbname)
 
         # (a) Clean 0031 -> 0030 -> 0031 roundtrip
-        migrate.upgrade(owner_url, "head")
+        migrate.upgrade(owner_url, "0031")
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
             assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0031",)
             cnt_31 = conn.execute(
@@ -1977,7 +1988,7 @@ def test_r7b_item7_downgrade_guards_and_supported_preflight(
         assert "DOWNGRADE_0030_EXT_PLAN_ADJ_EXISTS" in cli_body["blockers"]
 
         # Re-upgrade 0030 -> 0031!
-        migrate.upgrade(owner_url, "head")
+        migrate.upgrade(owner_url, "0031")
 
         # (b) DB at 0031 with ext_plan_0031_adj -> 0031.downgrade() AND preflight REFUSE!
         adj31_id = uuid7()

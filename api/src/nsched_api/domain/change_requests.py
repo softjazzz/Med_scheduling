@@ -17,6 +17,8 @@ from nsched_api.domain.notifications import dispatch_change_request_bcc
 from nsched_api.domain.publishing import publish_roster_mutation
 from nsched_api.domain.rosters import (
     VALID_SLOTS,
+    check_float_out_edit_consistency,
+    has_mutated_cross_ward_assignments,
     load_version,
     period_dates,
     version_assignments,
@@ -240,6 +242,41 @@ def validate_change_request_payload(
         raise ApiError(
             422, "VALIDATION_FAILED", "班表变更申请内容不符合要求", "请按提示修改", errors
         )
+
+    # R8-A P1-1: Reject change requests targeting cross-ward float-out or external-support slots
+    # at submit time so single-ward requests cannot silently desynchronize two wards.
+    if (
+        request_type in ("roster_change", "shift_swap", "oncall_swap", "standalone_oncall")
+        and period.get("id") is not None
+    ):
+        base_ver = int(period.get("published_version") or period.get("roster_version") or 0)
+        if base_ver >= 1:
+            base_row = load_version(conn, period["id"], base_ver)
+            dates = period_dates(p_start, p_end)
+            base_assignments = version_assignments(
+                base_row, dates, ward_id, active_shifts, conn=conn
+            )
+            req_staff = active_staff.get(requester_staff_id)
+            tgt_staff = active_staff.get(target_staff_id) if target_staff_id is not None else None
+            if req_staff is not None:
+                raw_next, _ = _apply_change_to_assignments(
+                    request_type=request_type,
+                    req_code=str(req_staff["code"]),
+                    req_staff_id=requester_staff_id,
+                    target_code=str(tgt_staff["code"]) if tgt_staff is not None else None,
+                    target_staff_id=target_staff_id,
+                    target_date=target_date,
+                    payload=norm,
+                    base_assignments=base_assignments,
+                    ward_id=ward_id,
+                )
+                if has_mutated_cross_ward_assignments(ward_id, base_assignments, raw_next):
+                    raise ApiError(
+                        409,
+                        "CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED",
+                        "该班次涉及跨区外派或跨区入援安排，单病区变更申请无法同步两区班表，请通过大科联合排班或同步调整两区",
+                    )
+
     return norm
 
 
@@ -585,6 +622,14 @@ def approve_change_request(
         payload=req["payload"] or {},
         base_assignments=base_assignments,
         ward_id=scope.ward_id,
+    )
+    check_float_out_edit_consistency(
+        conn,
+        ward_id=scope.ward_id,
+        principal=scope.principal,
+        parent_assignments=base_assignments,
+        incoming_assignments=raw_next_assignments,
+        staff_id_by_code={str(s["code"]): s["id"] for s in active_staff},
     )
 
     version_source = "swap" if req_type in ("shift_swap", "oncall_swap") else "manual"

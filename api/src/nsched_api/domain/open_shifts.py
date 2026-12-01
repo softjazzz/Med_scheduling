@@ -196,20 +196,22 @@ def claim_open_shift(
     ensure_planned(period)
 
     active_staff = conn.execute(
-        "SELECT 1 FROM staff WHERE id = %s AND ward_id = %s AND archived_at IS NULL",
+        "SELECT code FROM staff WHERE id = %s AND ward_id = %s AND archived_at IS NULL",
         (scope.principal.staff_id, scope.ward_id),
     ).fetchone()
     if active_staff is None:
         raise ApiError(403, "FORBIDDEN", "您不在本科室在册名单中，不能认领开放班")
 
     existing = conn.execute(
-        "SELECT status, version FROM open_shift WHERE id = %s AND period_id = %s FOR UPDATE",
+        "SELECT status, version, work_date, slot FROM open_shift "
+        "WHERE id = %s AND period_id = %s FOR UPDATE",
         (open_shift_id, period_id),
     ).fetchone()
     if existing is None:
         # Re-read without FOR UPDATE (SELECT RLS) to distinguish concurrent claim from 404
         existing = conn.execute(
-            "SELECT status, version FROM open_shift WHERE id = %s AND period_id = %s",
+            "SELECT status, version, work_date, slot FROM open_shift "
+            "WHERE id = %s AND period_id = %s",
             (open_shift_id, period_id),
         ).fetchone()
     if existing is None:
@@ -228,6 +230,40 @@ def claim_open_shift(
             "开放班状态已更新，请刷新后重试",
             current_version=existing["version"],
         )
+
+    auth_version = int(period["published_version"] or period["roster_version"] or 0)
+    if auth_version >= 1:
+        base_row = load_version(conn, period_id, auth_version)
+        claimant_code = str(active_staff["code"])
+        claimant_id_str = str(scope.principal.staff_id)
+        day_iso = existing["work_date"].isoformat()
+        slot_str = str(existing["slot"])
+        ward_id_str = str(scope.ward_id)
+        for item in base_row.get("assignments") or ():
+            if not isinstance(item, Mapping) or item.get("is_external_support"):
+                continue
+            if (
+                str(item.get("date") or "") != day_iso
+                or str(item.get("slot") or "primary") != slot_str
+            ):
+                continue
+            item_sid = item.get("staff_id")
+            if item_sid is not None:
+                if str(item_sid) != claimant_id_str:
+                    continue
+            elif str(item.get("staff") or "") != claimant_code:
+                continue
+            svc = item.get("service_scope")
+            if (
+                isinstance(svc, Mapping)
+                and str(svc.get("level") or "") == "ward"
+                and str(svc.get("id") or "") not in ("", ward_id_str)
+            ):
+                raise ApiError(
+                    409,
+                    "CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED",
+                    "您在该日已有跨区外派支援安排，单病区开放班无法同步两区班表，请由管理端跨区同步调整",
+                )
 
     updated = conn.execute(
         """

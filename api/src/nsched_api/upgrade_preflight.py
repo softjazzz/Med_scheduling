@@ -8,6 +8,7 @@ import os
 import re
 import uuid
 from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, LiteralString, NoReturn
 
@@ -27,7 +28,7 @@ from nsched_api.privacy_maintenance import (
 from nsched_api.settings import parse_privacy_keys
 
 SCHEMA = "nsched-upgrade-preflight/v1"
-HEAD_REVISION = "0031"
+HEAD_REVISION = "0032"
 REVISIONS = frozenset(
     {
         "0007",
@@ -54,10 +55,12 @@ REVISIONS = frozenset(
         "0028",
         "0029",
         "0030",
+        "0031",
         HEAD_REVISION,
     }
 )
 _REV_RE = re.compile(r"^(\d{4})(?:_[a-z0-9_]+)?$")
+_MMDD_RE = re.compile(r"^\d{2}-\d{2}$")
 
 
 class PreflightError(Exception):
@@ -264,6 +267,47 @@ def _has_ext_delta_provenance_or_single_rate(
     if has_provenance:
         return True
 
+    ws_enabled = True
+    if _has_table(conn, "public.hours_comp_rule_config"):
+        rule_rows = conn.execute(
+            """
+            SELECT r.scope_level, r.winter_summer_enabled, r.ward_overridable_keys
+              FROM public.hours_comp_rule_config r
+             WHERE r.tenant_id = %s
+               AND (
+                   (r.scope_level = 'tenant' AND r.scope_id = %s)
+                   OR (r.scope_level = 'campus' AND r.scope_id = ANY(%s))
+                   OR (%s::uuid IS NOT NULL
+                       AND r.scope_level = 'department'
+                       AND r.scope_id = %s)
+                   OR (r.scope_level = 'ward' AND r.scope_id = %s)
+               )
+             ORDER BY
+               CASE r.scope_level
+                   WHEN 'tenant' THEN 1
+                   WHEN 'campus' THEN 2
+                   WHEN 'department' THEN 3
+                   ELSE 4
+               END ASC,
+               r.scope_id::text ASC
+            """,
+            (tenant, tenant, home_campuses, home_dept_id, home_dept_id, ward),
+        ).fetchall()
+        overridable: list[str] = []
+        for rr in rule_rows:
+            if rr["scope_level"] != "ward":
+                ws_enabled = bool(
+                    True if rr["winter_summer_enabled"] is None else rr["winter_summer_enabled"]
+                )
+                overridable = list(rr.get("ward_overridable_keys") or [])
+            elif not overridable or "winter_summer_enabled" in overridable:
+                ws_enabled = bool(
+                    True if rr["winter_summer_enabled"] is None else rr["winter_summer_enabled"]
+                )
+
+    has_st_ws = _has_column(conn, "shift_type", "winter_summer_schedule") and _has_column(
+        conn, "shift_type", "summer_segments"
+    )
     seen_rates: set[int] = set()
     if has_std:
         cand_rows = conn.execute(
@@ -309,7 +353,7 @@ def _has_ext_delta_provenance_or_single_rate(
         for cand in cand_rows:
             std_row = conn.execute(
                 """
-                SELECT nas.unit_amount_cents
+                SELECT nas.unit_amount_cents, nas.summer_multiplier, nas.holiday_multiplier
                   FROM public.night_allowance_standard nas
                  WHERE nas.tenant_id = %s
                    AND nas.active IS TRUE
@@ -350,7 +394,70 @@ def _has_ext_delta_provenance_or_single_rate(
                     staff_level,
                 ),
             ).fetchone()
-            seen_rates.add(int(std_row["unit_amount_cents"]) if std_row else 0)
+            if not std_row:
+                seen_rates.add(0)
+                continue
+            mult = Decimal("1.00")
+            if has_st_ws:
+                st_row = conn.execute(
+                    """
+                    SELECT st_h.tags, st_h.winter_summer_schedule, st_h.summer_segments
+                      FROM public.shift_type st_h
+                     WHERE st_h.tenant_id = %s
+                       AND st_h.ward_id = %s
+                       AND st_h.code = %s
+                     ORDER BY (st_h.archived_at IS NULL) DESC, st_h.version DESC
+                     LIMIT 1
+                    """,
+                    (tenant, ward, cand["code"]),
+                ).fetchone()
+            else:
+                st_row = conn.execute(
+                    """
+                    SELECT st_h.tags
+                      FROM public.shift_type st_h
+                     WHERE st_h.tenant_id = %s
+                       AND st_h.ward_id = %s
+                       AND st_h.code = %s
+                     ORDER BY (st_h.archived_at IS NULL) DESC, st_h.version DESC
+                     LIMIT 1
+                    """,
+                    (tenant, ward, cand["code"]),
+                ).fetchone()
+            if st_row:
+                is_summer = False
+                ws_cfg = st_row.get("winter_summer_schedule") if has_st_ws else None
+                sum_segs = st_row.get("summer_segments") if has_st_ws else None
+                if (
+                    ws_enabled
+                    and isinstance(ws_cfg, dict)
+                    and bool(ws_cfg.get("enabled", False))
+                    and isinstance(sum_segs, list)
+                    and len(sum_segs) > 0
+                ):
+                    s_mmdd = str(ws_cfg.get("summer_start_mmdd") or "")
+                    e_mmdd = str(ws_cfg.get("summer_end_mmdd") or "")
+                    if _MMDD_RE.match(s_mmdd) and _MMDD_RE.match(e_mmdd):
+                        s_m, s_d = (int(x) for x in s_mmdd.split("-"))
+                        e_m, e_d = (int(x) for x in e_mmdd.split("-"))
+                        start_md = s_m * 100 + s_d
+                        end_md = e_m * 100 + e_d
+                        cur_md = work_date.month * 100 + work_date.day
+                        if (start_md <= end_md and start_md <= cur_md <= end_md) or (
+                            start_md > end_md and (cur_md >= start_md or cur_md <= end_md)
+                        ):
+                            is_summer = True
+                if is_summer:
+                    mult *= Decimal(str(std_row["summer_multiplier"]))
+                if "holiday" in (st_row.get("tags") or []):
+                    mult *= Decimal(str(std_row["holiday_multiplier"]))
+            mult = mult.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            eff_cents = int(
+                (Decimal(int(std_row["unit_amount_cents"])) * mult).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP
+                )
+            )
+            seen_rates.add(eff_cents)
     return len(seen_rates) == 1 and 0 not in seen_rates
 
 
@@ -464,11 +571,12 @@ def _count_ambiguous_settled_0029_ext_deltas(conn: Conn, tenant: uuid.UUID, ward
                  FROM public.settlement_delta_record comp
                 WHERE comp.tenant_id = d.tenant_id
                   AND comp.ward_id = d.ward_id
-                  AND comp.correction_key IN (
-                      'ext_plan_0027_comp:' || d.id::text,
-                      'ext_plan_0030_adj:' || d.id::text,
-                      'ext_plan_0031_adj:' || d.id::text
-                  )
+                   AND comp.correction_key IN (
+                       'ext_plan_0027_comp:' || d.id::text,
+                       'ext_plan_0030_adj:' || d.id::text,
+                       'ext_plan_0031_adj:' || d.id::text,
+                       'ext_plan_0032_adj:' || d.id::text
+                   )
            )
            AND NOT EXISTS (
                SELECT 1
@@ -1221,11 +1329,11 @@ def _check_reconciliation_audits(
             {
                 "code": "RECONCILE_UNCORROBORATED_DEPT_DELEGATIONS",
                 "count": uncorroborated_dept_delegations,
-                "blocked_operation": "upgrade_to_0031 / dept_pregnancy_privacy_isolation",
+                "blocked_operation": "advisory_auto_cleaned_on_upgrade_to_0032",
                 "reconciler_role": "nursing_dept（护理部系统管理员）",
                 "remediation": (
                     "核实涉事科护士长在该大科是否存在正式本岗任职；若仅属临时委派，"
-                    "升级至 0031 自动清理或由护理部撤销多余授权后重跑 upgrade_preflight。"
+                    "升级至 0032 自动清理或由护理部撤销多余授权后重跑 upgrade_preflight。"
                 ),
             }
         )
@@ -1236,13 +1344,14 @@ def _check_reconciliation_audits(
                 "code": "RECONCILE_AMBIGUOUS_NULL_GRANTED_BY_DEPT_ORG_ASSIGNMENTS",
                 "count": ambiguous_null_granted_by_dept_org_assignments,
                 "blocked_operation": (
-                    "auto_cleanup_null_granted_by_org_assignment / dept_pregnancy_privacy_signoff"
+                    "upgrade_to_0032 / auto_cleanup_null_granted_by_org_assignment / "
+                    "dept_pregnancy_privacy_signoff"
                 ),
                 "reconciler_role": "nursing_dept（护理部系统管理员）",
                 "remediation": (
                     "存在 granted_by 为空且为 UUIDv4、但与同大科 specialist_delegation "
                     "缺少匹配时间戳或 specialist.grant 审计关联的科护士长 org_assignment 行，"
-                    "迁移 0031 未自动删除。请护理部人工核实：若属正式本岗任命则补录 "
+                    "迁移 0031/0032 未自动删除。请护理部人工核实：若属正式本岗任命则补录 "
                     "org_assignment.grant 审计事件或绑定归属病区/人员档案；若属历史委派遗留副本"
                     "则撤销该 org_assignment 行后重跑 upgrade_preflight。"
                 ),
@@ -1256,7 +1365,7 @@ def _check_reconciliation_audits(
             {
                 "code": "RECONCILE_0027_ZERO_AMOUNT_EXT_DELTAS_AMBIGUOUS",
                 "count": ambiguous_0027_zero_amount_ext_deltas,
-                "blocked_operation": "upgrade_to_0031 / night_allowance_claim_settlement",
+                "blocked_operation": "upgrade_to_0032 / night_allowance_claim_settlement",
                 "reconciler_role": "nursing_dept（护理部 / 财务核算管理员）",
                 "remediation": (
                     "核对归属病区历史夜班费标准与已发布班次后登记手工调整差额并重跑 "
@@ -1270,7 +1379,7 @@ def _check_reconciliation_audits(
             {
                 "code": "RECONCILE_0029_SETTLED_EXT_DELTAS_AMBIGUOUS",
                 "count": ambiguous_settled_0029_ext_deltas,
-                "blocked_operation": "upgrade_to_0031 / night_allowance_claim_settlement",
+                "blocked_operation": "upgrade_to_0032 / night_allowance_claim_settlement",
                 "reconciler_role": "nursing_dept（护理部 / 财务核算管理员）",
                 "remediation": (
                     "核对归属病区历史夜班费标准与已发布班次后登记手工调整差额"
@@ -1324,6 +1433,63 @@ def check_downgrade_preflight(conn: Conn, target_revision: str) -> dict[str, Any
         else:
             has_delta = _has_table(conn, "public.settlement_delta_record")
             has_billed = _has_table(conn, "public.external_support_billed_state")
+
+            # Crossing 0032 -> 0031
+            if cur_num >= 32 and tgt_num < 32:
+                adj_32 = (
+                    _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.settlement_delta_record "
+                        "WHERE correction_key LIKE 'ext_plan_0032_adj:%%'",
+                    )
+                    if has_delta
+                    else 0
+                )
+                multi_month_32 = (
+                    _count(
+                        conn,
+                        "SELECT count(*) AS n FROM ("
+                        "  SELECT 1 FROM public.external_support_billed_state "
+                        "  GROUP BY tenant_id, home_ward_id, staff_id, source_ward_id, "
+                        "           source_period_id, work_date "
+                        "  HAVING count(*) > 1"
+                        ") g",
+                    )
+                    if has_billed
+                    else 0
+                )
+                counts["ext_plan_0032_adj_rows"] = adj_32
+                counts["multi_month_billed_state_groups"] = multi_month_32
+                if adj_32 > 0:
+                    blockers.append("DOWNGRADE_0032_EXT_PLAN_ADJ_EXISTS")
+                    actions.append(
+                        {
+                            "code": "DOWNGRADE_0032_EXT_PLAN_ADJ_EXISTS",
+                            "count": adj_32,
+                            "blocked_operation": "alembic_downgrade_0032_to_0031",
+                            "reconciler_role": "nursing_dept（护理部 / 财务核算与数据库管理员）",
+                            "remediation": (
+                                "库中已存在 0032 补偿差额行（ext_plan_0032_adj:*），"
+                                "降级至 0031 将导致后续重发漏算已补偿金额，禁止降级；"
+                                "请保持 0032 或从升级前备份恢复。"
+                            ),
+                        }
+                    )
+                if multi_month_32 > 0:
+                    blockers.append("DOWNGRADE_0032_MULTI_MONTH_BILLED_STATE_EXISTS")
+                    actions.append(
+                        {
+                            "code": "DOWNGRADE_0032_MULTI_MONTH_BILLED_STATE_EXISTS",
+                            "count": multi_month_32,
+                            "blocked_operation": "alembic_downgrade_0032_to_0031",
+                            "reconciler_role": "nursing_dept（护理部 / 财务核算与数据库管理员）",
+                            "remediation": (
+                                "库中 external_support_billed_state 存在同班次日期跨多归属月"
+                                "（original_month）双分录记录，0031 六列主键无法容纳，禁止降级；"
+                                "请保持 0032 或从升级前备份恢复。"
+                            ),
+                        }
+                    )
 
             # Crossing 0031 -> 0030
             if cur_num >= 31 and tgt_num < 31:
@@ -1589,6 +1755,13 @@ def main(argv: list[str] | None = None) -> int:
                 if known
                 else ({}, [], [])
             )
+            if reconciliation_counts.get("ambiguous_null_granted_by_dept_org_assignments", 0) > 0:
+                blockers.append("PREFLIGHT_RECONCILIATION_BLOCKED_NULL_GRANTED_BY")
+            if (
+                reconciliation_counts.get("ambiguous_0027_zero_amount_ext_deltas", 0) > 0
+                or reconciliation_counts.get("ambiguous_settled_0029_ext_deltas", 0) > 0
+            ):
+                blockers.append("PREFLIGHT_RECONCILIATION_BLOCKED_AMBIGUOUS_EXT_DELTAS")
             ready = not blockers
             report = {
                 "schema": SCHEMA,
