@@ -16,7 +16,7 @@ import {
   TeamOutlined,
   UnorderedListOutlined,
 } from "@ant-design/icons";
-import { App as AntApp, Badge, Button, Drawer, Grid, Layout, Menu, Select, Spin, Typography } from "antd";
+import { App as AntApp, Badge, Button, Drawer, Grid, Layout, Menu, Select, Spin, Tooltip, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError, getToken, setToken, setUnauthorizedHandler } from "./api/client";
@@ -341,61 +341,78 @@ export function App() {
             }}
             aria-label="科室"
           />
-          {showHeaderTodayLink && (
+          <nav className="header-quick" aria-label="快捷入口">
+            {showHeaderTodayLink && (
+              <Button
+                size="small"
+                type="text"
+                icon={<DashboardOutlined />}
+                className={page === "today" ? "is-current" : undefined}
+                data-testid="header-today-link"
+                onClick={() => {
+                  window.location.hash = "#/today";
+                }}
+              >
+                {narrow ? "今日" : "今日概览"}
+              </Button>
+            )}
+            <Tooltip title={narrow ? "分级听班" : undefined}>
+              <Button
+                size="small"
+                type="text"
+                icon={<PhoneOutlined />}
+                aria-label="分级听班"
+                className={page === "oncall" ? "is-current" : undefined}
+                data-testid="header-oncall-link"
+                onClick={() => {
+                  window.location.hash = "#/oncall";
+                }}
+              >
+                {!narrow && "分级听班"}
+              </Button>
+            </Tooltip>
+            <Tooltip title={narrow ? "工时与夜班费" : undefined}>
+              <Button
+                size="small"
+                type="text"
+                icon={<AccountBookOutlined />}
+                aria-label="工时与夜班费"
+                className={page === "hours-payroll" ? "is-current" : undefined}
+                data-testid="header-hours-payroll-link"
+                onClick={() => {
+                  window.location.hash = "#/hours-payroll";
+                }}
+              >
+                {!narrow && "工时与夜班费"}
+              </Button>
+            </Tooltip>
+            <Tooltip title={narrow ? "组织报表与接口" : undefined}>
+              <Button
+                size="small"
+                type="text"
+                icon={<FundProjectionScreenOutlined />}
+                aria-label="组织报表与接口"
+                className={page === "org-reports" ? "is-current" : undefined}
+                data-testid="header-org-reports-link"
+                onClick={() => {
+                  window.location.hash = "#/org-reports";
+                }}
+              >
+                {!narrow && "组织报表"}
+              </Button>
+            </Tooltip>
             <Button
               size="small"
-              icon={<DashboardOutlined />}
-              data-testid="header-today-link"
+              type="text"
+              icon={<MobileOutlined />}
+              data-testid="header-mobile-link"
               onClick={() => {
-                window.location.hash = "#/today";
+                window.location.hash = "#/mobile";
               }}
             >
-              {narrow ? "今日" : "今日概览"}
+              {narrow ? "移动" : "移动门户"}
             </Button>
-          )}
-          <Button
-            size="small"
-            icon={<PhoneOutlined />}
-            aria-label="分级听班"
-            data-testid="header-oncall-link"
-            onClick={() => {
-              window.location.hash = "#/oncall";
-            }}
-          >
-            {!narrow && "分级听班"}
-          </Button>
-          <Button
-            size="small"
-            icon={<AccountBookOutlined />}
-            aria-label="工时与夜班费"
-            data-testid="header-hours-payroll-link"
-            onClick={() => {
-              window.location.hash = "#/hours-payroll";
-            }}
-          >
-            {!narrow && "工时与夜班费"}
-          </Button>
-          <Button
-            size="small"
-            icon={<FundProjectionScreenOutlined />}
-            aria-label="组织报表与接口"
-            data-testid="header-org-reports-link"
-            onClick={() => {
-              window.location.hash = "#/org-reports";
-            }}
-          >
-            {!narrow && "组织报表"}
-          </Button>
-          <Button
-            size="small"
-            icon={<MobileOutlined />}
-            data-testid="header-mobile-link"
-            onClick={() => {
-              window.location.hash = "#/mobile";
-            }}
-          >
-            {narrow ? "移动" : "移动门户"}
-          </Button>
+          </nav>
           <span className="header-spacer" />
           <NotificationBell />
           {!narrow && (

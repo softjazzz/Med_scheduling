@@ -1,34 +1,23 @@
-/* S25 — Scribe UI4. Glass belongs to the shell, never to each roster cell. */
-:root {
-  --aurora-ink: #0e1630;
-  --aurora-secondary: #38426a;
-  --aurora-muted: #5c6689;
-  --aurora-blue: #2f6bff;
-  --aurora-primary: linear-gradient(140deg, #3d7bff, #2a8cf0);
-  --aurora-glass: linear-gradient(140deg, rgba(255,255,255,.66), rgba(255,255,255,.36));
-  --aurora-edge: rgba(255,255,255,.72);
-  --aurora-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 24px 60px -24px rgba(36,60,140,.22);
-  --aurora-background:
-    radial-gradient(720px 620px at 6% -12%, rgba(110,160,255,.65), transparent 70%),
-    radial-gradient(640px 540px at 92% -8%, rgba(140,225,255,.65), transparent 70%),
-    radial-gradient(720px 560px at 55% 112%, rgba(150,200,255,.55), transparent 70%),
-    radial-gradient(520px 440px at 104% 92%, rgba(255,205,185,.55), transparent 70%), #e4ebfb;
-  --muted: var(--aurora-muted);
-}
+/* S25 — Scribe UI4. Glass belongs to the shell, never to each roster cell.
+   Values come from tokens.css; this file only composes them. */
 
-html, body, #root { background: #e4ebfb; }
-body { font-family: 'Inter Variable', 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif; color: var(--aurora-ink); }
+html, body, #root { background: var(--surface-page); }
+body { font-family: var(--font-sans); color: var(--ink); }
 button, input, select, textarea { font: inherit; }
-:focus-visible { outline: 2px solid var(--aurora-blue); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
+/* -- shell ------------------------------------------------------------------- */
 .app.ant-layout {
   display: grid;
-  grid-template-columns: 204px minmax(0, 1fr);
+  grid-template-columns: 220px minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  gap: 16px;
-  padding: 18px;
-  background: var(--aurora-background);
+  gap: 14px 18px;
+  padding: 16px 14px;
   min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 48% 0, #b3ebfc 0, transparent 52%),
+    radial-gradient(ellipse at 6% 85%, #bee9ff 0, transparent 58%),
+    radial-gradient(ellipse at 98% 92%, #f5e6ec 0, transparent 46%), var(--surface-page);
 }
 .app-body.ant-layout { display: contents; }
 .app-header.ant-layout-header {
@@ -37,160 +26,157 @@ button, input, select, textarea { font: inherit; }
   padding: 0 6px; background: transparent;
 }
 .app-heading { flex: 1; min-width: 0; }
-.app-title { margin: 0; color: var(--aurora-ink); font-size: 26px; font-weight: 650; letter-spacing: -.025em; line-height: 1.3; }
-.app-subtitle { display: block; margin-top: 4px; color: var(--aurora-secondary); font-size: 13px; }
+.app-title { margin: 0; color: var(--ink); font-size: var(--fs-display); font-weight: 650; letter-spacing: -.025em; line-height: 1.3; }
+.app-subtitle { display: block; margin-top: 4px; color: var(--ink-2); font-size: var(--fs-body); }
 .header-spacer { display: none; }
-.header-user { color: var(--aurora-secondary); font-size: 12px; }
-.header-icon.ant-btn { color: var(--aurora-secondary); }
+.header-user { color: var(--ink-2); font-size: var(--fs-caption); }
+.header-icon.ant-btn { color: var(--ink-2); }
 .ward-select { max-width: 220px; }
+.app .ward-select { min-width: 160px; }
+
+/* Quick links: one quiet segmented group instead of five bordered buttons. */
+.header-quick {
+  display: flex; align-items: center; gap: 2px; flex: none;
+  padding: 3px; border: 1px solid var(--edge-glass); border-radius: 12px;
+  background: rgba(255,255,255,.6);
+}
+.app .header-quick .ant-btn {
+  height: 32px; padding-inline: 10px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--ink-2); font-size: var(--fs-body);
+}
+.app .header-quick .ant-btn:hover { background: #fff; color: var(--brand); }
+.app .header-quick .ant-btn.is-current { background: #fff; color: var(--brand); box-shadow: var(--shadow-1); }
+
 .app-sider.ant-layout-sider {
   grid-column: 1; grid-row: 1 / span 2;
-  position: sticky; top: 18px; height: calc(100vh - 36px);
-  border: 1px solid var(--aurora-edge); border-radius: 26px;
-  background: var(--aurora-glass); backdrop-filter: blur(40px) saturate(170%);
-  box-shadow: var(--aurora-shadow);
+  position: sticky; top: 16px; height: calc(100vh - 32px);
+  border: 1px solid var(--edge-glass); border-radius: var(--radius-shell);
+  background: var(--surface-glass); backdrop-filter: blur(40px) saturate(170%);
+  box-shadow: var(--shadow-glass);
 }
 .app-sider .ant-layout-sider-children { display: flex; flex-direction: column; padding: 20px 8px 16px; }
-.app-brand { display: flex; align-items: center; gap: 12px; padding: 2px 6px 30px; }
-.brand-icon { display: grid; place-items: center; flex: none; width: 42px; height: 46px; border-radius: 13px; background: var(--aurora-primary); color: white; font-size: 24px; box-shadow: inset 0 1px 0 #ffffff66, 0 8px 18px -8px #2f6bff99; }
+.app-brand { display: flex; align-items: center; gap: 12px; padding: 2px 6px 32px; }
+.brand-icon { display: grid; place-items: center; flex: none; width: 42px; height: 46px; border-radius: 13px; background: var(--brand-gradient); color: white; font-size: 24px; box-shadow: inset 0 1px 0 #ffffff66, 0 8px 18px -8px #2f6bff99; }
 .app-brand strong { display: block; font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
-.app-brand div > span { display: block; margin-top: 2px; font-size: 12px; color: var(--aurora-muted); }
+.app-brand div > span { display: block; margin-top: 2px; font-size: var(--fs-caption); color: var(--ink-3); }
 .app-sider .ant-menu { background: transparent; border-inline-end: 0 !important; }
-.app-sider .ant-menu-item { height: 46px; line-height: 46px; margin-bottom: 8px; font-size: 14px; padding-inline: 14px !important; }
+.app-sider .ant-menu-item { height: 47px; line-height: 47px; margin-bottom: 8px; font-size: var(--fs-body-lg); padding-inline: 14px !important; }
 .app-sider .ant-menu-item .anticon { font-size: 19px; }
-.app-sider .ant-menu-item-selected { box-shadow: 0 10px 24px -14px rgba(36,60,140,.5); }
-.sider-footer { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 16px 8px 0; }
+.app-sider .ant-menu-item-selected { box-shadow: 0 10px 24px -14px rgba(36,60,140,.5); font-weight: 600; }
+.sider-footer { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 16px 8px 0; border-top: 1px solid rgba(14,22,48,.06); }
 .user-avatar { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; background: linear-gradient(145deg, #ffe3d3, #ffc7a8); color: #98401a; font-size: 14px; }
-.sider-footer strong { display: block; font-size: 13px; font-weight: 500; }
-.sider-footer div > span { display: block; font-size: 12px; color: var(--aurora-muted); }
+.sider-footer strong { display: block; font-size: var(--fs-body); font-weight: 500; }
+.sider-footer div > span { display: block; font-size: var(--fs-caption); color: var(--ink-3); }
 .app-content.ant-layout-content { grid-column: 2; grid-row: 2; padding: 0; min-width: 0; }
 /* Ant Layout's has-sider flex rule sets content width:0. CSS-grid needs auto. */
 .app.ant-layout .app-content.ant-layout-content { width: auto; }
 .app .ant-btn { box-shadow: none; }
-.app .ant-btn-primary { background: var(--aurora-primary); box-shadow: 0 10px 22px -14px rgba(47,107,255,.75); }
+.app .ant-btn-primary { background: var(--brand-gradient); box-shadow: var(--shadow-brand); }
 .app .ant-btn-primary:disabled { background: rgba(14,22,48,.06); box-shadow: none; }
 .app .ant-select-selector { background: rgba(255,255,255,.85) !important; }
 
+/* -- workbench (stage 2 will refine; values unchanged here) ------------------- */
 /* Preserve actual shift colors and all warning/source markers; only the shell changes. */
-.workbench { --manual: #168f98; --weekend: #edf5ff; --holiday: #e8f4fa; }
-.period-toolbar { padding: 14px 16px; border: 1px solid var(--aurora-edge); border-radius: 20px; background: rgba(255,255,255,.62); }
+.workbench { --manual: var(--manual-tone); --weekend: #edf5ff; --holiday: #e8f4fa; }
+.period-toolbar { padding: 14px 16px; border: 1px solid var(--edge-glass); border-radius: var(--radius-panel); background: rgba(255,255,255,.62); }
 .roster-surface, .workbench > .insights {
-  min-width: 0; padding: 16px; border: 1px solid var(--aurora-edge);
-  border-radius: 26px; background: var(--aurora-glass); box-shadow: var(--aurora-shadow);
+  min-width: 0; padding: 16px; border: 1px solid var(--edge-glass);
+  border-radius: var(--radius-shell); background: var(--surface-glass); box-shadow: var(--shadow-glass);
 }
-.roster-surface { margin-bottom: 16px; }
+.roster-surface { margin-bottom: 16px; background: var(--surface-panel); }
 .roster-surface .status-line { min-height: 32px; margin-bottom: 12px; }
-.roster-surface .status-line .ant-tag { border: 0; border-radius: 8px; font-size: 12px; }
+.roster-surface .status-line .ant-tag { border: 0; border-radius: var(--radius-tag); font-size: var(--fs-caption); }
 .roster-surface .toolbar { gap: 8px 12px; margin-bottom: 14px; }
 .roster-surface .ant-segmented { padding: 3px; background: rgba(14,22,48,.06); }
 .roster-surface .ant-segmented-item-selected { box-shadow: 0 4px 10px -6px rgba(36,60,140,.5); }
-.roster-surface .grid-scroll { border-radius: 16px; border-color: #dce4f0; background: #fff; }
+.roster-surface .grid-scroll { border-color: var(--line-strong); background: #fff; }
 .roster-surface .grid-header, .roster-surface .grid-corner,
 .roster-surface .grid-total-head, .roster-surface .grid-total,
 .roster-surface .grid-footer, .roster-surface .grid-count-name,
-.roster-surface .grid-total-blank { background: #f7faff; }
-.roster-surface .grid-corner { font-size: 13px; }
-.roster-surface .grid-name .name { font-size: 13px; color: var(--aurora-ink); font-weight: 500; }
-.roster-surface .grid-name .meta { color: var(--aurora-muted); }
+.roster-surface .grid-total-blank { background: var(--surface-inset); }
+.roster-surface .grid-name .name { color: var(--ink); }
+.roster-surface .grid-name .meta { color: var(--ink-3); }
 .roster-surface .grid-cell { background: #fff; padding: 3px 4px; }
-.roster-surface .grid-cell:hover { filter: none; background: #f4f8ff; }
-.shift-pill { display: flex; align-items: center; justify-content: center; height: 26px; min-width: 0; border-radius: 7px; font-size: 12px; line-height: 1; color: var(--aurora-ink); }
-.roster-surface .grid-cell.selected { outline-color: var(--aurora-blue); z-index: 1; }
+.roster-surface .grid-cell:hover { filter: none; background: var(--surface-hover); }
+.shift-pill { display: flex; align-items: center; justify-content: center; height: 26px; min-width: 0; border-radius: var(--radius-chip); font-size: var(--fs-caption); line-height: 1; color: var(--ink); }
+.roster-surface .grid-cell.selected { outline-color: var(--brand); z-index: 1; }
 .roster-surface .grid-cell:focus-visible { outline-offset: -2px; }
-.roster-surface .legend { margin: 12px 0 0; color: var(--aurora-secondary); }
-.workbench > .insights { padding: 0 16px 16px; }
+.workbench > .insights { padding: 0 16px 16px; background: linear-gradient(115deg, #ffffffe6, #ffffff8f); }
 .workbench > .insights .ant-tabs-nav { margin-bottom: 12px; }
-.cell-editor { border-radius: 16px; border-color: #dce4f0; box-shadow: 0 12px 30px -10px rgba(36,60,140,.3); }
+.cell-editor { border-radius: var(--radius-card); border-color: var(--line-strong); box-shadow: var(--shadow-pop); }
 .shift-option { border-radius: 9px; min-height: 32px; }
 
+/* Reference composition: status strip, command row, shift key, roster and results. */
+.workbench > .status-line {
+  padding: 8px 14px; gap: 5px 12px; margin: 0 0 16px; min-height: 44px; font-size: var(--fs-body);
+  border: 1px solid var(--edge-glass); border-radius: 17px;
+  background: linear-gradient(110deg, #ffffffc9, #ffffff6b);
+}
+.version-stamp { background: #657da4; color: white; padding: 3px 12px; border-radius: 20px; }
+.status-line .ant-tag { font-size: inherit; margin: 0; border: 0; }
+.roster-surface .period-toolbar { border: 0; padding: 0; background: transparent; gap: 8px; }
+.command-spacer { flex: 1; }
+.period-toolbar .ant-btn { height: 40px; font-weight: 600; }
+.period-toolbar .ant-select { height: 40px; }
+.roster-surface .legend { margin: 12px 2px 16px; font-size: var(--fs-body); color: var(--ink); }
+.legend-item i:not(.legend-manual) { width: 17px; height: 17px; border-radius: 5px; }
+.roster-surface .grid-scroll { --roster-name-width: 192px; height: min(53vh, 555px); border-radius: 12px; }
+.roster-surface .grid-name { flex-direction: row; align-items: center; justify-content: flex-start; gap: 9px; }
+.staff-emblem { display: grid; place-items: center; flex: none; width: 29px; height: 29px; border-radius: 50%; background: #d9edff; color: #1566a8; font-weight: 650; }
+.staff-emblem[data-tone="1"] { background: #d6f5ee; color: #197774; }
+.staff-emblem[data-tone="2"] { background: #ffe7da; color: #864e3c; }
+.roster-surface .grid-name .name { font-size: 15px; font-weight: 600; }
+.roster-surface .grid-name .meta { font-size: 13px; flex: none; }
+.roster-surface .grid-day { flex-direction: row; justify-content: center; gap: 4px; min-height: 42px; font-size: 15px; font-weight: 600; }
+.roster-surface .grid-day .weekday { color: inherit; }
+.roster-surface .grid-corner { display: flex; align-items: center; padding-left: 14px; font-size: 15px; }
+.roster-surface .grid-count-row { height: 32px; }
+.roster-surface :is(.grid-count-name, .grid-count, .grid-total, .grid-total-head) { font-size: 14px; }
+.roster-surface .shift-pill { width: min(78px, 85%); margin: auto; height: 28px; font-size: 15px; font-weight: 600; }
+.roster-surface .grid-scroll + .toolbar { margin: 12px 0 0; }
+.validation-success { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 6px 4px; font-size: 14px; }
+.validation-success .anticon { color: var(--success); font-size: 24px; }
+.validation-success span:last-child, .roster-count { color: var(--ink-3); font-size: 13px; }
+.roster-count { margin-right: auto; }
+
+/* -- responsive ---------------------------------------------------------------- */
 @media (max-width: 767px) {
   .app.ant-layout { display: block; padding: 8px; }
   .app-header.ant-layout-header { min-height: 76px; padding: 4px 0 12px; flex-wrap: wrap; gap: 6px; }
-  .app-title { font-size: 20px; }
-  .app-heading { flex: 1; }
-  .app-subtitle { font-size: 12px; }
-  .ward-select { min-width: 108px; max-width: 130px; }
-  .app-content.ant-layout-content { padding: 0; }
+  .app-title { font-size: var(--fs-title); }
+  .app-subtitle { font-size: var(--fs-caption); }
+  .ward-select { max-width: 130px; }
+  .app .ward-select { min-width: 108px; }
+  .header-quick { order: 10; flex: 1 1 100%; justify-content: space-between; }
+  .app .header-quick .ant-btn { flex: 1; padding-inline: 4px; }
   .period-toolbar { padding: 12px; border-radius: 18px; }
-  .roster-surface { padding: 10px; border-radius: 20px; }
+  .roster-surface { padding: 10px; border-radius: var(--radius-panel); }
   .roster-surface .toolbar { gap: 8px; }
-  .workbench > .insights { padding-inline: 10px; border-radius: 20px; }
+  .workbench > .insights { padding-inline: 10px; border-radius: var(--radius-panel); }
+  .command-spacer { display: none; }
+  .workbench > .status-line { gap: 4px 6px; padding: 8px; }
+  .roster-surface .period-toolbar { gap: 6px; }
+  .roster-surface .grid-scroll { --roster-name-width: 124px; height: 56vh; }
+  .roster-surface .grid-name { gap: 3px; padding: 0 4px; }
+  .staff-emblem { display: none; }
+  .roster-surface .grid-name .name, .roster-surface .grid-day, .roster-surface .shift-pill { font-size: 12px; }
+  .roster-surface .grid-day { flex-direction: column; gap: 0; }
 }
-
+@media (min-width: 768px) {
+  .period-toolbar .ant-btn, .period-toolbar .ant-select { font-size: 14px; }
+  .app-header .header-user { display: none; }
+  .app-header .header-icon { color: #a6532d; background: #ffe1c8; width: 40px; height: 40px; border-radius: 50%; }
+  .app-header .ward-select { height: 38px; font-size: 14px; }
+  .workbench > .insights .ant-tabs-tab { font-size: 14px; }
+  .roster-surface :is(.grid-name .name, .shift-pill, .grid-day, .grid-corner, .grid-total-head) { font-size: 13px; }
+  .roster-surface :is(.grid-name .meta, .staff-emblem, .grid-count-name, .grid-count, .grid-total) { font-size: 12px; }
+}
+@media (min-width: 1050px) {
+  .shift-pill[data-caption]::before { content: attr(data-caption); margin-right: 4px; color: var(--ink-2); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
 @media (prefers-reduced-transparency: reduce) {
   .app-sider.ant-layout-sider { backdrop-filter: none; background: #f6f9ff; }
 }
 @media print {
   html, body, #root { background: #fff; }
-}
-
-/* Reference composition: status strip, command row, shift key, roster and results. */
-.app.ant-layout {
-  grid-template-columns: 220px minmax(0, 1fr);
-  padding: 16px 14px;
-  gap: 14px 18px;
-  background:
-    radial-gradient(ellipse at 48% 0, #b3ebfc 0, transparent 52%),
-    radial-gradient(ellipse at 6% 85%, #bee9ff 0, transparent 58%),
-    radial-gradient(ellipse at 98% 92%, #f5e6ec 0, transparent 46%), #deedff;
-}
-.app-sider .ant-menu-item { height: 47px; line-height: 47px; }
-.app-brand { padding-bottom: 32px; }
-.app .ward-select { min-width: 160px; }
-.workbench > .status-line {
-  padding: 8px 14px; gap: 5px 12px; margin: 0 0 16px; min-height: 44px; font-size: 13px;
-  border: 1px solid var(--aurora-edge); border-radius: 17px;
-  background: linear-gradient(110deg,#ffffffc9,#ffffff6b);
-}
-.version-stamp { background:#657da4; color:white; padding:3px 12px; border-radius:20px; }
-.status-line .ant-tag { font-size:inherit; margin:0; border:0; }
-.roster-surface { background:linear-gradient(125deg,#ffffffe0,#ffffff9e); }
-.roster-surface .period-toolbar { border:0; padding:0; background:transparent; gap:8px; }
-.command-spacer { flex:1; }
-.period-toolbar .ant-btn { height:40px; font-weight:600; }
-.period-toolbar .ant-select { height:40px; }
-.roster-surface .legend { margin: 12px 2px 16px; font-size:13px; color:var(--aurora-ink); }
-.legend-item i:not(.legend-manual) { width:17px; height:17px; border-radius:5px; }
-.roster-surface .grid-scroll { --roster-name-width:192px; height:min(53vh,555px); border-radius:12px; }
-.roster-surface .grid-name { flex-direction:row; align-items:center; justify-content:flex-start; gap:9px; }
-.staff-emblem { display:grid; place-items:center; flex:none; width:29px; height:29px; border-radius:50%; background:#d9edff; color:#1566a8; font-weight:650; }
-.staff-emblem[data-tone="1"] { background:#d6f5ee; color:#197774; }
-.staff-emblem[data-tone="2"] { background:#ffe7da; color:#864e3c; }
-.roster-surface .grid-name .name { font-size:15px; font-weight:600; }
-.roster-surface .grid-name .meta { font-size:13px; flex:none; }
-.roster-surface .grid-day { flex-direction:row; justify-content:center; gap:4px; min-height:42px; font-size:15px; font-weight:600; }
-.roster-surface .grid-day .weekday { color:inherit; }
-.roster-surface .grid-corner { display:flex; align-items:center; padding-left:14px; font-size:15px; }
-.roster-surface .grid-count-row {height:32px;}
-.roster-surface :is(.grid-count-name,.grid-count,.grid-total,.grid-total-head) {font-size:14px;}
-.roster-surface .shift-pill { width: min(78px, 85%); margin:auto; height:28px; font-size:15px; font-weight:600; }
-.roster-surface .grid-scroll + .toolbar { margin:12px 0 0; }
-.workbench > .insights { background:linear-gradient(115deg,#ffffffe6,#ffffff8f); }
-@media (max-width:767px) {
-  .app.ant-layout { padding:8px; }
-  .app .ward-select {min-width:108px;}
-  .command-spacer {display:none;}
-  .workbench > .status-line {gap:4px 6px; padding:8px;}
-  .roster-surface .period-toolbar { gap:6px; }
-  .roster-surface .grid-scroll { --roster-name-width:124px; height:56vh; }
-  .roster-surface .grid-name {gap:3px; padding:0 4px;}
-  .staff-emblem { display:none; }
-  .roster-surface .grid-name .name,.roster-surface .grid-day,.roster-surface .shift-pill { font-size:12px; }
-  .roster-surface .grid-day { flex-direction:column; gap:0; }
-}
-.validation-success { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:6px 4px; font-size:14px; }
-.validation-success .anticon { color:#259a4f; font-size:24px; }
-.validation-success span:last-child, .roster-count { color:var(--aurora-muted); font-size:13px; }
-.roster-count { margin-right:auto; }
-@media (min-width: 768px) {
-  .period-toolbar .ant-btn,.period-toolbar .ant-select { font-size:14px; }
-  .app-header .header-user { display:none; }
-  .app-header .header-icon { color:#a6532d; background:#ffe1c8; width:40px; height:40px; border-radius:50%; }
-  .app-header .ward-select { height:38px; font-size:14px; }
-  .workbench > .insights .ant-tabs-tab { font-size:14px; }
-  .roster-surface :is(.grid-name .name, .shift-pill, .grid-day, .grid-corner, .grid-total-head) { font-size:13px; }
-  .roster-surface :is(.grid-name .meta, .staff-emblem, .grid-count-name, .grid-count, .grid-total) { font-size:12px; }
-}
-@media (min-width: 1050px) {
-  .shift-pill[data-caption]::before { content: attr(data-caption); margin-right:4px; color:var(--aurora-secondary); font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 }

@@ -1,0 +1,65 @@
+/* Login & standalone screens (UI polish stage 1). Uses tokens.css only. */
+
+.login-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(360px, 440px);
+  align-items: center;
+  gap: clamp(32px, 6vw, 96px);
+  min-height: 100vh;
+  padding: clamp(24px, 6vw, 80px) clamp(16px, 7vw, 112px);
+  background:
+    radial-gradient(ellipse at 18% 8%, #b3ebfc 0, transparent 50%),
+    radial-gradient(ellipse at 4% 92%, #bee9ff 0, transparent 55%),
+    radial-gradient(ellipse at 96% 96%, #f5e6ec 0, transparent 45%), var(--surface-page);
+  color: var(--ink);
+}
+
+.login-brand { max-width: 560px; }
+.login-logo { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+.login-logo strong { display: block; font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.login-logo div > span { display: block; margin-top: 2px; font-size: var(--fs-caption); color: var(--ink-3); letter-spacing: .02em; }
+.login-headline {
+  margin: 0 0 16px; font-size: clamp(28px, 3.2vw, 40px); line-height: 1.25;
+  font-weight: 650; letter-spacing: -.03em; color: var(--ink);
+}
+.login-lede { margin: 0 0 32px; max-width: 460px; font-size: 15px; line-height: 1.7; color: var(--ink-2); }
+.login-highlights { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.login-highlights li {
+  display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px;
+  border: 1px solid var(--edge-glass); border-radius: var(--radius-card);
+  background: rgba(255,255,255,.55);
+}
+.login-highlight-icon {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px;
+  border-radius: var(--radius-control); background: var(--brand-soft); color: var(--brand); font-size: 18px;
+}
+.login-highlights strong { display: block; font-size: var(--fs-body-lg); font-weight: 600; }
+.login-highlights li span:not(.login-highlight-icon) { display: block; margin-top: 2px; font-size: var(--fs-body); line-height: 1.6; color: var(--ink-3); }
+
+.login-card {
+  width: 100%; padding: 32px;
+  border: 1px solid var(--edge-glass); border-radius: var(--radius-shell);
+  background: linear-gradient(140deg, rgba(255,255,255,.92), rgba(255,255,255,.78));
+  box-shadow: var(--shadow-glass);
+}
+.login-card-head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 24px; }
+.login-card-icon {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px;
+  border-radius: 12px; background: var(--brand-gradient); color: #fff; font-size: 18px;
+  box-shadow: var(--shadow-brand);
+}
+.login-card-head h2 { margin: 0 0 6px; font-size: var(--fs-title); font-weight: 650; letter-spacing: -.02em; }
+.login-card-head p { margin: 0; font-size: var(--fs-body); line-height: 1.6; color: var(--ink-3); }
+.login-card .ant-form-item-label > label { font-weight: 500; color: var(--ink-2); }
+.login-card .ant-btn-primary { margin-top: 4px; background: var(--brand-gradient); box-shadow: var(--shadow-brand); font-weight: 600; }
+.login-foot { margin: 20px 0 0; text-align: center; font-size: var(--fs-caption); color: var(--ink-4); }
+
+@media (max-width: 900px) {
+  .login-shell { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; padding: 24px 16px; }
+  .login-brand { max-width: none; }
+  .login-logo { margin-bottom: 20px; }
+  .login-headline { font-size: 26px; margin-bottom: 8px; }
+  .login-lede { margin-bottom: 0; font-size: var(--fs-body); }
+  .login-highlights { display: none; }
+  .login-card { padding: 24px 20px; border-radius: var(--radius-panel); }
+}
