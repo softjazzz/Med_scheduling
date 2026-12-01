@@ -264,7 +264,7 @@ def test_0018_claim_joint_solve_job_deduplicates_ward_ids_and_external_nights_fi
             (uuid.uuid4(), ids["t1"], ids["dept_a"], j_id, wid, pid, w_idx),
         )
 
-    # Seed published week1 in w_a1 (home, ext=false) and w_a2 (target, ext=true)
+    # Seed published week1 in w_a1 (home float-out to w_a2, ext=false) and w_a2 (mirror, ext=true)
     home_assign = [
         {
             "assignment_id": "a-home-1",
@@ -273,6 +273,7 @@ def test_0018_claim_joint_solve_job_deduplicates_ward_ids_and_external_nights_fi
             "slot": "primary",
             "shift_code": "N",
             "segments": [{"start": "22:00", "end": "08:00", "cross_day": True}],
+            "service_scope": {"level": "ward", "id": str(ids["w_a2"])},
             "is_external_support": False,
         }
     ]
@@ -284,6 +285,7 @@ def test_0018_claim_joint_solve_job_deduplicates_ward_ids_and_external_nights_fi
             "slot": "primary",
             "shift_code": "N",
             "segments": [{"start": "22:00", "end": "08:00", "cross_day": True}],
+            "service_scope": {"level": "ward", "id": str(ids["w_a2"])},
             "is_external_support": True,
             "home_ward_id": str(ids["w_a1"]),
         }

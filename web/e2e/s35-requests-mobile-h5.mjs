@@ -482,15 +482,20 @@ export async function verifyS35RequestsMobileH5(args) {
 
   await page.locator('[data-testid="mobile-manager-draft-card"]').waitFor({ timeout: 10000 });
   const mgrCard = page.locator('[data-testid="mobile-manager-draft-card"]');
-  await mgrCard.locator(".ant-select").nth(0).click();
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "S001" }).first().click();
-  await mgrCard.locator(".ant-select").nth(1).click();
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "2046-05-13" }).first().click();
-  await mgrCard.locator(".ant-select").nth(2).click();
-  await page
-    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: `（${keepShiftCode}）` })
-    .first()
-    .click();
+  await mgrCard.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const pickMgrSelect = async (idx, optionText) => {
+    const sel = mgrCard.locator(".ant-select").nth(idx);
+    await sel.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await sel.click();
+    const dropdown = page.locator(".ant-select-dropdown:visible").last();
+    await dropdown.waitFor({ timeout: 10000 });
+    const opt = dropdown.locator(".ant-select-item-option", { hasText: optionText }).first();
+    await opt.scrollIntoViewIfNeeded();
+    await opt.click();
+  };
+  await pickMgrSelect(0, "S001");
+  await pickMgrSelect(1, "2046-05-13");
+  await pickMgrSelect(2, `（${keepShiftCode}）`);
   await page.locator('[data-testid="mobile-save-draft"]').click();
   await page.getByText(/移动端草稿已保存为第 \d+ 版/).waitFor({ timeout: 10000 });
   check(true, "S35 AC-07: head_nurse edits and saves draft on #/mobile");
