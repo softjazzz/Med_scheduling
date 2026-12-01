@@ -116,8 +116,11 @@ const VirtualRow = memo(function VirtualRow({
         const isSelected = props.selected?.code === row.code && props.selected.index === index;
         const inBatch = rowBatchCols !== null && index >= rowBatchCols[0] && index <= rowBatchCols[1];
         const groupSync = groupSyncMap?.get(`${row.code}|${iso}`);
+        const day = dayLabel(iso);
         const cls = [
           "grid-cell",
+          // S40 AC-04: column tint only; no extra layers per cell.
+          props.holidays.has(iso) ? "holiday" : day.weekend ? "weekend" : "",
           marks?.length ? "violated" : "",
           props.changed.has(`${row.code}|${index}`) ? "changed" : "",
           props.diff.has(`${row.code}|${iso}`) ? "diffed" : "",
@@ -127,7 +130,7 @@ const VirtualRow = memo(function VirtualRow({
         ].join(" ");
         const ocText = hasOncall ? oncallList.map((o) => o.shift_code).join("+") : "";
         const baseName = shift?.display_name ?? (value || "未排");
-        const label = `${row.name} ${dayLabel(iso).day} ${hasOncall ? `${baseName} + ${ocText}` : baseName}`;
+        const label = `${row.name} ${day.day} ${hasOncall ? `${baseName} + ${ocText}` : baseName}`;
         return (
           <button
             key={iso}

@@ -77,6 +77,7 @@ import {
   undo,
 } from "../state/draft";
 import { errorText, useLoad } from "../useLoad";
+import { primaryCommand } from "./workbenchCommands";
 
 type Mode = "edit" | "lock" | "inspect";
 type ViewMode = "staff" | "swimlane" | "monthly";
@@ -898,6 +899,12 @@ export function Workbench() {
       workflowStatus === "pending_approval",
   );
   const publishBlockedByApproval = needsApprovalToPublish && workflowStatus !== "approved";
+  // S40 AC-03: one primary command at a time, by workflow stage. Permissions and disabled rules unchanged.
+  const approveVisible = !!(editable && canDecideApproval && workflowStatus === "pending_approval" && activeApproval);
+  const publishVisible = !!(editable && canPublishWard && draft && roster && viewed);
+  const publishDisabled =
+    !draft || !viewed || draft.dirty || viewed.published || !viewed.publishable || publishBlockedByApproval;
+  const primary = primaryCommand({ approveVisible, publishEnabled: publishVisible && !publishDisabled });
 
   return (
     <div className="workbench">
@@ -977,6 +984,7 @@ export function Workbench() {
       )}
       <section className="roster-surface" data-workflow-status={workflowStatus} aria-label="班表编辑区">
         <div className="toolbar period-toolbar">
+          <div className="command-group" role="group" aria-label="周期与版本">
           <Select
             className="period-select"
             placeholder="选择排班周期"
@@ -1005,11 +1013,13 @@ export function Workbench() {
               aria-label="班表版本"
             />
           )}
+          </div>
           <span className="command-spacer" />
           {canWrite && period && (
+          <div className="command-group" role="group" aria-label="排班生成">
             <Tooltip title={period.published_version ? "已发布的周期不能重新生成；请使用缺岗修复、换班或手动解锁" : undefined}>
               <Button
-                type="primary"
+                type={primary === "generate" ? "primary" : "default"}
                 icon={<ThunderboltOutlined />}
                 onClick={generate}
                 disabled={!!active || period.published_version !== null}
@@ -1017,8 +1027,7 @@ export function Workbench() {
                 {period.roster_version ? "重新生成" : "生成班表"}
               </Button>
             </Tooltip>
-          )}
-          {canWrite && !isNurse && period && (
+          {!isNurse && (
             <Tooltip title={period.published_version ? "已发布的周期不能发起智能排班" : undefined}>
               <Button
                 icon={<RocketOutlined />}
@@ -1030,7 +1039,7 @@ export function Workbench() {
               </Button>
             </Tooltip>
           )}
-          {canWrite && !isNurse && period && (
+          {!isNurse && (
             <Tooltip title={period.published_version ? "已发布的周期不能跨周复制；请使用缺岗修复、换班或单格解锁" : undefined}>
               <Button
                 icon={<CopyOutlined />}
@@ -1042,7 +1051,7 @@ export function Workbench() {
               </Button>
             </Tooltip>
           )}
-          {canWrite && period && period.published_version !== null && rosterReady && (
+          {period.published_version !== null && rosterReady && (
             <AbsenceWorkbench
               key={period.id}
               period={period}
@@ -1055,6 +1064,10 @@ export function Workbench() {
               onPublished={finishRepairPublication}
             />
           )}
+          </div>
+          )}
+          {(!isNurse || publishVisible) && (
+          <div className="command-group" role="group" aria-label="审批与发布">
           {!isNurse && (
             <Button icon={<AuditOutlined />} onClick={() => setApprovalPanelOpen(true)}>
               审批记录
@@ -1079,9 +1092,9 @@ export function Workbench() {
             </Button>
           )}
           {editable && canDecideApproval && workflowStatus === "pending_approval" && activeApproval && (
-            <Space wrap>
+            <>
               <Button
-                type="primary"
+                type={primary === "approve" ? "primary" : "default"}
                 icon={<CheckOutlined />}
                 loading={approvalBusy}
                 onClick={() => void approveApproval(activeApproval.id)}
@@ -1096,11 +1109,12 @@ export function Workbench() {
               >
                 驳回
               </Button>
-            </Space>
+            </>
           )}
           {editable && canPublishWard && draft && roster && viewed && (
             <Tooltip title={publishBlockedByApproval ? "需审批通过后方可发布" : undefined}>
               <Button
+                type={primary === "publish" ? "primary" : "default"}
                 icon={<SendOutlined />}
                 disabled={draft.dirty || viewed.published || !viewed.publishable || publishBlockedByApproval}
                 onClick={() =>
@@ -1117,8 +1131,10 @@ export function Workbench() {
               </Button>
             </Tooltip>
           )}
+          </div>
+          )}
           {rosterReady && roster && viewed && (
-            <Space wrap>
+            <div className="command-group command-group-quiet" role="group" aria-label="输出">
               <Button
                 icon={<DownloadOutlined />}
                 onClick={() =>
@@ -1137,7 +1153,7 @@ export function Workbench() {
               >
                 打印
               </Button>
-            </Space>
+            </div>
           )}
         </div>
 

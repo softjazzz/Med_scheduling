@@ -139,6 +139,32 @@ button, input, select, textarea { font: inherit; }
 .validation-success span:last-child, .roster-count { color: var(--ink-3); font-size: 13px; }
 .roster-count { margin-right: auto; }
 
+/* -- S40 stage 2: command groups, status semantics, column tint, overlays ------- */
+/* Groups read as units through spacing (8px inside, 20px between); no extra chrome.
+   Wrapped rows align right so the period group keeps the left edge. */
+.roster-surface .period-toolbar { justify-content: flex-end; gap: 12px 20px; }
+.command-group { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; }
+.command-group-quiet .ant-btn:not(:disabled) { color: var(--ink-2); font-weight: 500; }
+.command-group .ant-btn-primary:not(:disabled) { color: #fff; }
+
+.status-line .ant-tag { padding-inline: 10px; line-height: 24px; border-radius: var(--radius-tag); }
+/* Specificity (0,5,0) beats AntD's `.ant-tag.ant-tag-<color>:not(-disabled).ant-tag-outlined` (0,4,0). */
+.workbench > .status-line .ant-tag.ant-tag-red:not(.ant-tag-disabled) { color: var(--danger); background: var(--danger-soft); box-shadow: inset 3px 0 0 var(--danger); }
+.workbench > .status-line .ant-tag.ant-tag-green:not(.ant-tag-disabled) { color: var(--success); background: var(--success-soft); }
+.workbench > .status-line .ant-tag:is(.ant-tag-gold, .ant-tag-warning, .ant-tag-orange):not(.ant-tag-disabled) { color: var(--warning); background: var(--warning-soft); }
+.workbench > .status-line .ant-tag:is(.ant-tag-blue, .ant-tag-processing):not(.ant-tag-disabled) { color: var(--info); background: var(--info-soft); }
+.workbench > .status-line .ant-tag.ant-tag-cyan:not(.ant-tag-disabled) { color: var(--manual-tone); background: var(--manual-soft); }
+
+.roster-surface .grid-day.weekend { background: #edf5ff; }
+.roster-surface .grid-day.holiday { background: var(--danger-soft); color: var(--danger); }
+.roster-surface .grid-cell.weekend { background: #f6f9ff; }
+.roster-surface .grid-cell.holiday { background: #fff8f5; }
+.roster-surface .grid-cell.weekend:hover, .roster-surface .grid-cell.holiday:hover { background: var(--surface-hover); }
+
+.cell-editor { padding: 10px; background: var(--surface-card); }
+.cell-editor-title { color: var(--ink-3); }
+.batch-action-bar { border-color: var(--brand-line); border-radius: 14px; background: var(--brand-soft); }
+
 /* -- responsive ---------------------------------------------------------------- */
 @media (max-width: 767px) {
   .app.ant-layout { display: block; padding: 8px; }
@@ -147,15 +173,19 @@ button, input, select, textarea { font: inherit; }
   .app-subtitle { font-size: var(--fs-caption); }
   .ward-select { max-width: 130px; }
   .app .ward-select { min-width: 108px; }
-  .header-quick { order: 10; flex: 1 1 100%; justify-content: space-between; }
-  .app .header-quick .ant-btn { flex: 1; padding-inline: 4px; }
+  /* Labels swap to short forms only after React re-renders on resize; until then the group
+     must shrink and truncate rather than widen the page (S40 AC-01). */
+  .header-quick { order: 10; flex: 1 1 100%; min-width: 0; justify-content: space-between; }
+  .app .header-quick .ant-btn { flex: 1 1 0; min-width: 0; padding-inline: 4px; overflow: hidden; }
+  .app .header-quick .ant-btn > span:not(.ant-btn-icon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .period-toolbar { padding: 12px; border-radius: 18px; }
   .roster-surface { padding: 10px; border-radius: var(--radius-panel); }
   .roster-surface .toolbar { gap: 8px; }
   .workbench > .insights { padding-inline: 10px; border-radius: var(--radius-panel); }
   .command-spacer { display: none; }
   .workbench > .status-line { gap: 4px 6px; padding: 8px; }
-  .roster-surface .period-toolbar { gap: 6px; }
+  .roster-surface .period-toolbar { gap: 8px; justify-content: flex-start; }
+  .command-group { flex-wrap: wrap; gap: 6px; }
   .roster-surface .grid-scroll { --roster-name-width: 124px; height: 56vh; }
   .roster-surface .grid-name { gap: 3px; padding: 0 4px; }
   .staff-emblem { display: none; }
