@@ -958,15 +958,27 @@ def test_p0_06_external_intern_mentor_and_same_code_supporters(
     # Case 6a: 1 local formal (B01) + 1 external intern (WA:S01) -> MUST fail T02 min=2!
     rest_days = [(date(2026, 12, 8) + timedelta(days=i)).isoformat() for i in range(6)]
     base_rest = [
-        {"staff": st, "date": d, "slot": "primary", "shift_code": OFF_CODE}
+        {"staff": st, "date": d, "slot": "primary", "shift_code": OFF_CODE, "is_night": False}
         for st in ("B_INT", "B01")
         for d in rest_days
     ]
     v_intern = _run_val(
         {"B_INT": [OFF_CODE] * 7, "B01": ["A"] + [OFF_CODE] * 6},
         [
-            {"staff": "B_INT", "date": "2026-12-07", "slot": "primary", "shift_code": OFF_CODE},
-            {"staff": "B01", "date": "2026-12-07", "slot": "primary", "shift_code": "A"},
+            {
+                "staff": "B_INT",
+                "date": "2026-12-07",
+                "slot": "primary",
+                "shift_code": OFF_CODE,
+                "is_night": False,
+            },
+            {
+                "staff": "B01",
+                "date": "2026-12-07",
+                "slot": "primary",
+                "shift_code": "A",
+                "is_night": False,
+            },
             *base_rest,
             {
                 "staff": "S01",
@@ -974,6 +986,7 @@ def test_p0_06_external_intern_mentor_and_same_code_supporters(
                 "date": "2026-12-07",
                 "slot": "primary",
                 "shift_code": "A",
+                "is_night": False,
                 "source": "joint_solve",
                 "is_external_support": True,
                 "home_ward_id": str(wa),
@@ -987,8 +1000,20 @@ def test_p0_06_external_intern_mentor_and_same_code_supporters(
     v_mentor = _run_val(
         {"B_INT": ["A"] + [OFF_CODE] * 6, "B01": ["A"] + [OFF_CODE] * 6},
         [
-            {"staff": "B_INT", "date": "2026-12-07", "slot": "primary", "shift_code": "A"},
-            {"staff": "B01", "date": "2026-12-07", "slot": "primary", "shift_code": "A"},
+            {
+                "staff": "B_INT",
+                "date": "2026-12-07",
+                "slot": "primary",
+                "shift_code": "A",
+                "is_night": False,
+            },
+            {
+                "staff": "B01",
+                "date": "2026-12-07",
+                "slot": "primary",
+                "shift_code": "A",
+                "is_night": False,
+            },
             *base_rest,
             {
                 "staff": "M01",
@@ -996,6 +1021,7 @@ def test_p0_06_external_intern_mentor_and_same_code_supporters(
                 "date": "2026-12-07",
                 "slot": "primary",
                 "shift_code": "A",
+                "is_night": False,
                 "source": "joint_solve",
                 "is_external_support": True,
                 "home_ward_id": str(wa),
@@ -1009,8 +1035,20 @@ def test_p0_06_external_intern_mentor_and_same_code_supporters(
     v_dup = _run_val(
         {"B_INT": [OFF_CODE] * 7, "B01": [OFF_CODE] * 7},
         [
-            {"staff": "B_INT", "date": "2026-12-07", "slot": "primary", "shift_code": OFF_CODE},
-            {"staff": "B01", "date": "2026-12-07", "slot": "primary", "shift_code": OFF_CODE},
+            {
+                "staff": "B_INT",
+                "date": "2026-12-07",
+                "slot": "primary",
+                "shift_code": OFF_CODE,
+                "is_night": False,
+            },
+            {
+                "staff": "B01",
+                "date": "2026-12-07",
+                "slot": "primary",
+                "shift_code": OFF_CODE,
+                "is_night": False,
+            },
             *base_rest,
             {
                 "staff": "DUP",
@@ -1018,6 +1056,7 @@ def test_p0_06_external_intern_mentor_and_same_code_supporters(
                 "date": "2026-12-07",
                 "slot": "primary",
                 "shift_code": "A",
+                "is_night": False,
                 "source": "joint_solve",
                 "is_external_support": True,
                 "home_ward_id": str(wa),
@@ -1029,6 +1068,7 @@ def test_p0_06_external_intern_mentor_and_same_code_supporters(
                 "date": "2026-12-07",
                 "slot": "primary",
                 "shift_code": "A",
+                "is_night": False,
                 "source": "joint_solve",
                 "is_external_support": True,
                 "home_ward_id": str(wc),

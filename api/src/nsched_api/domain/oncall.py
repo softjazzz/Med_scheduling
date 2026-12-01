@@ -1316,9 +1316,14 @@ def _to_shanghai(dt: datetime) -> datetime:
 
 
 def _lock_staff_oncall(conn: Conn, staff_id: uuid.UUID) -> None:
+    row = conn.execute(
+        "SELECT staff_lineage_lock_key(%s) AS lock_key",
+        (staff_id,),
+    ).fetchone()
+    lock_key = row["lock_key"] if row and row["lock_key"] is not None else staff_id
     conn.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended('oncall_staff:' || %s, 0))",
-        (str(staff_id),),
+        (str(lock_key),),
     )
 
 
@@ -1688,11 +1693,13 @@ def arrive_event(
     expected_version: int | None = None,
 ) -> dict[str, Any]:
     peek = conn.execute(
-        "SELECT id, staff_id FROM oncall_event WHERE id = %s AND tenant_id = %s",
+        "SELECT id, staff_id, tier, scope_level, scope_id "
+        "FROM oncall_event WHERE id = %s AND tenant_id = %s",
         (event_id, principal.tenant_id),
     ).fetchone()
     if peek is None:
         raise ApiError(404, "ONCALL_NOT_FOUND", "未找到该听班事件")
+    _require_event_operator(principal, peek, allow_nurse=True)
 
     _lock_staff_oncall(conn, peek["staff_id"])
     row = conn.execute(
@@ -1810,11 +1817,13 @@ def handover_event(
     expected_version: int,
 ) -> dict[str, Any]:
     peek = conn.execute(
-        "SELECT id, staff_id FROM oncall_event WHERE id = %s AND tenant_id = %s",
+        "SELECT id, staff_id, tier, scope_level, scope_id "
+        "FROM oncall_event WHERE id = %s AND tenant_id = %s",
         (event_id, principal.tenant_id),
     ).fetchone()
     if peek is None:
         raise ApiError(404, "ONCALL_NOT_FOUND", "未找到该听班事件")
+    _require_event_operator(principal, peek, allow_nurse=True)
 
     _lock_staff_oncall(conn, peek["staff_id"])
     row = conn.execute(

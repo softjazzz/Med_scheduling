@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -26,7 +27,7 @@ from nsched_api.privacy_maintenance import (
 from nsched_api.settings import parse_privacy_keys
 
 SCHEMA = "nsched-upgrade-preflight/v1"
-HEAD_REVISION = "0030"
+HEAD_REVISION = "0031"
 REVISIONS = frozenset(
     {
         "0007",
@@ -52,9 +53,11 @@ REVISIONS = frozenset(
         "0027",
         "0028",
         "0029",
+        "0030",
         HEAD_REVISION,
     }
 )
+_REV_RE = re.compile(r"^(\d{4})(?:_[a-z0-9_]+)?$")
 
 
 class PreflightError(Exception):
@@ -84,6 +87,297 @@ def _has_column(conn: Conn, table: str, column: str) -> bool:
         (table, column),
     ).fetchone()
     return row is not None
+
+
+def _has_ext_delta_provenance_or_single_rate(
+    conn: Conn,
+    *,
+    tenant: uuid.UUID,
+    ward: uuid.UUID,
+    home_dept_id: uuid.UUID | None,
+    home_campuses: list[uuid.UUID],
+    has_claim_item: bool,
+    has_roster_pub: bool,
+    has_whe: bool,
+    has_std: bool,
+    row: dict[str, Any],
+) -> bool | None:
+    """Return True if an `ext_plan:*` delta has genuinely published provenance or a single
+    unambiguous Home Ward rate, False if ambiguous/insufficient, or None if key is unparseable.
+    """
+    parts = str(row["correction_key"]).split(":")
+    if len(parts) < 7 or not parts[6].startswith("v"):
+        return None
+    try:
+        host_ward_id = uuid.UUID(parts[1])
+        period_id = uuid.UUID(parts[2])
+        work_date = date.fromisoformat(parts[4])
+        pub_ver = int(parts[6][1:])
+    except ValueError:
+        return None
+
+    staff_id: uuid.UUID = row["staff_id"]
+    orig_month = str(row["orig_month"]).strip()
+    staff_row = conn.execute(
+        "SELECT code, labels FROM public.staff WHERE tenant_id = %s AND ward_id = %s AND id = %s",
+        (tenant, ward, staff_id),
+    ).fetchone()
+    staff_code: str | None = staff_row["code"] if staff_row else None
+    staff_level = "*"
+    if staff_row and staff_row.get("labels"):
+        for lbl in staff_row["labels"]:
+            up = str(lbl).strip().upper()
+            if up in ("N0", "N1", "N2", "N3", "N4"):
+                staff_level = up
+                break
+
+    has_provenance = False
+    if has_claim_item and has_whe:
+        ci_row = conn.execute(
+            """
+            SELECT 1
+              FROM public.night_allowance_claim c
+              JOIN public.night_allowance_claim_item nci
+                ON nci.tenant_id = c.tenant_id AND nci.claim_id = c.id
+              JOIN public.work_hour_entry w
+                ON w.tenant_id = nci.tenant_id AND w.id = nci.work_hour_entry_id
+             WHERE c.tenant_id = %s
+               AND c.ward_id = %s
+               AND pg_catalog.btrim(c.settlement_month) = %s
+               AND c.status = 'settled'
+               AND w.ward_id = %s
+               AND w.staff_id = %s
+               AND w.staff_ward_id = %s
+               AND w.work_date = %s
+               AND w.source_kind = 'published_plan'
+               AND w.source_entity_id = %s
+               AND nullif(coalesce(nci.shift_code, ''), '') IS NOT NULL
+             LIMIT 1
+            """,
+            (tenant, ward, orig_month, host_ward_id, staff_id, ward, work_date, str(period_id)),
+        ).fetchone()
+        if ci_row is not None:
+            has_provenance = True
+
+    if not has_provenance and _has_table(conn, "public.roster_version"):
+        rv_row = conn.execute(
+            """
+            SELECT 1
+              FROM public.roster_version rv
+             CROSS JOIN LATERAL jsonb_array_elements(coalesce(rv.assignments, '[]'::jsonb)) AS a
+             WHERE rv.tenant_id = %s
+               AND rv.ward_id = %s
+               AND rv.period_id = %s
+               AND rv.version <= %s
+               AND (
+                   (%s AND EXISTS (
+                       SELECT 1
+                         FROM public.roster_publication rp
+                        WHERE rp.tenant_id = rv.tenant_id
+                          AND rp.ward_id = rv.ward_id
+                          AND rp.period_id = rv.period_id
+                          AND rp.version = rv.version
+                   ))
+                   OR EXISTS (
+                       SELECT 1
+                         FROM public.schedule_period sp
+                        WHERE sp.tenant_id = rv.tenant_id
+                          AND sp.ward_id = rv.ward_id
+                          AND sp.id = rv.period_id
+                          AND sp.published_version = rv.version
+                   )
+                   OR EXISTS (
+                       SELECT 1
+                         FROM public.audit_event ae
+                        WHERE ae.tenant_id = rv.tenant_id
+                          AND ae.action = 'roster.publish'
+                          AND ae.target_type = 'roster_version'
+                          AND ae.target_id = (rv.period_id::text || ':' || rv.version::text)
+                   )
+               )
+               AND coalesce((a->>'is_external_support')::boolean, false) IS TRUE
+               AND (a->>'date')::date = %s
+               AND coalesce(a->>'shift_code', '') <> ''
+               AND (
+                   (a->>'staff_id') = %s
+                   OR (
+                       (a->>'home_ward_id') = %s
+                       AND %s::text IS NOT NULL
+                       AND (a->>'staff') = %s
+                   )
+               )
+               AND (
+                   coalesce((a->>'is_night')::boolean, false) IS TRUE
+                   OR EXISTS (
+                       SELECT 1
+                         FROM public.shift_type st_chk
+                        WHERE st_chk.tenant_id = %s
+                          AND st_chk.ward_id = %s
+                          AND st_chk.code = a->>'shift_code'
+                          AND (
+                              st_chk.night_allowance_eligible IS TRUE
+                              OR st_chk.is_night IS TRUE
+                          )
+                   )
+               )
+             LIMIT 1
+            """,
+            (
+                tenant,
+                host_ward_id,
+                period_id,
+                pub_ver,
+                has_roster_pub,
+                work_date,
+                str(staff_id),
+                str(ward),
+                staff_code,
+                staff_code,
+                tenant,
+                host_ward_id,
+            ),
+        ).fetchone()
+        if rv_row is not None:
+            has_provenance = True
+
+    if not has_provenance and has_whe:
+        whe_row = conn.execute(
+            """
+            SELECT 1
+              FROM public.work_hour_entry w
+             WHERE w.tenant_id = %s
+               AND w.ward_id = %s
+               AND w.staff_id = %s
+               AND w.staff_ward_id = %s
+               AND w.work_date = %s
+               AND w.source_kind = 'published_plan'
+               AND w.source_entity_id = %s
+               AND w.night_allowance_eligible IS TRUE
+               AND nullif(coalesce(w.shift_code, ''), '') IS NOT NULL
+             LIMIT 1
+            """,
+            (tenant, host_ward_id, staff_id, ward, work_date, str(period_id)),
+        ).fetchone()
+        if whe_row is not None:
+            has_provenance = True
+
+    if has_provenance:
+        return True
+
+    seen_rates: set[int] = set()
+    if has_std:
+        cand_rows = conn.execute(
+            """
+            SELECT DISTINCT code
+              FROM (
+                  SELECT st_h.code
+                    FROM public.shift_type st_h
+                   WHERE st_h.tenant_id = %s
+                     AND st_h.ward_id = %s
+                     AND st_h.archived_at IS NULL
+                     AND (st_h.night_allowance_eligible IS TRUE OR st_h.is_night IS TRUE)
+                  UNION
+                  SELECT nas.shift_code AS code
+                    FROM public.night_allowance_standard nas
+                   WHERE nas.tenant_id = %s
+                     AND nas.active IS TRUE
+                     AND nas.effective_from <= %s
+                     AND (nas.effective_to IS NULL OR %s <= nas.effective_to)
+                     AND (
+                         (%s::uuid IS NOT NULL
+                          AND nas.scope_level = 'department'
+                          AND nas.scope_id = %s)
+                         OR (nas.scope_level = 'campus' AND nas.scope_id = ANY(%s))
+                         OR (nas.scope_level = 'tenant' AND nas.scope_id = %s)
+                     )
+                     AND (nas.staff_level = %s OR nas.staff_level = '*')
+              ) c
+            """,
+            (
+                tenant,
+                ward,
+                tenant,
+                work_date,
+                work_date,
+                home_dept_id,
+                home_dept_id,
+                home_campuses,
+                tenant,
+                staff_level,
+            ),
+        ).fetchall()
+        for cand in cand_rows:
+            std_row = conn.execute(
+                """
+                SELECT nas.unit_amount_cents
+                  FROM public.night_allowance_standard nas
+                 WHERE nas.tenant_id = %s
+                   AND nas.active IS TRUE
+                   AND nas.shift_code = %s
+                   AND nas.effective_from <= %s
+                   AND (nas.effective_to IS NULL OR %s <= nas.effective_to)
+                   AND (
+                       (%s::uuid IS NOT NULL
+                        AND nas.scope_level = 'department'
+                        AND nas.scope_id = %s)
+                       OR (nas.scope_level = 'campus' AND nas.scope_id = ANY(%s))
+                       OR (nas.scope_level = 'tenant' AND nas.scope_id = %s)
+                   )
+                   AND (nas.staff_level = %s OR nas.staff_level = '*')
+                 ORDER BY
+                   CASE nas.scope_level
+                       WHEN 'department' THEN 1
+                       WHEN 'campus' THEN 2
+                       ELSE 3
+                   END ASC,
+                   nas.scope_id::text ASC,
+                   CASE WHEN nas.staff_level = %s AND %s <> '*' THEN 0 ELSE 1 END ASC,
+                   nas.effective_from DESC,
+                   nas.version DESC
+                 LIMIT 1
+                """,
+                (
+                    tenant,
+                    cand["code"],
+                    work_date,
+                    work_date,
+                    home_dept_id,
+                    home_dept_id,
+                    home_campuses,
+                    tenant,
+                    staff_level,
+                    staff_level,
+                    staff_level,
+                ),
+            ).fetchone()
+            seen_rates.add(int(std_row["unit_amount_cents"]) if std_row else 0)
+    return len(seen_rates) == 1 and 0 not in seen_rates
+
+
+def _load_home_ward_org_parents(
+    conn: Conn, tenant: uuid.UUID, ward: uuid.UUID
+) -> tuple[uuid.UUID | None, list[uuid.UUID]]:
+    ward_row = conn.execute(
+        "SELECT department_id FROM public.ward WHERE tenant_id = %s AND id = %s",
+        (tenant, ward),
+    ).fetchone()
+    home_dept_id: uuid.UUID | None = ward_row["department_id"] if ward_row else None
+    home_campuses: list[uuid.UUID] = []
+    if _has_table(conn, "public.department") and home_dept_id is not None:
+        dep_row = conn.execute(
+            "SELECT campus_id FROM public.department WHERE tenant_id = %s AND id = %s",
+            (tenant, home_dept_id),
+        ).fetchone()
+        if dep_row and dep_row["campus_id"] is not None:
+            home_campuses.append(dep_row["campus_id"])
+    if _has_table(conn, "public.ward_site"):
+        for ws_row in conn.execute(
+            "SELECT site_id FROM public.ward_site WHERE tenant_id = %s AND ward_id = %s",
+            (tenant, ward),
+        ).fetchall():
+            if ws_row["site_id"] not in home_campuses:
+                home_campuses.append(ws_row["site_id"])
+    return home_dept_id, home_campuses
 
 
 def _count_ambiguous_0027_zero_amount_ext_deltas(
@@ -122,279 +416,120 @@ def _count_ambiguous_0027_zero_amount_ext_deltas(
     has_roster_pub = _has_table(conn, "public.roster_publication")
     has_whe = _has_table(conn, "public.work_hour_entry")
     has_std = _has_table(conn, "public.night_allowance_standard")
-
-    ward_row = conn.execute(
-        "SELECT department_id FROM public.ward WHERE tenant_id = %s AND id = %s",
-        (tenant, ward),
-    ).fetchone()
-    home_dept_id: uuid.UUID | None = ward_row["department_id"] if ward_row else None
-    home_campuses: list[uuid.UUID] = []
-    if _has_table(conn, "public.department") and home_dept_id is not None:
-        dep_row = conn.execute(
-            "SELECT campus_id FROM public.department WHERE tenant_id = %s AND id = %s",
-            (tenant, home_dept_id),
-        ).fetchone()
-        if dep_row and dep_row["campus_id"] is not None:
-            home_campuses.append(dep_row["campus_id"])
-    if _has_table(conn, "public.ward_site"):
-        for ws_row in conn.execute(
-            "SELECT site_id FROM public.ward_site WHERE tenant_id = %s AND ward_id = %s",
-            (tenant, ward),
-        ).fetchall():
-            if ws_row["site_id"] not in home_campuses:
-                home_campuses.append(ws_row["site_id"])
+    home_dept_id, home_campuses = _load_home_ward_org_parents(conn, tenant, ward)
 
     ambiguous = 0
     for row in rows:
-        parts = str(row["correction_key"]).split(":")
-        if len(parts) < 7 or not parts[6].startswith("v"):
-            continue
-        try:
-            host_ward_id = uuid.UUID(parts[1])
-            period_id = uuid.UUID(parts[2])
-            work_date = date.fromisoformat(parts[4])
-            pub_ver = int(parts[6][1:])
-        except ValueError:
-            continue
+        resolved = _has_ext_delta_provenance_or_single_rate(
+            conn,
+            tenant=tenant,
+            ward=ward,
+            home_dept_id=home_dept_id,
+            home_campuses=home_campuses,
+            has_claim_item=has_claim_item,
+            has_roster_pub=has_roster_pub,
+            has_whe=has_whe,
+            has_std=has_std,
+            row=row,
+        )
+        if resolved is False:
+            ambiguous += 1
+    return ambiguous
 
-        staff_id: uuid.UUID = row["staff_id"]
-        orig_month = str(row["orig_month"]).strip()
-        staff_row = conn.execute(
-            "SELECT code, labels FROM public.staff "
-            "WHERE tenant_id = %s AND ward_id = %s AND id = %s",
-            (tenant, ward, staff_id),
-        ).fetchone()
-        staff_code: str | None = staff_row["code"] if staff_row else None
-        staff_level = "*"
-        if staff_row and staff_row.get("labels"):
-            for lbl in staff_row["labels"]:
-                up = str(lbl).strip().upper()
-                if up in ("N0", "N1", "N2", "N3", "N4"):
-                    staff_level = up
-                    break
 
-        has_provenance = False
-        if has_claim_item and has_whe:
-            ci_row = conn.execute(
-                """
-                SELECT 1
-                  FROM public.night_allowance_claim c
-                  JOIN public.night_allowance_claim_item nci
-                    ON nci.tenant_id = c.tenant_id AND nci.claim_id = c.id
-                  JOIN public.work_hour_entry w
-                    ON w.tenant_id = nci.tenant_id AND w.id = nci.work_hour_entry_id
-                 WHERE c.tenant_id = %s
-                   AND c.ward_id = %s
-                   AND pg_catalog.btrim(c.settlement_month) = %s
-                   AND c.status = 'settled'
-                   AND w.ward_id = %s
-                   AND w.staff_id = %s
-                   AND w.staff_ward_id = %s
-                   AND w.work_date = %s
-                   AND w.source_kind = 'published_plan'
-                   AND w.source_entity_id = %s
-                   AND nullif(coalesce(nci.shift_code, ''), '') IS NOT NULL
-                 LIMIT 1
-                """,
-                (tenant, ward, orig_month, host_ward_id, staff_id, ward, work_date, str(period_id)),
-            ).fetchone()
-            if ci_row is not None:
-                has_provenance = True
+def _count_ambiguous_settled_0029_ext_deltas(conn: Conn, tenant: uuid.UUID, ward: uuid.UUID) -> int:
+    """Count already-settled/immutable `0027`/`0029` `ext_plan:*` deltas whose non-zero amount
+    cannot be verified from genuinely published provenance on a multi-rate Home Ward (R7-B Item 7).
+    """
+    if not _has_table(conn, "public.settlement_delta_record"):
+        return 0
+    rows = conn.execute(
+        """
+        SELECT d.id,
+               d.staff_id,
+               d.correction_key,
+               d.status,
+               d.target_claim_id,
+               pg_catalog.btrim(d.original_month) AS orig_month,
+               pg_catalog.btrim(d.target_month) AS tgt_month
+          FROM public.settlement_delta_record d
+         WHERE d.tenant_id = %s
+           AND d.ward_id = %s
+           AND d.correction_key LIKE 'ext_plan:%%'
+           AND d.original_record_kind = 'work_hour_entry'
+           AND d.delta_night_count <> 0
+           AND d.delta_amount_cents <> 0
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM public.settlement_delta_record comp
+                WHERE comp.tenant_id = d.tenant_id
+                  AND comp.ward_id = d.ward_id
+                  AND comp.correction_key IN (
+                      'ext_plan_0027_comp:' || d.id::text,
+                      'ext_plan_0030_adj:' || d.id::text,
+                      'ext_plan_0031_adj:' || d.id::text
+                  )
+           )
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM public.audit_event ae
+                WHERE ae.tenant_id = d.tenant_id
+                  AND ae.action = 'settlement_delta_record.reconcile_0029_pricing'
+                  AND ae.target_type = 'settlement_delta_record'
+                  AND ae.target_id = d.id::text
+           )
+        """,
+        (tenant, ward),
+    ).fetchall()
+    if not rows:
+        return 0
 
-        if not has_provenance and _has_table(conn, "public.roster_version"):
-            rv_row = conn.execute(
-                """
-                SELECT 1
-                  FROM public.roster_version rv
-                 CROSS JOIN LATERAL jsonb_array_elements(coalesce(rv.assignments, '[]'::jsonb)) AS a
-                 WHERE rv.tenant_id = %s
-                   AND rv.ward_id = %s
-                   AND rv.period_id = %s
-                   AND rv.version <= %s
-                   AND (
-                       (%s AND EXISTS (
-                           SELECT 1
-                             FROM public.roster_publication rp
-                            WHERE rp.tenant_id = rv.tenant_id
-                              AND rp.ward_id = rv.ward_id
-                              AND rp.period_id = rv.period_id
-                              AND rp.version = rv.version
-                       ))
-                       OR EXISTS (
-                           SELECT 1
-                             FROM public.schedule_period sp
-                            WHERE sp.tenant_id = rv.tenant_id
-                              AND sp.ward_id = rv.ward_id
-                              AND sp.id = rv.period_id
-                              AND sp.published_version = rv.version
-                       )
-                       OR EXISTS (
-                           SELECT 1
-                             FROM public.audit_event ae
-                            WHERE ae.tenant_id = rv.tenant_id
-                              AND ae.action = 'roster.publish'
-                              AND ae.target_type = 'roster_version'
-                              AND ae.target_id = (rv.period_id::text || ':' || rv.version::text)
-                       )
-                   )
-                   AND coalesce((a->>'is_external_support')::boolean, false) IS TRUE
-                   AND (a->>'date')::date = %s
-                   AND coalesce(a->>'shift_code', '') <> ''
-                   AND (
-                       (a->>'staff_id') = %s
-                       OR (
-                           (a->>'home_ward_id') = %s
-                           AND %s::text IS NOT NULL
-                           AND (a->>'staff') = %s
-                       )
-                   )
-                   AND (
-                       coalesce((a->>'is_night')::boolean, false) IS TRUE
-                       OR EXISTS (
-                           SELECT 1
-                             FROM public.shift_type st_chk
-                            WHERE st_chk.tenant_id = %s
-                              AND st_chk.ward_id = %s
-                              AND st_chk.code = a->>'shift_code'
-                              AND (
-                                  st_chk.night_allowance_eligible IS TRUE
-                                  OR st_chk.is_night IS TRUE
-                              )
-                       )
-                   )
-                 LIMIT 1
-                """,
-                (
-                    tenant,
-                    host_ward_id,
-                    period_id,
-                    pub_ver,
-                    has_roster_pub,
-                    work_date,
-                    str(staff_id),
-                    str(ward),
-                    staff_code,
-                    staff_code,
-                    tenant,
-                    host_ward_id,
-                ),
-            ).fetchone()
-            if rv_row is not None:
-                has_provenance = True
+    has_claim = _has_table(conn, "public.night_allowance_claim")
+    has_claim_item = _has_table(conn, "public.night_allowance_claim_item")
+    has_roster_pub = _has_table(conn, "public.roster_publication")
+    has_whe = _has_table(conn, "public.work_hour_entry")
+    has_std = _has_table(conn, "public.night_allowance_standard")
+    home_dept_id, home_campuses = _load_home_ward_org_parents(conn, tenant, ward)
 
-        if not has_provenance and has_whe:
-            whe_row = conn.execute(
-                """
-                SELECT 1
-                  FROM public.work_hour_entry w
-                 WHERE w.tenant_id = %s
-                   AND w.ward_id = %s
-                   AND w.staff_id = %s
-                   AND w.staff_ward_id = %s
-                   AND w.work_date = %s
-                   AND w.source_kind = 'published_plan'
-                   AND w.source_entity_id = %s
-                   AND w.night_allowance_eligible IS TRUE
-                   AND nullif(coalesce(w.shift_code, ''), '') IS NOT NULL
-                 LIMIT 1
-                """,
-                (tenant, host_ward_id, staff_id, ward, work_date, str(period_id)),
-            ).fetchone()
-            if whe_row is not None:
-                has_provenance = True
-
-        if has_provenance:
-            continue
-
-        # No published provenance -> check whether Home Ward has strictly 1 unambiguous rate
-        seen_rates: set[int] = set()
-        if has_std:
-            cand_rows = conn.execute(
-                """
-                SELECT DISTINCT code
-                  FROM (
-                      SELECT st_h.code
-                        FROM public.shift_type st_h
-                       WHERE st_h.tenant_id = %s
-                         AND st_h.ward_id = %s
-                         AND st_h.archived_at IS NULL
-                         AND (st_h.night_allowance_eligible IS TRUE OR st_h.is_night IS TRUE)
-                      UNION
-                      SELECT nas.shift_code AS code
-                        FROM public.night_allowance_standard nas
-                       WHERE nas.tenant_id = %s
-                         AND nas.active IS TRUE
-                         AND nas.effective_from <= %s
-                         AND (nas.effective_to IS NULL OR %s <= nas.effective_to)
-                         AND (
-                             (%s::uuid IS NOT NULL
-                              AND nas.scope_level = 'department'
-                              AND nas.scope_id = %s)
-                             OR (nas.scope_level = 'campus' AND nas.scope_id = ANY(%s))
-                             OR (nas.scope_level = 'tenant' AND nas.scope_id = %s)
-                         )
-                         AND (nas.staff_level = %s OR nas.staff_level = '*')
-                  ) c
-                """,
-                (
-                    tenant,
-                    ward,
-                    tenant,
-                    work_date,
-                    work_date,
-                    home_dept_id,
-                    home_dept_id,
-                    home_campuses,
-                    tenant,
-                    staff_level,
-                ),
-            ).fetchall()
-            for cand in cand_rows:
-                std_row = conn.execute(
-                    """
-                    SELECT nas.unit_amount_cents
-                      FROM public.night_allowance_standard nas
-                     WHERE nas.tenant_id = %s
-                       AND nas.active IS TRUE
-                       AND nas.shift_code = %s
-                       AND nas.effective_from <= %s
-                       AND (nas.effective_to IS NULL OR %s <= nas.effective_to)
-                       AND (
-                           (%s::uuid IS NOT NULL
-                            AND nas.scope_level = 'department'
-                            AND nas.scope_id = %s)
-                           OR (nas.scope_level = 'campus' AND nas.scope_id = ANY(%s))
-                           OR (nas.scope_level = 'tenant' AND nas.scope_id = %s)
-                       )
-                       AND (nas.staff_level = %s OR nas.staff_level = '*')
-                     ORDER BY
-                       CASE nas.scope_level
-                           WHEN 'department' THEN 1
-                           WHEN 'campus' THEN 2
-                           ELSE 3
-                       END ASC,
-                       nas.scope_id::text ASC,
-                       CASE WHEN nas.staff_level = %s AND %s <> '*' THEN 0 ELSE 1 END ASC,
-                       nas.effective_from DESC,
-                       nas.version DESC
-                     LIMIT 1
-                    """,
-                    (
-                        tenant,
-                        cand["code"],
-                        work_date,
-                        work_date,
-                        home_dept_id,
-                        home_dept_id,
-                        home_campuses,
-                        tenant,
-                        staff_level,
-                        staff_level,
-                        staff_level,
-                    ),
+    ambiguous = 0
+    for row in rows:
+        orig_claim_status: str | None = None
+        target_settled = False
+        if has_claim:
+            if row["target_claim_id"] is not None:
+                c_row = conn.execute(
+                    "SELECT status FROM public.night_allowance_claim "
+                    "WHERE tenant_id = %s AND id = %s",
+                    (tenant, row["target_claim_id"]),
                 ).fetchone()
-                seen_rates.add(int(std_row["unit_amount_cents"]) if std_row else 0)
-        if len(seen_rates) != 1 or 0 in seen_rates:
+                orig_claim_status = str(c_row["status"]) if c_row else None
+            s_row = conn.execute(
+                "SELECT 1 FROM public.night_allowance_claim "
+                "WHERE tenant_id = %s AND ward_id = %s AND settlement_month = %s "
+                "AND status = 'settled' LIMIT 1",
+                (tenant, ward, row["tgt_month"]),
+            ).fetchone()
+            target_settled = s_row is not None
+        d_mutable = not target_settled and (
+            row["status"] == "pending"
+            or (row["status"] == "included_in_claim" and orig_claim_status in ("draft", "rejected"))
+        )
+        if d_mutable:
+            continue
+
+        resolved = _has_ext_delta_provenance_or_single_rate(
+            conn,
+            tenant=tenant,
+            ward=ward,
+            home_dept_id=home_dept_id,
+            home_campuses=home_campuses,
+            has_claim_item=has_claim_item,
+            has_roster_pub=has_roster_pub,
+            has_whe=has_whe,
+            has_std=has_std,
+            row=row,
+        )
+        if resolved is False:
             ambiguous += 1
     return ambiguous
 
@@ -707,12 +842,13 @@ def find_ambiguous_manual_actual_attendance(
 
 def _check_reconciliation_audits(
     conn: Conn, tenant: uuid.UUID, ward: uuid.UUID
-) -> tuple[dict[str, int], list[str]]:
-    """Read-only reconciliation audit checks across 0007..HEAD for admin review (R5-B/R6-B).
+) -> tuple[dict[str, int], list[str], list[dict[str, Any]]]:
+    """Read-only reconciliation audit checks across 0007..HEAD for admin review (R5-B/R6-B/R7-B).
 
-    Never returns PII or entity IDs — only fixed counts and reconciliation warning codes.
+    Never returns PII or entity IDs — only fixed counts, warning codes, and role/remediation steps.
     """
     uncorroborated_dept_delegations = 0
+    ambiguous_null_granted_by_dept_org_assignments = 0
     if _has_table(conn, "public.user_org_scope") and _has_table(conn, "public.department"):
         has_grant_kind = _has_column(conn, "user_org_scope", "grant_kind")
         if has_grant_kind:
@@ -732,7 +868,6 @@ def _check_reconciliation_audits(
                        OR (s.granted_by IS NOT NULL AND s.allow_cross_ward_copy IS TRUE)
                        OR (
                            s.grant_kind = 'org_assignment'
-                           AND s.granted_by IS NOT NULL
                            AND s.allow_cross_ward_copy IS FALSE
                            AND substring(s.id::text FROM 15 FOR 1) = '4'
                            AND EXISTS (
@@ -745,7 +880,7 @@ def _check_reconciliation_audits(
                                   AND sd.grant_kind = 'specialist_delegation'
                                   AND (
                                       (
-                                          sd.granted_by = s.granted_by
+                                          sd.granted_by IS NOT DISTINCT FROM s.granted_by
                                           AND sd.granted_at = s.granted_at
                                       )
                                       OR (
@@ -834,6 +969,118 @@ def _check_reconciliation_audits(
                                     ) AS sc
                                    WHERE sc->>'scope_level' = 'department'
                                      AND sc->>'scope_id' = s.scope_id::text
+                              )
+                          )
+                   )
+                """,
+                (tenant,),
+            )
+            ambiguous_null_granted_by_dept_org_assignments = _count(
+                conn,
+                """
+                SELECT count(*) AS n
+                  FROM public.user_org_scope oa
+                  JOIN public.app_user u
+                    ON u.id = oa.user_id AND u.tenant_id = oa.tenant_id
+                 WHERE oa.tenant_id = %s
+                   AND u.role = 'dept_head_nurse'
+                   AND oa.scope_level = 'department'
+                   AND oa.grant_kind = 'org_assignment'
+                   AND oa.granted_by IS NULL
+                   AND oa.allow_cross_ward_copy IS FALSE
+                   AND oa.revoked_at IS NULL
+                   AND substring(oa.id::text FROM 15 FOR 1) = '4'
+                   AND EXISTS (
+                       SELECT 1
+                         FROM public.user_org_scope sd
+                        WHERE sd.tenant_id = oa.tenant_id
+                          AND sd.user_id = oa.user_id
+                          AND sd.scope_level = 'department'
+                          AND sd.scope_id = oa.scope_id
+                          AND sd.grant_kind = 'specialist_delegation'
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM public.user_org_scope sd
+                        WHERE sd.tenant_id = oa.tenant_id
+                          AND sd.user_id = oa.user_id
+                          AND sd.scope_level = 'department'
+                          AND sd.scope_id = oa.scope_id
+                          AND sd.grant_kind = 'specialist_delegation'
+                          AND (
+                              (sd.granted_by IS NULL AND sd.granted_at = oa.granted_at)
+                              OR (
+                                  sd.granted_at > oa.granted_at
+                                  AND EXISTS (
+                                      SELECT 1
+                                        FROM public.audit_event ae
+                                       WHERE ae.tenant_id = oa.tenant_id
+                                         AND ae.action = 'specialist.grant'
+                                         AND (
+                                             (
+                                                 ae.target_type = 'user'
+                                                 AND ae.target_id = oa.user_id::text
+                                                 AND coalesce(
+                                                     ae.detail->'grant_ids', '[]'::jsonb
+                                                 ) ? sd.id::text
+                                             )
+                                             OR ae.target_id = sd.id::text
+                                         )
+                                  )
+                              )
+                          )
+                   )
+                   AND NOT (
+                       u.staff_id IS NOT NULL
+                       AND EXISTS (
+                           SELECT 1
+                             FROM public.staff st
+                             JOIN public.ward w
+                               ON w.id = st.ward_id AND w.tenant_id = st.tenant_id
+                            WHERE st.id = u.staff_id
+                              AND st.tenant_id = u.tenant_id
+                              AND w.department_id = oa.scope_id
+                       )
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM public.user_ward uw
+                         JOIN public.ward w
+                           ON w.id = uw.ward_id AND w.tenant_id = uw.tenant_id
+                        WHERE uw.user_id = u.id
+                          AND uw.tenant_id = u.tenant_id
+                          AND w.department_id = oa.scope_id
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM public.audit_event ae
+                        WHERE ae.tenant_id = oa.tenant_id
+                          AND ae.action IN (
+                              'org_assignment.grant',
+                              'user_org_scope.grant',
+                              'org_scope.grant',
+                              'org.scope.grant'
+                          )
+                          AND coalesce(ae.detail->>'grant_kind', 'org_assignment')
+                              = 'org_assignment'
+                          AND (
+                              (ae.target_type = 'user' AND ae.target_id = oa.user_id::text)
+                              OR (ae.detail->>'user_id') = oa.user_id::text
+                          )
+                          AND (
+                              (ae.detail->>'scope_level' = 'department'
+                               AND ae.detail->>'scope_id' = oa.scope_id::text)
+                              OR EXISTS (
+                                  SELECT 1
+                                    FROM jsonb_array_elements(
+                                        CASE
+                                            WHEN jsonb_typeof(ae.detail->'scopes') = 'array'
+                                            THEN ae.detail->'scopes'
+                                            ELSE '[]'::jsonb
+                                        END
+                                    ) AS sc
+                                   WHERE sc->>'scope_level' = 'department'
+                                     AND sc->>'scope_id' = oa.scope_id::text
                               )
                           )
                    )
@@ -951,26 +1198,244 @@ def _check_reconciliation_audits(
     ambiguous_0027_zero_amount_ext_deltas = _count_ambiguous_0027_zero_amount_ext_deltas(
         conn, tenant, ward
     )
+    ambiguous_settled_0029_ext_deltas = _count_ambiguous_settled_0029_ext_deltas(conn, tenant, ward)
     ambiguous_manual_actual_attendance = len(
         find_ambiguous_manual_actual_attendance(conn, tenant, ward)
     )
 
     counts = {
         "uncorroborated_dept_delegations": uncorroborated_dept_delegations,
+        "ambiguous_null_granted_by_dept_org_assignments": (
+            ambiguous_null_granted_by_dept_org_assignments
+        ),
         "legacy_0027_zero_amount_ext_deltas": legacy_0027_zero_amount_ext_deltas,
         "ambiguous_0027_zero_amount_ext_deltas": ambiguous_0027_zero_amount_ext_deltas,
+        "ambiguous_settled_0029_ext_deltas": ambiguous_settled_0029_ext_deltas,
         "ambiguous_manual_actual_attendance": ambiguous_manual_actual_attendance,
     }
     warnings: list[str] = []
+    actions: list[dict[str, Any]] = []
     if uncorroborated_dept_delegations > 0:
         warnings.append("RECONCILE_UNCORROBORATED_DEPT_DELEGATIONS")
+        actions.append(
+            {
+                "code": "RECONCILE_UNCORROBORATED_DEPT_DELEGATIONS",
+                "count": uncorroborated_dept_delegations,
+                "blocked_operation": "upgrade_to_0031 / dept_pregnancy_privacy_isolation",
+                "reconciler_role": "nursing_dept（护理部系统管理员）",
+                "remediation": (
+                    "核实涉事科护士长在该大科是否存在正式本岗任职；若仅属临时委派，"
+                    "升级至 0031 自动清理或由护理部撤销多余授权后重跑 upgrade_preflight。"
+                ),
+            }
+        )
+    if ambiguous_null_granted_by_dept_org_assignments > 0:
+        warnings.append("RECONCILE_AMBIGUOUS_NULL_GRANTED_BY_DEPT_ORG_ASSIGNMENTS")
+        actions.append(
+            {
+                "code": "RECONCILE_AMBIGUOUS_NULL_GRANTED_BY_DEPT_ORG_ASSIGNMENTS",
+                "count": ambiguous_null_granted_by_dept_org_assignments,
+                "blocked_operation": (
+                    "auto_cleanup_null_granted_by_org_assignment / dept_pregnancy_privacy_signoff"
+                ),
+                "reconciler_role": "nursing_dept（护理部系统管理员）",
+                "remediation": (
+                    "存在 granted_by 为空且为 UUIDv4、但与同大科 specialist_delegation "
+                    "缺少匹配时间戳或 specialist.grant 审计关联的科护士长 org_assignment 行，"
+                    "迁移 0031 未自动删除。请护理部人工核实：若属正式本岗任命则补录 "
+                    "org_assignment.grant 审计事件或绑定归属病区/人员档案；若属历史委派遗留副本"
+                    "则撤销该 org_assignment 行后重跑 upgrade_preflight。"
+                ),
+            }
+        )
     if legacy_0027_zero_amount_ext_deltas > 0:
         warnings.append("RECONCILE_0027_ZERO_AMOUNT_EXT_DELTAS")
     if ambiguous_0027_zero_amount_ext_deltas > 0:
         warnings.append("RECONCILE_0027_ZERO_AMOUNT_EXT_DELTAS_AMBIGUOUS")
+        actions.append(
+            {
+                "code": "RECONCILE_0027_ZERO_AMOUNT_EXT_DELTAS_AMBIGUOUS",
+                "count": ambiguous_0027_zero_amount_ext_deltas,
+                "blocked_operation": "upgrade_to_0031 / night_allowance_claim_settlement",
+                "reconciler_role": "nursing_dept（护理部 / 财务核算管理员）",
+                "remediation": (
+                    "核对归属病区历史夜班费标准与已发布班次后登记手工调整差额并重跑 "
+                    "upgrade_preflight。"
+                ),
+            }
+        )
+    if ambiguous_settled_0029_ext_deltas > 0:
+        warnings.append("RECONCILE_0029_SETTLED_EXT_DELTAS_AMBIGUOUS")
+        actions.append(
+            {
+                "code": "RECONCILE_0029_SETTLED_EXT_DELTAS_AMBIGUOUS",
+                "count": ambiguous_settled_0029_ext_deltas,
+                "blocked_operation": "upgrade_to_0031 / night_allowance_claim_settlement",
+                "reconciler_role": "nursing_dept（护理部 / 财务核算管理员）",
+                "remediation": (
+                    "核对归属病区历史夜班费标准与已发布班次后登记手工调整差额"
+                    "（并写入 settlement_delta_record.reconcile_0029_pricing 审计记录）"
+                    "并重跑 upgrade_preflight。"
+                ),
+            }
+        )
     if ambiguous_manual_actual_attendance > 0:
         warnings.append("RECONCILE_AMBIGUOUS_MANUAL_ACTUAL_ATTENDANCE")
-    return counts, warnings
+    return counts, warnings, actions
+
+
+def normalize_revision(raw: str) -> str | None:
+    """Normalize either a short revision ID ('0029') or slug ('0029_codex_audit_r5_final_closure')
+    into its canonical 4-digit revision ID if known, else None.
+    """
+    match = _REV_RE.match(raw.strip())
+    if not match:
+        return None
+    rev = match.group(1)
+    return rev if rev in REVISIONS else None
+
+
+def check_downgrade_preflight(conn: Conn, target_revision: str) -> dict[str, Any]:
+    """Read-only supported downgrade preflight gate covering both 0031->0030 and 0030->0029.
+
+    Historical migration 0030 is immutable and cannot carry a retrospective SQL guard for
+    `ext_plan_0030_adj:%` rows; operators MUST run this gate before downgrading across 0030->0029
+    or 0031->0030.
+    """
+    revisions = conn.execute("SELECT version_num FROM alembic_version").fetchall()
+    current = revisions[0]["version_num"] if len(revisions) == 1 else None
+    current_known = current in REVISIONS
+    target = normalize_revision(target_revision)
+
+    blockers: list[str] = []
+    counts: dict[str, int] = {}
+    actions: list[dict[str, Any]] = []
+
+    if not current_known:
+        blockers.append("PREFLIGHT_SCHEMA_UNSUPPORTED")
+    if target is None:
+        blockers.append("DOWNGRADE_TARGET_UNSUPPORTED")
+    if current_known and target is not None:
+        assert current is not None
+        cur_num = int(current)
+        tgt_num = int(target)
+        if tgt_num >= cur_num:
+            blockers.append("DOWNGRADE_TARGET_NOT_OLDER")
+        else:
+            has_delta = _has_table(conn, "public.settlement_delta_record")
+            has_billed = _has_table(conn, "public.external_support_billed_state")
+
+            # Crossing 0031 -> 0030
+            if cur_num >= 31 and tgt_num < 31:
+                adj_31 = (
+                    _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.settlement_delta_record "
+                        "WHERE correction_key LIKE 'ext_plan_0031_adj:%%'",
+                    )
+                    if has_delta
+                    else 0
+                )
+                zero_delta_31 = (
+                    _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.external_support_billed_state "
+                        "WHERE had_zero_delta_transition IS TRUE",
+                    )
+                    if has_billed
+                    else 0
+                )
+                counts["ext_plan_0031_adj_rows"] = adj_31
+                counts["zero_delta_transition_rows"] = zero_delta_31
+                if adj_31 > 0:
+                    blockers.append("DOWNGRADE_0031_EXT_PLAN_ADJ_EXISTS")
+                    actions.append(
+                        {
+                            "code": "DOWNGRADE_0031_EXT_PLAN_ADJ_EXISTS",
+                            "count": adj_31,
+                            "blocked_operation": "alembic_downgrade_0031_to_0030",
+                            "reconciler_role": "nursing_dept（护理部 / 财务核算与数据库管理员）",
+                            "remediation": (
+                                "库中已存在 0031 补偿差额行（ext_plan_0031_adj:*），"
+                                "降级至 0030 将导致后续重发漏算已补偿金额，禁止降级；"
+                                "请保持 0031 或从升级前备份恢复。"
+                            ),
+                        }
+                    )
+                if zero_delta_31 > 0:
+                    blockers.append("DOWNGRADE_0031_ZERO_DELTA_TRANSITION_EXISTS")
+                    actions.append(
+                        {
+                            "code": "DOWNGRADE_0031_ZERO_DELTA_TRANSITION_EXISTS",
+                            "count": zero_delta_31,
+                            "blocked_operation": "alembic_downgrade_0031_to_0030",
+                            "reconciler_role": "nursing_dept（护理部 / 财务核算与数据库管理员）",
+                            "remediation": (
+                                "库中存在经 0031 记录的同价零差额换班状态"
+                                "（external_support_billed_state."
+                                "had_zero_delta_transition=true），"
+                                "0030 无法还原该有效计价班次，禁止降级；"
+                                "请保持 0031 或从升级前备份恢复。"
+                            ),
+                        }
+                    )
+
+            # Crossing 0030 -> 0029 (protects immutable historical migration 0030!)
+            if cur_num >= 30 and tgt_num < 30:
+                adj_30 = (
+                    _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.settlement_delta_record "
+                        "WHERE correction_key LIKE 'ext_plan_0030_adj:%%'",
+                    )
+                    if has_delta
+                    else 0
+                )
+                counts["ext_plan_0030_adj_rows"] = adj_30
+                if adj_30 > 0:
+                    blockers.append("DOWNGRADE_0030_EXT_PLAN_ADJ_EXISTS")
+                    actions.append(
+                        {
+                            "code": "DOWNGRADE_0030_EXT_PLAN_ADJ_EXISTS",
+                            "count": adj_30,
+                            "blocked_operation": "alembic_downgrade_0030_to_0029",
+                            "reconciler_role": "nursing_dept（护理部 / 财务核算与数据库管理员）",
+                            "remediation": (
+                                "库中已存在 0030 纠偏差额行（ext_plan_0030_adj:*）；"
+                                "因历史迁移 0030 不可原地修改、不内置 SQL 守卫，由本降级预检阻断"
+                                "向 0029 的有损降级。请保持 >=0030 或从升级前备份恢复。"
+                            ),
+                        }
+                    )
+
+            # Crossing 0029 -> 0028
+            if cur_num >= 29 and tgt_num < 29:
+                comp_29 = (
+                    _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.settlement_delta_record "
+                        "WHERE original_record_kind = 'settlement_delta_record'",
+                    )
+                    if has_delta
+                    else 0
+                )
+                counts["settlement_delta_comp_rows"] = comp_29
+                if comp_29 > 0:
+                    blockers.append("DOWNGRADE_0029_COMP_DELTA_EXISTS")
+
+    can_downgrade = not blockers
+    return {
+        "schema": SCHEMA,
+        "phase": "check-downgrade",
+        "status": "ready" if can_downgrade else "blocked",
+        "can_downgrade": can_downgrade,
+        "current_revision": current if current_known else "unrecognized",
+        "target_revision": target if target is not None else "unrecognized",
+        "checked_at": datetime.now(UTC).isoformat(),
+        "counts": counts,
+        "blockers": blockers,
+        "remediation_actions": actions,
+    }
 
 
 def _check_previews(conn: Conn, tenant: uuid.UUID, ward: uuid.UUID) -> tuple[dict[str, int], int]:
@@ -1000,13 +1465,54 @@ def _check_previews(conn: Conn, tenant: uuid.UUID, ward: uuid.UUID) -> tuple[dic
 
 def main(argv: list[str] | None = None) -> int:
     parser = SafeParser(description=__doc__)
-    parser.add_argument("phase", choices=("before-upgrade", "before-resume"))
-    parser.add_argument("--tenant", required=True, type=uuid.UUID)
-    parser.add_argument("--ward", required=True, type=uuid.UUID)
-    parser.add_argument("--confirm-stopped", required=True, action="store_true")
-    parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("phase", nargs="?", choices=("before-upgrade", "before-resume"))
+    parser.add_argument("--tenant", type=uuid.UUID)
+    parser.add_argument("--ward", type=uuid.UUID)
+    parser.add_argument("--confirm-stopped", action="store_true")
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--check-downgrade", default=None)
     try:
         args = parser.parse_args(argv)
+        if args.check_downgrade is not None:
+            if args.phase is not None:
+                raise PreflightError("PREFLIGHT_ARGUMENTS_REQUIRED")
+            if args.report is not None and args.report.exists():
+                raise PreflightError("PREFLIGHT_REPORT_EXISTS")
+            dsn = target_dsn()
+            with (
+                connect_dicts(
+                    make_conninfo(
+                        dsn, connect_timeout=5, application_name="nsched-upgrade-preflight"
+                    )
+                ) as conn,
+                conn.transaction(),
+            ):
+                conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                conn.execute("SET LOCAL statement_timeout = '5s'")
+                dg_report = check_downgrade_preflight(conn, args.check_downgrade)
+            if args.report is not None:
+                with args.report.open("x", encoding="utf-8") as output:
+                    json.dump(dg_report, output, ensure_ascii=False, indent=2)
+                    output.write("\n")
+            print(
+                json.dumps(
+                    {
+                        "status": dg_report["status"],
+                        "can_downgrade": dg_report["can_downgrade"],
+                        "blockers": dg_report["blockers"],
+                    }
+                )
+            )
+            return 0 if dg_report["can_downgrade"] else 2
+
+        if (
+            args.phase is None
+            or args.tenant is None
+            or args.ward is None
+            or not args.confirm_stopped
+            or args.report is None
+        ):
+            raise PreflightError("PREFLIGHT_ARGUMENTS_REQUIRED")
         # Earlier evidence is never replaced; the final exclusive create still guards races.
         if args.report.exists():
             raise PreflightError("PREFLIGHT_REPORT_EXISTS")
@@ -1033,7 +1539,7 @@ def main(argv: list[str] | None = None) -> int:
             other_clients = _count(
                 conn,
                 "SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() "
-                "AND pid<>pg_backend_pid()",
+                "AND usename IS NOT NULL AND pid<>pg_backend_pid()",
             )
             if other_clients:
                 blockers.append("PREFLIGHT_CONNECTIONS_ACTIVE")
@@ -1078,8 +1584,10 @@ def main(argv: list[str] | None = None) -> int:
                         "WHERE tenant_id = %s AND ward_id = %s AND privacy_version = 0",
                         (args.tenant, args.ward),
                     )
-            reconciliation_counts, reconciliation_warnings = (
-                _check_reconciliation_audits(conn, args.tenant, args.ward) if known else ({}, [])
+            reconciliation_counts, reconciliation_warnings, reconciliation_actions = (
+                _check_reconciliation_audits(conn, args.tenant, args.ward)
+                if known
+                else ({}, [], [])
             )
             ready = not blockers
             report = {
@@ -1102,6 +1610,7 @@ def main(argv: list[str] | None = None) -> int:
                 "blockers": blockers,
                 "reconciliation_counts": reconciliation_counts,
                 "reconciliation_warnings": reconciliation_warnings,
+                "reconciliation_actions": reconciliation_actions,
                 "all_copies_clean": False,
             }
         with args.report.open("x", encoding="utf-8") as output:

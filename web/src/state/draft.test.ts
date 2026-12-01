@@ -445,4 +445,122 @@ describe("draft", () => {
     expect(rClear.draft.cells.S002).toEqual(["", "", ""]);
     expect(rClear.draft.oncall["S002|2026-12-08"]).toEqual([{ slot: "standby", shift_code: "SB" }]);
   });
+
+  it("preserves orig.service_scope when editing a float-out cell to work OR rest (R7-A Item 3)", () => {
+    const wardId = "ward-a";
+    const targetWardId = "ward-b";
+    const serverAssignments = [
+      {
+        assignment_id: "a-fo-1",
+        staff: "S001",
+        staff_id: "uuid-s1",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "A",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: targetWardId },
+        segments: [{ start: "08:00", end: "16:00", day_offset: 0 }],
+        paid_minutes: 480,
+        is_night: false,
+        source: "joint_solve",
+      },
+      {
+        assignment_id: "a-loc-2",
+        staff: "S002",
+        staff_id: "uuid-s2",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "休",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: wardId },
+        segments: [],
+        paid_minutes: 0,
+        is_night: false,
+        source: "joint_solve",
+      },
+    ];
+    const d0 = load(base, [], dates, serverAssignments);
+
+    // (a) Edit float-out cell to another work shift "N" -> MUST keep targetWardId scope!
+    const dWork = setCell(d0, "S001", 0, "N");
+    const workPayload = buildRosterPayload(
+      dWork,
+      { has_multi_assignments: false, assignments: serverAssignments },
+      wardId,
+    );
+    const editedWork = workPayload.assignments?.find((a) => a.staff === "S001" && a.date === "2026-12-07");
+    expect(editedWork).toMatchObject({
+      assignment_id: "a-fo-1",
+      staff_id: "uuid-s1",
+      shift_code: "N",
+      service_scope: { level: "ward", id: targetWardId },
+    });
+
+    // (b) Edit float-out cell to rest/off "休" -> MUST STILL keep targetWardId scope (never silently pull back)!
+    const dRest = setCell(d0, "S001", 0, "休");
+    const restPayload = buildRosterPayload(
+      dRest,
+      { has_multi_assignments: false, assignments: serverAssignments },
+      wardId,
+    );
+    const editedRest = restPayload.assignments?.find((a) => a.staff === "S001" && a.date === "2026-12-07");
+    expect(editedRest).toMatchObject({
+      assignment_id: "a-fo-1",
+      staff_id: "uuid-s1",
+      shift_code: "休",
+      service_scope: { level: "ward", id: targetWardId },
+    });
+  });
+
+  it("emits full assignments for pure local roster with sourceAssignments so frozen metadata survives template upgrades (R7-A Item 3)", () => {
+    const wardId = "ward-local";
+    const localAssignments = [
+      {
+        assignment_id: "a-loc-s1-0",
+        staff: "S001",
+        staff_id: "uuid-s1",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "A",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: wardId },
+        segments: [{ start: "08:00", end: "16:00", day_offset: 0 }],
+        paid_minutes: 480,
+        is_night: false,
+        source: "manual",
+      },
+      {
+        assignment_id: "a-loc-s2-0",
+        staff: "S002",
+        staff_id: "uuid-s2",
+        date: "2026-12-07",
+        slot: "primary" as const,
+        shift_code: "休",
+        shift_version: 1,
+        service_scope: { level: "ward" as const, id: wardId },
+        segments: [],
+        paid_minutes: 0,
+        is_night: false,
+        source: "manual",
+      },
+    ];
+    const d0 = load(base, [], dates, localAssignments);
+    const dEdited = setCell(d0, "S002", 0, "A");
+    const payload = buildRosterPayload(
+      dEdited,
+      { has_multi_assignments: false, assignments: localAssignments },
+      wardId,
+    );
+    expect(payload.assignments).toBeDefined();
+    const untouched = payload.assignments?.find((a) => a.staff === "S001" && a.date === "2026-12-07");
+    expect(untouched).toMatchObject({
+      assignment_id: "a-loc-s1-0",
+      staff_id: "uuid-s1",
+      shift_code: "A",
+      shift_version: 1,
+      segments: [{ start: "08:00", end: "16:00", day_offset: 0 }],
+      paid_minutes: 480,
+      is_night: false,
+    });
+  });
 });

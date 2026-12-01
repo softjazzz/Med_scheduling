@@ -810,6 +810,7 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
         "p_range_end date)",
         "resolve_ai_session(p_dsh_session_id text)",
         "resolve_user_org_scopes(p_user_id uuid)",
+        "staff_lineage_lock_key(p_staff_id uuid)",
         "sync_external_support_published_hours(p_host_ward_id uuid, p_period_id uuid, "
         "p_pub_ver integer, p_entries jsonb)",
         "sync_hospital_shift_template_to_wards(p_template_id uuid, p_ward_ids uuid[])",
@@ -818,7 +819,7 @@ def test_p1_05_security_definer_null_identity_bypass_and_search_path_hardening(
         "p_new_ward_id uuid, p_new_staff_id uuid)",
     }
     expected_all_secdef = expected_trigger_secdef | expected_callable_secdef
-    assert len(expected_all_secdef) == 25
+    assert len(expected_all_secdef) == 26
     actual_sigs = {f"{proname}({identity_args})" for proname, identity_args, *_ in secdef_rows}
     assert actual_sigs == expected_all_secdef, (
         f"Unexpected SECURITY DEFINER set diff: "

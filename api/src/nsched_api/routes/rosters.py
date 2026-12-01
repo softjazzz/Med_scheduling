@@ -35,6 +35,7 @@ from nsched_api.domain.publishing import (
 from nsched_api.domain.quality import quality_report
 from nsched_api.domain.rosters import (
     cells_to_roster,
+    check_float_out_edit_consistency,
     check_legacy_cells_write_lossless,
     has_non_primary_or_multi,
     insert_version,
@@ -818,15 +819,19 @@ def cell_candidates(
             raise ApiError(422, "ROSTER_PAYLOAD_REQUIRED", "必须提供班表格子或安排列表")
         if body.staff not in cells:
             raise ApiError(404, "STAFF_NOT_FOUND", "班表中没有这名人员")
-        problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
-    return evaluate_cell_candidates(
-        problem,
-        cells_to_roster(cells, period["start_date"]),
-        body.staff,
-        body.date,
-        assignments=resolved,
-        service_scope=str(scope.ward_id),
-    )
+        snap = build(conn, scope.ward_id, period)
+        problem = validated(snap, "请先修正配置")
+        return evaluate_cell_candidates(
+            problem,
+            cells_to_roster(cells, period["start_date"]),
+            body.staff,
+            body.date,
+            assignments=resolved,
+            service_scope=str(scope.ward_id),
+            ward_id=scope.ward_id,
+            conn=conn,
+            unverified_historical_nights=snap.unverified_historical_nights,
+        )
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/rosters", status_code=201)
@@ -944,6 +949,14 @@ def save_manual_version(
                 _check_cells(body.cells, len(dates))
                 if body.cells != cells:
                     raise ApiError(422, "ROSTER_PAYLOAD_CONFLICT", "班表格子与安排列表不一致")
+            check_float_out_edit_consistency(
+                conn,
+                ward_id=scope.ward_id,
+                principal=scope.principal,
+                parent_assignments=ref_parent_assignments,
+                incoming_assignments=assignments,
+                staff_id_by_code=staff_id_by_code,
+            )
             has_multi = has_non_primary_or_multi(assignments)
 
         assign_by_id = {str(a["assignment_id"]): a for a in assignments if a.get("assignment_id")}

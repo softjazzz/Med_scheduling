@@ -8,6 +8,7 @@ codes go in: no names, employee numbers or leave reasons (AC-04).
 from __future__ import annotations
 
 import calendar
+import copy
 import math
 import uuid
 from collections.abc import Mapping, Sequence
@@ -36,6 +37,7 @@ from nsched_api.domain.rosters import (
     cells_to_roster,
     load_head_cells,
     period_dates,
+    version_assignments,
 )
 from nsched_api.domain.rule_governance import resolve_effective_governance
 from nsched_api.domain.rule_memory import for_period
@@ -53,6 +55,8 @@ class Snapshot:
     governance_effective: dict[str, bool | int] = field(default_factory=dict)
     has_governance_config: bool = False
     unverified_historical_nights: list[dict[str, Any]] = field(default_factory=list)
+    system_rule_ids: frozenset[str] = frozenset()
+    historical_shift_aliases: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def request_rules(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -152,6 +156,68 @@ def history_tail(
         for (s, d), code in sorted(roster.items())
         if d >= first and s in codes and code in shift_codes
     ]
+
+
+def _history_tail_frozen_items(
+    conn: Conn,
+    ward_id: uuid.UUID,
+    start: date,
+    codes: set[str],
+    shift_by_code: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Last days of the adjacent previous period with frozen ``is_night`` and ``segments``
+    preserved so template mutations (night<->day) never corrupt cross-period history."""
+    prev = conn.execute(
+        "SELECT id, start_date, end_date, coalesce(published_version, roster_version) AS version "
+        "FROM schedule_period WHERE ward_id = %s AND end_date = %s",
+        (ward_id, start - timedelta(days=1)),
+    ).fetchone()
+    if prev is None or prev["version"] == 0:
+        return []
+    prev_rv = conn.execute(
+        "SELECT cells, assignments, input_id, source FROM roster_version "
+        "WHERE period_id = %s AND version = %s",
+        (prev["id"], prev["version"]),
+    ).fetchone()
+    if prev_rv is None:
+        return []
+    prev_dates = period_dates(prev["start_date"], prev["end_date"])
+    prev_assigns = version_assignments(prev_rv, prev_dates, ward_id, shift_by_code, conn=conn)
+    first = start - timedelta(days=MAX_HISTORY_DAYS)
+    seen: set[tuple[str, str]] = set()
+    out: list[dict[str, Any]] = []
+    for item in prev_assigns:
+        if item.get("is_external_support") or str(item.get("slot") or "primary") != "primary":
+            continue
+        staff_code = str(item.get("staff") or "")
+        if staff_code not in codes:
+            continue
+        raw_day = item.get("date")
+        if not raw_day:
+            continue
+        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+        if not (first <= day < start):
+            continue
+        shift_code = str(item.get("shift_code") or "")
+        if not shift_code:
+            continue
+        key = (staff_code, day.isoformat())
+        if key in seen:
+            continue
+        seen.add(key)
+        raw_is_night = item.get("is_night")
+        frozen_is_night = raw_is_night if isinstance(raw_is_night, bool) else None
+        out.append(
+            {
+                "staff_id": staff_code,
+                "date": day.isoformat(),
+                "shift_code": shift_code,
+                "is_night": frozen_is_night,
+                "segments": _normalize_external_segments(item.get("segments")),
+            }
+        )
+    out.sort(key=lambda e: (e["staff_id"], e["date"]))
+    return out
 
 
 def history_oncall_tail(
@@ -538,7 +604,25 @@ def build(
         {label for s in staff for label in s["labels"]},
         {pool for s in staff for pool in s["pools"]},
     )
-    rules += site_rules(staff, shifts) + request_rules(requests) + list(extra_rules or [])
+    rules += list(extra_rules or [])
+    used_rule_ids: set[str] = {str(r.get("id") or "") for r in rules}
+    system_rule_ids: set[str] = set()
+    system_night_gov_rids: set[str] = set()
+
+    def _append_system_rule(rule_dict: dict[str, Any], *, is_night_gov: bool = False) -> str:
+        rid = str(rule_dict["id"])
+        while rid in used_rule_ids:
+            rid = f"{rid[:63]}x"
+        rule_dict["id"] = rid
+        used_rule_ids.add(rid)
+        system_rule_ids.add(rid)
+        if is_night_gov:
+            system_night_gov_rids.add(rid)
+        rules.append(rule_dict)
+        return rid
+
+    for sys_r in site_rules(staff, shifts) + request_rules(requests):
+        _append_system_rule(sys_r)
     codes = {s["code"] for s in staff}
     shift_codes = {s["code"] for s in shifts}
     shift_by_code = {s["code"]: s for s in shifts}
@@ -548,7 +632,7 @@ def build(
             seasonal_shift_variants(
                 shifts,
                 all_dates,
-                existing_rule_ids={str(r.get("id") or "") for r in rules},
+                existing_rule_ids=set(used_rule_ids),
             )
         )
     else:
@@ -601,7 +685,7 @@ def build(
             restricted_staff.add(scode)
             idx = per_staff_idx.get(scode, 0) + 1
             per_staff_idx[scode] = idx
-            rules.append(
+            _append_system_rule(
                 {
                     "id": f"gov-restrict-{scode[:44]}-{idx}",
                     "template": "T03",
@@ -609,7 +693,7 @@ def build(
                     "business_label": "受限班次禁排",
                     "params": {
                         "staff": {"ids": [scode]},
-                        "shifts": {"codes": pregnancy_banned},
+                        "shifts": {"codes": list(pregnancy_banned)},
                         "mode": "deny",
                         "ranges": [
                             {
@@ -626,7 +710,7 @@ def build(
             s["code"] for s in staff if set(s["labels"]) & NON_INDEPENDENT_LABELS
         )
         if non_independent:
-            rules.append(
+            _append_system_rule(
                 {
                     "id": "gov-independent-duty",
                     "template": "T03",
@@ -634,7 +718,7 @@ def build(
                     "business_label": "无独立值班资质禁排夜班及听班",
                     "params": {
                         "staff": {"ids": non_independent},
-                        "shifts": {"codes": independent_banned},
+                        "shifts": {"codes": list(independent_banned)},
                         "mode": "deny",
                     },
                 }
@@ -647,7 +731,7 @@ def build(
             s["code"] for s in staff if s.get("mentor_qualified") and s["code"] not in intern_set
         )
         mentor_cap = int(gov_values["mentor_capacity"])
-        rules.append(
+        _append_system_rule(
             {
                 "id": "gov-mentor-capacity",
                 "template": "T08",
@@ -657,7 +741,7 @@ def build(
                 "params": {
                     "staff_a": {"ids": intern_codes},
                     "staff_b": {"ids": mentor_codes},
-                    "shifts": {"codes": work_codes},
+                    "shifts": {"codes": list(work_codes)},
                     "mode": "mentor",
                     "max_mentees_per_mentor": mentor_cap,
                 },
@@ -672,7 +756,7 @@ def build(
             night_interval = int(gov_values["night_interval_hours"])
             monthly_max = int(gov_values["monthly_night_max"])
             consec_max = int(gov_values["consecutive_night_max"])
-            rules.append(
+            _append_system_rule(
                 {
                     "id": "gov-night-interval",
                     "template": "T05",
@@ -680,12 +764,13 @@ def build(
                     "business_label": f"夜班间隔不少于{night_interval}小时",
                     "params": {
                         "kind": "min_shift_interval",
-                        "shifts": {"codes": night_codes},
+                        "shifts": {"codes": list(night_codes)},
                         "min_interval_hours": night_interval,
                     },
-                }
+                },
+                is_night_gov=True,
             )
-            rules.append(
+            _append_system_rule(
                 {
                     "id": "gov-monthly-night-max",
                     "template": "T06",
@@ -693,28 +778,30 @@ def build(
                     "business_label": f"自然月有效夜班上限（{monthly_max}个）",
                     "params": {
                         "basis": "shifts",
-                        "shifts": {"codes": night_codes},
+                        "shifts": {"codes": list(night_codes)},
                         "window": "month",
                         "max": monthly_max,
                         "include_external_published_nights": True,
                     },
-                }
+                },
+                is_night_gov=True,
             )
-            rules.append(
+            _append_system_rule(
                 {
                     "id": "gov-consecutive-night-max",
                     "template": "T07",
                     "priority": "hard",
                     "business_label": f"连续夜班上限（{consec_max}天）",
                     "params": {
-                        "shifts": {"codes": night_codes},
+                        "shifts": {"codes": list(night_codes)},
                         "max_run": consec_max,
                     },
-                }
+                },
+                is_night_gov=True,
             )
         if work_codes:
             daily_max = int(gov_values["daily_work_minutes_max"])
-            rules.append(
+            _append_system_rule(
                 {
                     "id": "gov-daily-work-max",
                     "template": "T06",
@@ -729,7 +816,7 @@ def build(
             )
     elif restricted_staff and work_codes:
         daily_max = int(gov_values["daily_work_minutes_max"])
-        rules.append(
+        _append_system_rule(
             {
                 "id": "gov-daily-work-max",
                 "template": "T06",
@@ -761,7 +848,8 @@ def build(
 
     if seasonal_variants:
         _expand_rules_for_seasonal_variants(rules, seasonal_variants)
-        rules.extend(seasonal_rules)
+        for s_rule in seasonal_rules:
+            _append_system_rule(s_rule)
 
     def known(cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -793,19 +881,106 @@ def build(
                 out.append(dict(c) | {"shift_code": sc} if sc != c["shift_code"] else c)
         return out
 
-    tail_entries = history_tail(conn, ward_id, period["start_date"], codes, shift_codes)
-    if external_nights and night_codes:
+    night_code_set = {
+        str(es["code"])
+        for es in engine_shifts
+        if bool(es.get("is_night")) or "night" in (es.get("tags") or ())
+    }
+    existing_engine_codes = {str(es["code"]) for es in engine_shifts}
+    hist_night_alias_cache: dict[tuple[str, tuple[tuple[str, str, int], ...]], str] = {}
+    hist_day_alias_cache: dict[tuple[str, tuple[tuple[str, str, int], ...]], str] = {}
+    hist_night_aliases: list[str] = []
+    hist_day_aliases: list[str] = []
+    historical_shift_aliases: dict[str, dict[str, Any]] = {}
+    same_ward_hist_alias_by_orig: dict[str, list[str]] = {}
+
+    def _alloc_hist_alias(
+        prefix: str,
+        orig_sc: str,
+        raw_segs: list[dict[str, Any]],
+        *,
+        is_night: bool,
+    ) -> str:
+        eff_segs = raw_segs or (
+            [{"start": "22:00", "end": "06:00", "day_offset": 0}]
+            if is_night
+            else [{"start": "08:00", "end": "16:00", "day_offset": 0}]
+        )
+        seg_sig = tuple(
+            (str(sg["start"])[:5], str(sg["end"])[:5], int(sg.get("day_offset") or 0))
+            for sg in eff_segs
+        )
+        base_sc = orig_sc or ("N" if is_night else "D")
+        cache = hist_night_alias_cache if is_night else hist_day_alias_cache
+        cache_key = (base_sc, seg_sig)
+        alias_code = cache.get(cache_key)
+        if alias_code is None:
+            seq = 1
+            while True:
+                cand = f"{prefix}{seq}.{base_sc}"[:16]
+                if cand not in existing_engine_codes:
+                    alias_code = cand
+                    break
+                seq += 1
+            existing_engine_codes.add(alias_code)
+            cache[cache_key] = alias_code
+            es_alias: dict[str, Any] = {
+                "code": alias_code,
+                "display_name": f"{base_sc}(历史夜班)" if is_night else f"{base_sc}(历史白班)",
+                "state": "work",
+                "segments": eff_segs,
+                "paid_minutes": 0,
+                "tags": ["night"] if is_night else ["day"],
+                "is_night": is_night,
+                "counts_as_work_day": True,
+                "counts_as_rest_day": False,
+            }
+            engine_shifts.append(es_alias)
+            historical_shift_aliases[alias_code] = {
+                "orig_code": orig_sc or base_sc,
+                "is_night": is_night,
+                "shift": copy.deepcopy(es_alias),
+            }
+            if is_night:
+                hist_night_aliases.append(alias_code)
+            else:
+                hist_day_aliases.append(alias_code)
+        return alias_code
+
+    prev_tail_frozen = _history_tail_frozen_items(
+        conn, ward_id, period["start_date"], codes, shift_by_code
+    )
+    tail_entries: list[dict[str, Any]] = []
+    tail_idx: dict[tuple[str, str], int] = {}
+    for pt in prev_tail_frozen:
+        s_code = str(pt["staff_id"])
+        day_iso = str(pt["date"])
+        orig_sc = str(pt["shift_code"])
+        frozen_is_night = pt["is_night"]
+        frozen_segs = list(pt["segments"])
+        if frozen_is_night is True and orig_sc not in night_code_set:
+            mapped_sc = _alloc_hist_alias("HN", orig_sc, frozen_segs, is_night=True)
+            aliases_for_orig = same_ward_hist_alias_by_orig.setdefault(orig_sc, [])
+            if mapped_sc not in aliases_for_orig:
+                aliases_for_orig.append(mapped_sc)
+        elif frozen_is_night is False and orig_sc in night_code_set:
+            mapped_sc = _alloc_hist_alias("HD", orig_sc, frozen_segs, is_night=False)
+            aliases_for_orig = same_ward_hist_alias_by_orig.setdefault(orig_sc, [])
+            if mapped_sc not in aliases_for_orig:
+                aliases_for_orig.append(mapped_sc)
+        elif orig_sc in shift_codes:
+            mapped_sc = orig_sc
+        else:
+            continue
+        tkey = (s_code, day_iso)
+        tail_idx[tkey] = len(tail_entries)
+        tail_entries.append({"staff_id": s_code, "date": day_iso, "shift_code": mapped_sc})
+
+    if external_nights:
         ward_id_str = str(ward_id)
         replaced_set = set(replaced_ids)
-        night_code_set = set(night_codes)
-        existing_engine_codes = {str(es["code"]) for es in engine_shifts}
-        hist_night_alias_cache: dict[tuple[str, tuple[tuple[str, str, int], ...]], str] = {}
-        hist_night_aliases: list[str] = []
-        same_ward_hist_alias_by_orig: dict[str, list[str]] = {}
         hist_first = period["start_date"] - timedelta(days=MAX_HISTORY_DAYS)
-        tail_idx: dict[tuple[str, str], int] = {
-            (str(t["staff_id"]), str(t["date"])): i for i, t in enumerate(tail_entries)
-        }
+        hist_night_alias_set = set(hist_night_aliases)
         for ext_item in external_nights:
             if str(ext_item.get("slot") or "primary") != "primary":
                 continue
@@ -820,48 +995,17 @@ def build(
             is_same_ward = str(ext_item.get("source_ward_id") or "") == ward_id_str
             tkey = (s_code, ext_day.isoformat())
             existing_i = tail_idx.get(tkey)
-            if (
-                existing_i is not None
-                and str(tail_entries[existing_i]["shift_code"]) in night_code_set
-            ):
-                continue
+            if existing_i is not None:
+                existing_code = str(tail_entries[existing_i]["shift_code"])
+                if existing_code in night_code_set or existing_code in hist_night_alias_set:
+                    continue
             ext_sc = str(ext_item.get("shift_code") or "")
             if ext_sc in night_code_set:
                 mapped_night = ext_sc
             else:
                 ext_segs = _normalize_external_segments(ext_item.get("segments"))
-                eff_segs = ext_segs or [{"start": "22:00", "end": "06:00", "day_offset": 0}]
-                seg_sig = tuple(
-                    (str(sg["start"])[:5], str(sg["end"])[:5], int(sg.get("day_offset") or 0))
-                    for sg in eff_segs
-                )
-                cache_key = (ext_sc or "N", seg_sig)
-                mapped_night = hist_night_alias_cache.get(cache_key)
-                if mapped_night is None:
-                    seq = 1
-                    base_sc = ext_sc or "N"
-                    while True:
-                        cand = f"HN{seq}.{base_sc}"[:16]
-                        if cand not in existing_engine_codes:
-                            mapped_night = cand
-                            break
-                        seq += 1
-                    existing_engine_codes.add(mapped_night)
-                    hist_night_alias_cache[cache_key] = mapped_night
-                    hist_night_aliases.append(mapped_night)
-                    engine_shifts.append(
-                        {
-                            "code": mapped_night,
-                            "display_name": f"{base_sc}(历史夜班)",
-                            "state": "work",
-                            "segments": eff_segs,
-                            "paid_minutes": 0,
-                            "tags": ["night"],
-                            "is_night": True,
-                            "counts_as_work_day": True,
-                            "counts_as_rest_day": False,
-                        }
-                    )
+                mapped_night = _alloc_hist_alias("HN", ext_sc, ext_segs, is_night=True)
+                hist_night_alias_set.add(mapped_night)
                 if is_same_ward and ext_sc:
                     aliases_for_orig = same_ward_hist_alias_by_orig.setdefault(ext_sc, [])
                     if mapped_night not in aliases_for_orig:
@@ -877,44 +1021,67 @@ def build(
                 tail_entries.append(
                     {"staff_id": s_code, "date": ext_day.isoformat(), "shift_code": mapped_night}
                 )
-        if hist_night_aliases:
-            for rule in rules:
-                rid = str(rule.get("id") or "")
-                tmpl = str(rule.get("template") or "")
-                params = rule.get("params") or {}
-                if rid in (
-                    "gov-night-interval",
-                    "gov-monthly-night-max",
-                    "gov-consecutive-night-max",
-                ):
+
+    if hist_night_aliases or hist_day_aliases:
+
+        def _extend_selector_codes(sel: Any, alias_map: Mapping[str, list[str]]) -> None:
+            if not isinstance(sel, dict) or not isinstance(sel.get("codes"), list):
+                return
+            codes_list: list[str] = sel["codes"]
+            for orig_sc, acs in alias_map.items():
+                if orig_sc in codes_list:
+                    for ac in acs:
+                        if ac not in codes_list:
+                            codes_list.append(ac)
+
+        for rule in rules:
+            rid = str(rule.get("id") or "")
+            tmpl = str(rule.get("template") or "")
+            params = rule.get("params") or {}
+            if rid in system_night_gov_rids:
+                if hist_night_aliases:
                     sel = params.get("shifts")
                     if isinstance(sel, dict) and isinstance(sel.get("codes"), list):
                         for ac in hist_night_aliases:
                             if ac not in sel["codes"]:
                                 sel["codes"].append(ac)
-                if same_ward_hist_alias_by_orig and tmpl in ("T05", "T13"):
-                    steps = params.get("steps")
-                    if isinstance(steps, list):
-                        for step in steps:
-                            if isinstance(step, dict) and isinstance(step.get("codes"), list):
-                                for orig_sc, acs in same_ward_hist_alias_by_orig.items():
-                                    if orig_sc in step["codes"]:
-                                        for ac in acs:
-                                            if ac not in step["codes"]:
-                                                step["codes"].append(ac)
-            used_rids = {str(r.get("id") or "") for r in rules}
-            deny_rid = "gov-hist-night-deny"
-            while deny_rid in used_rids:
-                deny_rid = f"{deny_rid}x"
-            rules.append(
+                continue
+            if (
+                rid not in system_rule_ids
+                and same_ward_hist_alias_by_orig
+                and tmpl in ("T05", "T06", "T07", "T13")
+            ):
+                for field_name, kind in RAW_SELECTOR_FIELDS.get(tmpl, {}).items():
+                    if kind is ShiftSelector:
+                        _extend_selector_codes(params.get(field_name), same_ward_hist_alias_by_orig)
+                if tmpl in ("T05", "T13") and isinstance(params.get("steps"), list):
+                    for step in params["steps"]:
+                        _extend_selector_codes(step, same_ward_hist_alias_by_orig)
+
+        if hist_night_aliases:
+            _append_system_rule(
                 {
-                    "id": deny_rid,
+                    "id": "gov-hist-night-deny",
                     "template": "T03",
                     "priority": "hard",
                     "business_label": "历史冻结夜班占位禁排",
                     "params": {
                         "staff": {},
                         "shifts": {"codes": list(hist_night_aliases)},
+                        "mode": "deny",
+                    },
+                }
+            )
+        if hist_day_aliases:
+            _append_system_rule(
+                {
+                    "id": "gov-hist-day-deny",
+                    "template": "T03",
+                    "priority": "hard",
+                    "business_label": "历史冻结白班占位禁排",
+                    "params": {
+                        "staff": {},
+                        "shifts": {"codes": list(hist_day_aliases)},
                         "mode": "deny",
                     },
                 }
@@ -971,4 +1138,6 @@ def build(
         governance_effective=gov_values,
         has_governance_config=has_gov_config,
         unverified_historical_nights=unverified_nights,
+        system_rule_ids=frozenset(system_rule_ids),
+        historical_shift_aliases=historical_shift_aliases,
     )

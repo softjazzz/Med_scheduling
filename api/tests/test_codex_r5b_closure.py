@@ -876,6 +876,7 @@ def test_r5b_fix2_check_staff_oncall_duty_conflict_uses_staff_lineage_not_employ
             )
 
             # 2. HR-transferred ONTR_A linked via previous_staff_id MUST still detect Ward C shift
+            #    while redacting foreign Ward C identifiers for Ward A head_nurse (no WC read scope)
             tr_res = c.execute(
                 "SELECT check_staff_oncall_duty_conflict("
                 "%s, '2026-12-07 10:00:00+08'::timestamptz, NULL) AS conflict",
@@ -886,7 +887,20 @@ def test_r5b_fix2_check_staff_oncall_duty_conflict_uses_staff_lineage_not_employ
             assert isinstance(conflict, dict), f"Expected lineage conflict, got {conflict}"
             assert conflict["conflict_kind"] == "published_primary_shift"
             assert conflict["shift_code"] == "A"
-            assert conflict["source_ward_id"] == str(wc)
+            assert "source_ward_id" not in conflict, conflict
+            assert "source_period_id" not in conflict, conflict
+            assert "source_version" not in conflict, conflict
+        with db.tx() as c:
+            p_nd = load_principal(c, env["nd"])
+        assert p_nd is not None
+        with db.tx_for_principal(p_nd) as c:
+            tr_nd = c.execute(
+                "SELECT check_staff_oncall_duty_conflict("
+                "%s, '2026-12-07 10:00:00+08'::timestamptz, NULL) AS conflict",
+                (tr_a_id,),
+            ).fetchone()
+            assert tr_nd is not None and isinstance(tr_nd["conflict"], dict)
+            assert tr_nd["conflict"]["source_ward_id"] == str(wc)
     finally:
         db.close()
     assert nc_dup["id"] and nc_tr["id"]

@@ -150,25 +150,156 @@ def evaluate_cell_candidates(
     assignments: Sequence[Mapping[str, Any]] | None = None,
     *,
     service_scope: str | None = None,
+    ward_id: Any = None,
+    conn: Conn | None = None,
+    unverified_historical_nights: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate all candidate primary & oncall shifts for one (staff, date) cell (S31 AC-06)."""
     t0 = time.perf_counter()
     labels = rule_labels(problem)
     seasonal_orig_day_map, seasonal_alias_to_orig = _seasonal_maps(problem)
-    hist_night_denied_codes: set[str] = set()
+    hist_denied_codes: set[str] = set()
     for rule in problem.rules:
-        if rule.id.startswith("gov-hist-night-deny") and rule.template == "T03":
+        if (
+            rule.id.startswith("gov-hist-night-deny")
+            or rule.id.startswith("gov-hist-day-deny")
+            or rule.id.startswith("gov-hist-shift-deny")
+        ) and rule.template == "T03":
             shifts_sel = (rule.params or {}).get("shifts")
             if isinstance(shifts_sel, Mapping) and isinstance(shifts_sel.get("codes"), list):
-                hist_night_denied_codes.update(str(c) for c in shifts_sel["codes"])
+                hist_denied_codes.update(str(c) for c in shifts_sel["codes"])
     base_oncall = _to_oncall_assignments(assignments, seasonal_orig_day_map)
     has_oncall_shifts = any(
         s.slot in ("standby", "oncall_tier2", "oncall_tier3")
         for s in problem.shift_types
         if s.code != ONCALL_ONLY_CODE
         and s.code not in seasonal_alias_to_orig
-        and s.code not in hist_night_denied_codes
+        and s.code not in hist_denied_codes
     )
+    has_unknown_assigns = any(a.get("night_status") == "unknown" for a in (assignments or ()))
+    needs_full_eval = (
+        has_unknown_assigns
+        or bool(unverified_historical_nights)
+        or _has_cross_ward_support(assignments, ward_id)
+    )
+
+    def _cell_hits(
+        evaluation: Any,
+        *,
+        label_map: Mapping[str, str] | None = None,
+    ) -> tuple[int, list[str]]:
+        eff_labels = label_map if label_map is not None else labels
+        count = 0
+        reasons: list[str] = []
+        for v in evaluation.violations:
+            if v.staff_id is not None and v.staff_id != staff:
+                continue
+            if v.dates:
+                if target_date not in _span(v.dates) and target_date not in v.dates:
+                    continue
+            elif v.staff_id != staff:
+                continue
+            count += 1
+            if len(reasons) < 3:
+                raw_label = eff_labels.get(v.rule_id) or v.rule_id
+                reason = _sanitize_reason(str(raw_label))
+                if reason not in reasons:
+                    reasons.append(reason)
+        return count, reasons
+
+    if needs_full_eval:
+        target_iso = target_date.isoformat()
+        shift_by_code = {s.code: s for s in problem.shift_types}
+        options: list[dict[str, Any]] = []
+        for shift in problem.shift_types:
+            if (
+                shift.code == ONCALL_ONLY_CODE
+                or shift.code in seasonal_alias_to_orig
+                or shift.code in hist_denied_codes
+            ):
+                continue
+            if shift.slot not in ("primary", "standby", "oncall_tier2", "oncall_tier3"):
+                continue
+            eff_code = map_shift_for_day(shift.code, target_date, seasonal_orig_day_map)
+            eff_shift = shift_by_code.get(eff_code, shift)
+            cand_roster = dict(roster)
+            if shift.slot == "primary":
+                cand_roster[(staff, target_date)] = shift.code
+            elif not cand_roster.get((staff, target_date)):
+                cand_roster[(staff, target_date)] = ONCALL_ONLY_CODE
+            cand_assignments: list[dict[str, Any]] = [
+                dict(a)
+                for a in (assignments or ())
+                if not (
+                    not a.get("is_external_support")
+                    and str(a.get("staff") or "") == staff
+                    and (a["date"].isoformat() if isinstance(a["date"], date) else str(a["date"]))
+                    == target_iso
+                    and str(a.get("slot") or "primary") == shift.slot
+                )
+            ]
+            cand_item: dict[str, Any] = {
+                "staff": staff,
+                "date": target_iso,
+                "slot": shift.slot,
+                "shift_code": shift.code,
+                "is_night": bool(eff_shift.is_night) or ("night" in (eff_shift.tags or ())),
+                "segments": [
+                    {
+                        "start": seg.start.strftime("%H:%M"),
+                        "end": seg.end.strftime("%H:%M"),
+                        "day_offset": seg.day_offset,
+                    }
+                    for seg in (eff_shift.segments or ())
+                ],
+                "paid_minutes": int(eff_shift.paid_minutes or 0),
+                "source": "manual",
+            }
+            if service_scope:
+                cand_item["service_scope"] = {"level": "ward", "id": service_scope}
+            cand_assignments.append(cand_item)
+
+            snap_eval = evaluate_roster_snapshot(
+                problem,
+                cand_roster,
+                cand_assignments,
+                ward_id=ward_id,
+                conn=conn,
+                _check_unknown_counterfactual=True,
+            )
+            eff_labels = labels | snap_eval.extra_labels
+            hard_count, reasons = _cell_hits(snap_eval.evaluation, label_map=eff_labels)
+            unv_viols = collect_unverified_historical_night_violations(
+                problem,
+                snap_eval.problem,
+                extra_unverified=snap_eval.unverified_historical_nights,
+                ward_id=ward_id,
+                conn=conn,
+                unverified_historical_nights=unverified_historical_nights,
+            )
+            for uv in unv_viols:
+                if str(uv.get("staff") or "") == staff:
+                    hard_count += 1
+                    if len(reasons) < 3 and HISTORICAL_NIGHT_UNVERIFIED_LABEL not in reasons:
+                        reasons.append(HISTORICAL_NIGHT_UNVERIFIED_LABEL)
+            options.append(
+                {
+                    "shift_code": shift.code,
+                    "display_name": shift.display_name,
+                    "slot": shift.slot,
+                    "compliant": hard_count == 0,
+                    "hard_violations": hard_count,
+                    "reasons": reasons,
+                }
+            )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return {
+            "staff": staff,
+            "date": target_date.isoformat(),
+            "elapsed_ms": elapsed_ms,
+            "options": options,
+        }
+
     eval_problem = (
         _with_oncall_only_shift(problem) if (base_oncall or has_oncall_shifts) else problem
     )
@@ -192,6 +323,8 @@ def evaluate_cell_candidates(
             base_eval_roster,
             other_assignments,
             base_oncall,
+            ward_id=ward_id,
+            conn=conn,
             seasonal_orig_day_map=seasonal_orig_day_map,
         )
         if frozen_res is not None:
@@ -209,31 +342,12 @@ def evaluate_cell_candidates(
         if not base_eval_roster.get((item.staff_id, item.date)):
             base_eval_roster[(item.staff_id, item.date)] = ONCALL_ONLY_CODE
 
-    def _cell_hits(evaluation: Any) -> tuple[int, list[str]]:
-        count = 0
-        reasons: list[str] = []
-        for v in evaluation.violations:
-            if v.staff_id is not None and v.staff_id != staff:
-                continue
-            if v.dates:
-                if target_date not in _span(v.dates) and target_date not in v.dates:
-                    continue
-            elif v.staff_id != staff:
-                continue
-            count += 1
-            if len(reasons) < 3:
-                raw_label = labels.get(v.rule_id) or v.rule_id
-                reason = _sanitize_reason(str(raw_label))
-                if reason not in reasons:
-                    reasons.append(reason)
-        return count, reasons
-
-    options: list[dict[str, Any]] = []
+    options = []
     for shift in problem.shift_types:
         if (
             shift.code == ONCALL_ONLY_CODE
             or shift.code in seasonal_alias_to_orig
-            or shift.code in hist_night_denied_codes
+            or shift.code in hist_denied_codes
         ):
             continue
         eff_code = map_shift_for_day(shift.code, target_date, seasonal_orig_day_map)
@@ -486,12 +600,13 @@ def _classify_system_gov_rule(rule: Mapping[str, Any]) -> str | None:
     params = rule.get("params")
     if not isinstance(params, Mapping):
         return None
+    label = str(rule.get("business_label") or "")
     if rid.startswith("gov-restrict-") and tmpl == "T03":
-        if params.get("mode") == "deny" and bool(params.get("ranges")):
+        if params.get("mode") == "deny" and bool(params.get("ranges")) and label == "受限班次禁排":
             return "restrict"
         return None
     if (rid == "gov-independent-duty" or rid.startswith("gov-independent-duty-")) and tmpl == "T03":
-        if params.get("mode") == "deny":
+        if params.get("mode") == "deny" and label == "无独立值班资质禁排夜班及听班":
             return "indep"
         return None
     if (
@@ -578,6 +693,51 @@ def _remap_rules_for_shift_aliases(
         if tmpl == "T13" and isinstance(params.get("steps"), list):
             for step in params["steps"]:
                 _expand_selector(step, is_main_shifts=False, gov_kind=None)
+
+
+def _extract_restrict_rule_coverage(
+    rule: Mapping[str, Any],
+) -> tuple[set[str], set[str], list[tuple[str, str]]] | None:
+    """Return (staff_ids, denied_codes, date_ranges) if ``rule`` is a T03 hard deny rule."""
+    if str(rule.get("priority") or "") != "hard" or str(rule.get("template") or "") != "T03":
+        return None
+    params = rule.get("params")
+    if not isinstance(params, Mapping) or params.get("mode") != "deny":
+        return None
+    st_sel = params.get("staff")
+    sh_sel = params.get("shifts")
+    raw_ranges = params.get("ranges")
+    if (
+        not isinstance(st_sel, Mapping)
+        or not isinstance(sh_sel, Mapping)
+        or not isinstance(raw_ranges, list)
+    ):
+        return None
+    sids = {str(x) for x in (st_sel.get("ids") or ())}
+    codes = {str(x) for x in (sh_sel.get("codes") or ())}
+    ranges = [
+        (str(r["start"]), str(r["end"]))
+        for r in raw_ranges
+        if isinstance(r, Mapping) and r.get("start") and r.get("end")
+    ]
+    if not sids or not codes or not ranges:
+        return None
+    return sids, codes, ranges
+
+
+def _is_restriction_window_covered(
+    restrict_covs: Sequence[tuple[set[str], set[str], list[tuple[str, str]]]],
+    scode: str,
+    start_iso: str,
+    end_iso: str,
+    required_codes: set[str],
+) -> bool:
+    for r_staff, r_codes, r_ranges in restrict_covs:
+        if scode not in r_staff or not required_codes.issubset(r_codes):
+            continue
+        if any(rs <= start_iso and re >= end_iso for rs, re in r_ranges):
+            return True
+    return False
 
 
 def _evaluate_with_frozen_local_shifts(
@@ -668,7 +828,7 @@ def _evaluate_with_frozen_local_shifts(
         has_monthly_night_max = False
         has_consec_night_max = False
         has_indep_rule = False
-        existing_restrict_staff: set[str] = set()
+        existing_restrict_covs: list[tuple[set[str], set[str], list[tuple[str, str]]]] = []
         for rule in payload.get("rules", []):
             rid = str(rule.get("id") or "")
             existing_rule_ids.add(rid)
@@ -683,9 +843,9 @@ def _evaluate_with_frozen_local_shifts(
             elif gkind == "indep":
                 has_indep_rule = True
             elif gkind == "restrict":
-                st_sel = (rule.get("params") or {}).get("staff")
-                if isinstance(st_sel, Mapping):
-                    existing_restrict_staff.update(str(x) for x in (st_sel.get("ids") or ()))
+                rcov = _extract_restrict_rule_coverage(rule)
+                if rcov is not None:
+                    existing_restrict_covs.append(rcov)
 
         wrow = conn.execute("SELECT tenant_id FROM ward WHERE id = %s", (ward_id,)).fetchone()
         if wrow is not None:
@@ -781,9 +941,14 @@ def _evaluate_with_frozen_local_shifts(
                         (ward_id, problem.horizon.start, problem.horizon.end),
                     ).fetchall()
                     per_s: dict[str, int] = {}
+                    all_preg_set = set(all_preg_banned)
                     for rrow in rrows:
                         scode = str(rrow["staff_code"])
-                        if scode not in local_ids or scode in existing_restrict_staff:
+                        s_iso = rrow["start_date"].isoformat()
+                        e_iso = rrow["end_date"].isoformat()
+                        if scode not in local_ids or _is_restriction_window_covered(
+                            existing_restrict_covs, scode, s_iso, e_iso, all_preg_set
+                        ):
                             continue
                         ridx = per_s.get(scode, 0) + 1
                         per_s[scode] = ridx
@@ -1016,6 +1181,9 @@ def _evaluate_with_cross_ward_support(
     alias_meta: dict[str, tuple[str, bool, bool]] = {}
     ext_primary: dict[tuple[str, ...], dict[date, str]] = {}
     ext_meta: dict[tuple[str, ...], dict[str, Any]] = {}
+    ext_in_mirror_meta_by_key: dict[
+        tuple[tuple[str, ...], date], tuple[str, tuple[tuple[str, str, int], ...]]
+    ] = {}
 
     for item in assignments:
         slot = str(item.get("slot") or "primary")
@@ -1065,6 +1233,11 @@ def _evaluate_with_cross_ward_support(
                 base_code=base_code,
             )
             ext_primary.setdefault(ext_key, {})[day] = ext_override or base_code
+            ext_in_segs = tuple(
+                (s["start"][:5], s["end"][:5], int(s.get("day_offset") or 0))
+                for s in _normalize_audit_segments(item.get("segments"))
+            )
+            ext_in_mirror_meta_by_key[(ext_key, day)] = (orig_code, ext_in_segs)
             ext_meta.setdefault(
                 ext_key,
                 {
@@ -1357,6 +1530,7 @@ def _evaluate_with_cross_ward_support(
     ext_id_by_ward_code: dict[tuple[str, str], str] = {}
     ext_raw_code_by_id: dict[str, str] = {}
     ext_home_ward_by_eid: dict[str, str] = {}
+    ext_in_mirror_meta: dict[tuple[str, date], tuple[str, tuple[tuple[str, str, int], ...]]] = {}
     ext_intern_ids: list[str] = []
     ext_mentor_ids: list[str] = []
     ext_non_indep_ids: list[str] = []
@@ -1371,6 +1545,10 @@ def _evaluate_with_cross_ward_support(
         local_set.add(ext_id)
         all_ext_ids.append(ext_id)
         ext_raw_code_by_id[ext_id] = raw_code
+        for day in day_map:
+            in_meta = ext_in_mirror_meta_by_key.get((ext_key, day))
+            if in_meta is not None:
+                ext_in_mirror_meta[(ext_id, day)] = in_meta
         if meta.get("staff_id"):
             ext_id_by_staff_id[str(meta["staff_id"])] = ext_id
         if meta.get("home_ward_id"):
@@ -1447,7 +1625,7 @@ def _evaluate_with_cross_ward_support(
     all_staff_ids = sorted(set(local_ids) | set(all_ext_ids))
     has_mentor_rule = False
     existing_rule_ids: set[str] = set()
-    existing_restrict_staff: set[str] = set()
+    existing_restrict_covs: list[tuple[set[str], set[str], list[tuple[str, str]]]] = []
     has_indep_rule = False
     has_night_interval = False
     has_monthly_night_max = False
@@ -1461,8 +1639,10 @@ def _evaluate_with_cross_ward_support(
         tmpl = rule.get("template")
         params = rule.get("params") or {}
         gkind = _classify_system_gov_rule(rule)
-        if gkind == "restrict" and isinstance(params.get("staff"), dict):
-            existing_restrict_staff.update(str(x) for x in (params["staff"].get("ids") or ()))
+        if gkind == "restrict":
+            rcov = _extract_restrict_rule_coverage(rule)
+            if rcov is not None:
+                existing_restrict_covs.append(rcov)
         if gkind == "indep":
             has_indep_rule = True
         if gkind == "night" and rid == "gov-night-interval":
@@ -1790,9 +1970,14 @@ def _evaluate_with_cross_ward_support(
                 }
             )
         local_idx_by_staff: dict[str, int] = {}
+        all_preg_set = set(all_preg_banned)
         for rrow in local_restriction_rows:
             scode = str(rrow["staff_code"])
-            if scode not in local_ids or scode in existing_restrict_staff:
+            s_iso = rrow["start_date"].isoformat()
+            e_iso = rrow["end_date"].isoformat()
+            if scode not in local_ids or _is_restriction_window_covered(
+                existing_restrict_covs, scode, s_iso, e_iso, all_preg_set
+            ):
                 continue
             ridx = local_idx_by_staff.get(scode, 0) + 1
             local_idx_by_staff[scode] = ridx
@@ -1871,14 +2056,42 @@ def _evaluate_with_cross_ward_support(
         cur_eval_code = eval_roster.get((staff_code_s, wday_d))
         if cur_eval_code not in night_code_set_all:
             return False
-        if fo_segs:
-            ext_segs = tuple(
-                (s["start"][:5], s["end"][:5], int(s.get("day_offset") or 0))
-                for s in _normalize_audit_segments(ext_segs_raw)
-            )
-            if ext_segs and ext_segs != fo_segs:
-                return False
-        return True
+        if not fo_segs:
+            return False
+        ext_segs = tuple(
+            (s["start"][:5], s["end"][:5], int(s.get("day_offset") or 0))
+            for s in _normalize_audit_segments(ext_segs_raw)
+        )
+        return bool(ext_segs) and ext_segs == fo_segs
+
+    def _is_incoming_ext_published_mirror(
+        eid_s: str,
+        wday_d: date,
+        slot_s: str,
+        scope_id_s: str,
+        ext_shift_code: str,
+        ext_segs_raw: Any,
+    ) -> bool:
+        if slot_s != "primary" or not ext_in_mirror_meta:
+            return False
+        if not ward_str or scope_id_s != ward_str:
+            return False
+        meta_in = ext_in_mirror_meta.get((eid_s, wday_d))
+        if meta_in is None:
+            return False
+        in_orig_code, in_segs = meta_in
+        if ext_shift_code != in_orig_code:
+            return False
+        cur_eval_code = eval_roster.get((eid_s, wday_d))
+        if cur_eval_code not in night_code_set_all:
+            return False
+        if not in_segs:
+            return False
+        audit_segs = tuple(
+            (s["start"][:5], s["end"][:5], int(s.get("day_offset") or 0))
+            for s in _normalize_audit_segments(ext_segs_raw)
+        )
+        return bool(audit_segs) and audit_segs == in_segs
 
     if float_out_mirror_meta and isinstance(payload.get("history"), dict):
         hist_pre = payload["history"]
@@ -1945,6 +2158,14 @@ def _evaluate_with_cross_ward_support(
         hist_first = problem.horizon.start - timedelta(days=MAX_HISTORY_DAYS)
 
         if all_ext_ids:
+            current_period_ids = {
+                str(r["id"])
+                for r in conn.execute(
+                    "SELECT id FROM schedule_period "
+                    "WHERE ward_id = %s AND start_date = %s AND end_date = %s",
+                    (ward_id, problem.horizon.start, problem.horizon.end),
+                ).fetchall()
+            }
             sup_rows = conn.execute(
                 """
                 SELECT staff_id, home_ward_id, staff_code, assignment_id, work_date, shift_code,
@@ -1967,14 +2188,16 @@ def _evaluate_with_cross_ward_support(
                 src_wid_str = (
                     str(srow["source_ward_id"]) if srow["source_ward_id"] is not None else ""
                 )
-                # Skip rows that belong to the current ward's current horizon (already represented
-                # in eval_roster for eid so we never double-count the same shift).
-                if problem.horizon.start <= wday <= problem.horizon.end and (
-                    scope_id_str == ward_str or src_wid_str == ward_str
-                ):
-                    continue
+                src_pid_str = (
+                    str(srow["source_period_id"]) if srow["source_period_id"] is not None else ""
+                )
                 aid = str(srow["assignment_id"])
                 if aid in replaced_set:
+                    continue
+                # R7-A Item 1: For rows published by THIS ward, skip ONLY when the row belongs
+                # to the exact period being replaced (never blindly by horizon dates).
+                if src_wid_str == ward_str and src_pid_str and src_pid_str in current_period_ids:
+                    replaced_set.add(aid)
                     continue
                 status = str(srow.get("night_status") or "true")
                 if status == "unknown":
@@ -1986,19 +2209,29 @@ def _evaluate_with_cross_ward_support(
                             "shift_code": str(srow["shift_code"]),
                             "slot": str(srow["slot"] or "primary"),
                             "source_ward_id": src_wid_str or None,
-                            "source_period_id": (
-                                str(srow["source_period_id"])
-                                if srow["source_period_id"] is not None
-                                else None
-                            ),
+                            "source_period_id": src_pid_str or None,
                             "source_version": int(srow["source_version"] or 1),
                         }
                     )
                     continue
+                slot_str = str(srow["slot"] or "primary")
+                # R7-A Item 1: For rows published by ANOTHER ward (e.g. Home Ward A published
+                # first), skip ONLY when proven to be the exact mirror (staff, slot='primary',
+                # scope==ward_str, date, shift_code, non-empty identical segments incl day_offset,
+                # candidate eval_roster shift in night_code_set_all).
+                if src_wid_str != ward_str and _is_incoming_ext_published_mirror(
+                    eid,
+                    wday,
+                    slot_str,
+                    scope_id_str,
+                    str(srow["shift_code"]),
+                    srow["segments"],
+                ):
+                    replaced_set.add(aid)
+                    continue
                 if (eid, aid) in seen_ext_aids:
                     continue
                 seen_ext_aids.add((eid, aid))
-                slot_str = str(srow["slot"] or "primary")
                 entry: dict[str, Any] = {
                     "assignment_id": aid,
                     "staff_id": eid,
@@ -2011,7 +2244,7 @@ def _evaluate_with_cross_ward_support(
                 if srow["source_ward_id"] is not None:
                     entry["source_ward_id"] = src_wid_str
                 if srow["source_period_id"] is not None:
-                    entry["source_period_id"] = str(srow["source_period_id"])
+                    entry["source_period_id"] = src_pid_str
                 ext_hist_list.append(entry)
                 if slot_str == "primary" and hist_first <= wday < problem.horizon.start:
                     _upsert_night_tail(eid, wday.isoformat(), str(srow["shift_code"]))
@@ -2177,15 +2410,18 @@ def _night_governance_rule_ids(problem: ValidatedProblem) -> set[str]:
     return out
 
 
-def _count_night_violations_by_staff(problem: ValidatedProblem, evaluation: Any) -> dict[str, int]:
-    night_rids = _night_governance_rule_ids(problem)
-    counts: dict[str, int] = {}
-    if not night_rids:
-        return counts
+def _hard_violation_multiset(evaluation: Any) -> dict[tuple[str, str, tuple[str, ...]], int]:
+    """Count hard violations at (staff_id, rule_id, sorted_dates) granularity, excluding
+    HISTORICAL_NIGHT_STATUS_UNVERIFIED itself."""
+    counts: dict[tuple[str, str, tuple[str, ...]], int] = {}
     for v in evaluation.violations:
-        if str(v.rule_id) in night_rids and v.staff_id:
-            sid = str(v.staff_id)
-            counts[sid] = counts.get(sid, 0) + 1
+        rid = str(v.rule_id)
+        if rid == HISTORICAL_NIGHT_UNVERIFIED_RULE_ID:
+            continue
+        sid = str(v.staff_id) if v.staff_id is not None else ""
+        v_dates = tuple(sorted(d.isoformat() for d in (v.dates or ())))
+        key = (sid, rid, v_dates)
+        counts[key] = counts.get(key, 0) + 1
     return counts
 
 
@@ -2326,10 +2562,11 @@ def evaluate_roster_snapshot(
         else:
             evaluation = evaluate(problem, eval_roster_base)
 
-    # R5-A P0-4: Same-week counterfactual check for in-period night_status='unknown' assignments.
-    # Unrelated swaps for OTHER nurses succeed; assigning THIS nurse a night shift (or retaining a
-    # schedule) that would breach 48h interval / consecutive max / monthly cap if the unknown shift
-    # were a night shift fails closed with HISTORICAL_NIGHT_STATUS_UNVERIFIED.
+    # R5-A P0-4 & R7-A Item 2: Same-week counterfactual check for in-period night_status='unknown'
+    # assignments across ALL hard rules (T03 pregnancy/lactation, T03 independent-duty, user custom
+    # night-selector rules, AND 48h interval / consecutive max / monthly cap). Unrelated swaps for
+    # OTHER nurses succeed; any unknown shift whose is_night=True counterfactual introduces a new
+    # hard violation at (staff, rule_id, dates) granularity fails closed.
     if _check_unknown_counterfactual and assignments:
         shift_state_by_code = {st.code: st.state for st in problem.shift_types}
         in_period_unknown = [
@@ -2342,52 +2579,81 @@ def evaluate_roster_snapshot(
             )
         ]
         if in_period_unknown:
-            unknown_ids = {id(item) for item in in_period_unknown}
-            cf_assignments: list[dict[str, Any]] = []
-            for item in assignments:
-                if id(item) in unknown_ids:
-                    cloned = {k: v for k, v in item.items() if k != "night_status"}
-                    cloned["is_night"] = True
-                    cf_assignments.append(cloned)
-                else:
-                    cf_assignments.append(dict(item))
-            cf_eval = evaluate_roster_snapshot(
-                problem,
-                roster,
-                cf_assignments,
-                ward_id=ward_id,
-                conn=conn,
-                _check_unknown_counterfactual=False,
-            )
-            base_night_counts = _count_night_violations_by_staff(eval_problem, evaluation)
-            cf_night_counts = _count_night_violations_by_staff(cf_eval.problem, cf_eval.evaluation)
-            breached_staff = {
-                sid for sid, cnt in cf_night_counts.items() if cnt > base_night_counts.get(sid, 0)
-            }
-            if breached_staff:
+
+            def _eval_cf(flipped_ids: set[int]) -> dict[tuple[str, str, tuple[str, ...]], int]:
+                cf_assigns: list[dict[str, Any]] = []
+                for item in assignments:
+                    if id(item) in flipped_ids:
+                        cloned = {k: v for k, v in item.items() if k != "night_status"}
+                        cloned["is_night"] = True
+                        cf_assigns.append(cloned)
+                    else:
+                        cf_assigns.append(dict(item))
+                cf_ev = evaluate_roster_snapshot(
+                    problem,
+                    roster,
+                    cf_assigns,
+                    ward_id=ward_id,
+                    conn=conn,
+                    _check_unknown_counterfactual=False,
+                )
+                return _hard_violation_multiset(cf_ev.evaluation)
+
+            all_unknown_ids = {id(item) for item in in_period_unknown}
+            base_hard = _hard_violation_multiset(evaluation)
+            cf_hard = _eval_cf(all_unknown_ids)
+            new_hard_keys = {k for k, cnt in cf_hard.items() if cnt > base_hard.get(k, 0)}
+            if new_hard_keys:
+                breached_staff = {sid for sid, _rid, _ds in new_hard_keys if sid}
+                breached_global_dates = {
+                    d for sid, _rid, ds in new_hard_keys if not sid for d in ds
+                }
+                by_staff_count: dict[tuple[bool, str], int] = {}
                 for uitem in in_period_unknown:
+                    uk = (bool(uitem.get("is_external_support")), str(uitem.get("staff") or ""))
+                    by_staff_count[uk] = by_staff_count.get(uk, 0) + 1
+
+                for uitem in in_period_unknown:
+                    u_is_ext = bool(uitem.get("is_external_support"))
                     u_staff = str(uitem.get("staff") or "")
-                    if u_staff in breached_staff or any(
-                        sid.endswith(f"_{u_staff}") for sid in breached_staff
+                    u_date_raw = uitem.get("date")
+                    u_date = (
+                        u_date_raw.isoformat()
+                        if isinstance(u_date_raw, date)
+                        else str(u_date_raw or "")
+                    )
+                    staff_hit = (
+                        any(sid.endswith(f"_{u_staff}") for sid in breached_staff)
+                        if u_is_ext
+                        else (u_staff in breached_staff)
+                    )
+                    global_hit = u_date in breached_global_dates
+                    if not (staff_hit or global_hit):
+                        continue
+                    if by_staff_count.get((u_is_ext, u_staff), 0) > 1 or (
+                        global_hit and not staff_hit and len(in_period_unknown) > 1
                     ):
-                        u_date_raw = uitem.get("date")
-                        u_date = (
-                            u_date_raw.isoformat()
-                            if isinstance(u_date_raw, date)
-                            else str(u_date_raw or "")
-                        )
-                        extra_unverified.append(
-                            {
-                                "assignment_id": str(
-                                    uitem.get("assignment_id")
-                                    or f"inperiod:{u_staff}:{u_date}:{uitem.get('slot', 'primary')}"
-                                ),
-                                "staff_id": u_staff,
-                                "date": u_date,
-                                "shift_code": str(uitem.get("shift_code") or ""),
-                                "slot": str(uitem.get("slot") or "primary"),
-                            }
-                        )
+                        solo_hard = _eval_cf({id(uitem)})
+                        solo_causes = any(cnt > base_hard.get(k, 0) for k, cnt in solo_hard.items())
+                        if not solo_causes:
+                            without_hard = _eval_cf(all_unknown_ids - {id(uitem)})
+                            needed_jointly = any(
+                                without_hard.get(k, 0) < cf_hard[k] for k in new_hard_keys
+                            )
+                            if not needed_jointly:
+                                continue
+                    extra_unverified.append(
+                        {
+                            "assignment_id": str(
+                                uitem.get("assignment_id")
+                                or f"inperiod:{u_staff}:{u_date}:{uitem.get('slot', 'primary')}"
+                            ),
+                            "staff_id": u_staff,
+                            "date": u_date,
+                            "shift_code": str(uitem.get("shift_code") or ""),
+                            "slot": str(uitem.get("slot") or "primary"),
+                        }
+                    )
 
     return RosterEvaluation(
         problem=eval_problem,

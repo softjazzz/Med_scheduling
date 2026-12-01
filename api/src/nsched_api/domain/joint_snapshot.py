@@ -373,7 +373,11 @@ def _remap_shift_selector(
                 if not svariants:
                     continue
                 for ecode, _bdates, meta in svariants:
-                    if meta.get("state") == "work" and ecode not in mapped:
+                    if (
+                        meta.get("state") == "work"
+                        and not meta.get("is_historical_alias")
+                        and ecode not in mapped
+                    ):
                         mapped.append(ecode)
         for ecode in extra_codes:
             if ecode not in mapped:
@@ -468,6 +472,44 @@ def _assemble_joint_problem(
         ordered_ward_ids, ward_by_id, shifts_by_ward, all_dates
     )
 
+    # R7-A Item 4: Preserve each ward's historical frozen shift aliases (HN1.* / HD1.*) with
+    # ward-safe unique codes in combined_shifts, shift_catalog, and ward_code_variants so both
+    # 7-day and 14-day joint snapshots retain exact historical night/day semantics without
+    # UNKNOWN_SHIFT errors.
+    used_joint_shift_codes = {str(s["code"]) for s in combined_shifts} | {ONCALL_ONLY_CODE}
+    joint_hist_night_aliases: list[str] = []
+    joint_hist_day_aliases: list[str] = []
+    for wid in ordered_ward_ids:
+        single_snap = ward_snaps[wid]
+        for alias_code, meta in sorted(single_snap.historical_shift_aliases.items()):
+            j_alias = _allocate_engine_shift_code(
+                alias_code, used_joint_shift_codes, prefer_orig=True
+            )
+            es_out = copy.deepcopy(meta["shift"])
+            es_out["code"] = j_alias
+            combined_shifts.append(es_out)
+            is_hist_night = bool(meta.get("is_night"))
+            cat_meta: dict[str, Any] = {
+                "orig_code": str(meta.get("orig_code") or alias_code),
+                "ward_id": str(wid),
+                "shift_version": None,
+                "segments": list(es_out.get("segments") or []),
+                "paid_minutes": int(es_out.get("paid_minutes") or 0),
+                "is_night": is_hist_night,
+                "slot": str(es_out.get("slot") or "primary"),
+                "state": str(es_out.get("state") or "work"),
+                "tags": sorted(str(t) for t in (es_out.get("tags") or ())),
+                "is_historical_alias": True,
+            }
+            shift_catalog[j_alias] = cat_meta
+            ward_code_variants[(wid, alias_code)] = [(j_alias, frozenset(), cat_meta)]
+            if is_hist_night:
+                joint_hist_night_aliases.append(j_alias)
+            else:
+                joint_hist_day_aliases.append(j_alias)
+    if joint_hist_night_aliases or joint_hist_day_aliases:
+        combined_shifts.sort(key=lambda s: str(s["code"]))
+
     # First pass over staff to build guaranteed-unique joint IDs and mentor lookup
     used_jids: set[str] = set()
     code_map_by_ward: dict[uuid.UUID, dict[str, str]] = {}
@@ -548,6 +590,10 @@ def _assemble_joint_problem(
     ward_tier3_ecodes: dict[uuid.UUID, set[str]] = {wid: set() for wid in ordered_ward_ids}
     for (v_wid, _orig), variants in ward_code_variants.items():
         for ecode, _bdates, meta in variants:
+            if meta.get("is_historical_alias"):
+                if meta.get("is_night"):
+                    ward_night_ecodes[v_wid].add(ecode)
+                continue
             if (
                 meta.get("state") == "work"
                 and meta.get("slot") == "primary"
@@ -584,20 +630,19 @@ def _assemble_joint_problem(
             rule = copy.deepcopy(raw_rule)
             tmpl = str(rule.get("template", ""))
             orig_rid = str(rule["id"])
-            # P0-06, R3-A Item 2, R4-A P0-1: Governance mentor capacity, pregnancy/lactation
-            # restrictions, independent-duty bans, and night governance rules (48h interval,
-            # monthly night cap, consecutive night max) are emitted directly below across ALL
-            # serviceable wards (even when a nurse's home ward is day-only!).
-            if (
-                (tmpl == "T08" and orig_rid == "gov-mentor-capacity")
+            is_system_rule = orig_rid in single_snap.system_rule_ids
+            # P0-06, R3-A Item 2, R4-A P0-1, R7-A Item 4: Replace ONLY genuine system-generated
+            # governance & historical-alias deny rules (via single_snap.system_rule_ids, NEVER
+            # by prefix alone so legacy user hard rules named `gov-restrict-*` are preserved!).
+            if is_system_rule and (
+                (tmpl == "T08" and orig_rid.startswith("gov-mentor-capacity"))
                 or orig_rid.startswith("gov-restrict-")
-                or orig_rid
-                in (
-                    "gov-independent-duty",
-                    "gov-night-interval",
-                    "gov-monthly-night-max",
-                    "gov-consecutive-night-max",
-                )
+                or orig_rid.startswith("gov-independent-duty")
+                or orig_rid.startswith("gov-night-interval")
+                or orig_rid.startswith("gov-monthly-night-max")
+                or orig_rid.startswith("gov-consecutive-night-max")
+                or orig_rid.startswith("gov-hist-night-deny")
+                or orig_rid.startswith("gov-hist-day-deny")
             ):
                 continue
             rule["id"] = _safe_rule_id(wcode, orig_rid, used_rule_ids)
@@ -652,7 +697,7 @@ def _assemble_joint_problem(
                         sup_set.update(support_ward_uuids_by_staff.get(ori[3], ()))
                 sup_set.discard(wid)
                 rule_support_wids = sorted(sup_set)
-                if rule_support_wids:
+                if rule_support_wids and is_system_rule:
                     extra_set: set[str] = set()
                     if orig_rid.startswith("gov-restrict-"):
                         for swid in rule_support_wids:
@@ -1074,6 +1119,35 @@ def _assemble_joint_problem(
                 "params": {
                     "staff": {"ids": other_jids},
                     "shifts": {"codes": [ecode]},
+                    "mode": "deny",
+                },
+            }
+        )
+
+    if joint_hist_night_aliases:
+        combined_rules.append(
+            {
+                "id": _safe_rule_id("HIST", "gov-hist-night-deny", used_rule_ids),
+                "template": "T03",
+                "priority": "hard",
+                "business_label": "历史冻结夜班占位禁排",
+                "params": {
+                    "staff": {},
+                    "shifts": {"codes": sorted(joint_hist_night_aliases)},
+                    "mode": "deny",
+                },
+            }
+        )
+    if joint_hist_day_aliases:
+        combined_rules.append(
+            {
+                "id": _safe_rule_id("HIST", "gov-hist-day-deny", used_rule_ids),
+                "template": "T03",
+                "priority": "hard",
+                "business_label": "历史冻结白班占位禁排",
+                "params": {
+                    "staff": {},
+                    "shifts": {"codes": sorted(joint_hist_day_aliases)},
                     "mode": "deny",
                 },
             }

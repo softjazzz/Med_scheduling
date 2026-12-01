@@ -51,17 +51,17 @@ EXPECTED_HEAD_NURSE_SIDEBAR_KEYS = [
 
 
 def test_s39_zero_new_migration_and_alembic_head_0022(owner: psycopg.Connection) -> None:
-    """Alembic head and upgrade_preflight stay in lockstep at 0030 (Codex Round-6 closure)."""
+    """Alembic head and upgrade_preflight stay in lockstep at 0031 (Codex Round-7 closure)."""
     cfg = migrate.config("postgresql+psycopg://localhost/unused")
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0030"], f"Expected single Alembic head '0030', got {heads}"
+    assert heads == ["0031"], f"Expected single Alembic head '0031', got {heads}"
 
     row = owner.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert row == [("0030",)], f"Isolated test DB expected 0030, got {row}"
+    assert row == [("0031",)], f"Isolated test DB expected 0031, got {row}"
 
-    assert upgrade_preflight.HEAD_REVISION == "0030"
-    expected_revs = {f"{n:04d}" for n in range(7, 31)}
+    assert upgrade_preflight.HEAD_REVISION == "0031"
+    expected_revs = {f"{n:04d}" for n in range(7, 32)}
     assert expected_revs.issubset(upgrade_preflight.REVISIONS)
 
 
@@ -107,8 +107,8 @@ def test_s39_all_public_business_tables_enforce_fail_closed_rls(
         """
     ).fetchall()
 
-    assert len(table_rows) == 56, (
-        f"Expected 56 public tables at migration 0022 (5 whitelist + 51 business), "
+    assert len(table_rows) == 57, (
+        f"Expected 57 public tables at migration 0031 (5 whitelist + 52 business), "
         f"got {len(table_rows)}: {[r[0] for r in table_rows]}"
     )
 
@@ -130,8 +130,8 @@ def test_s39_all_public_business_tables_enforce_fail_closed_rls(
         f"Non-RLS table mismatch: extra={non_rls_actual - NON_RLS_TABLES}, "
         f"missing={NON_RLS_TABLES - non_rls_actual}"
     )
-    assert len(business_tables) == 51, (
-        f"Expected 51 RLS-protected business tables, got {len(business_tables)}"
+    assert len(business_tables) == 52, (
+        f"Expected 52 RLS-protected business tables, got {len(business_tables)}"
     )
 
     # 3. Pre-auth identity tables must grant NO write privileges to nsched_app
@@ -307,6 +307,14 @@ def test_s39_rls_real_data_positive_and_four_dimensional_negative_isolation(
         "'s39-rls-delta', 'hours_and_allowance', 60, 60, 2000, '差额', %s)",
         (uuid7(), ta, wa, staff_id, wa, whe_id, ha_uid),
     )
+    owner.execute(
+        "INSERT INTO external_support_billed_state "
+        "(tenant_id, home_ward_id, staff_id, source_ward_id, source_period_id, work_date, "
+        "original_month, effective_source_version, effective_shift_code, effective_is_night, "
+        "effective_workload_minutes, effective_performance_minutes, had_zero_delta_transition) "
+        "VALUES (%s, %s, %s, %s, %s, '2026-11-05', '2026-11', 1, 'N', true, 480, 480, false)",
+        (ta, wa, staff_id, wb, period_id),
+    )
     deliv_id = uuid7()
     owner.execute(
         "INSERT INTO integration_delivery_batch (id, tenant_id, interface_kind, direction, "
@@ -360,6 +368,7 @@ def test_s39_rls_real_data_positive_and_four_dimensional_negative_isolation(
         "night_allowance_claim",
         "night_allowance_claim_item",
         "settlement_delta_record",
+        "external_support_billed_state",
     ]
     interface_tables = [
         "oncall_definition",

@@ -533,8 +533,8 @@ def test_r6b_p1_2_renewed_old_temp_dept_head_nurse_delegation_not_leaving_org_as
             rep_before
         )
 
-        # Step 4: Upgrade 0029 -> 0030!
-        migrate.upgrade(owner_url, "0030")
+        # Step 4: Upgrade 0029 -> head (through 0030..0031)!
+        migrate.upgrade(owner_url, "head")
 
         # Verify DB state after 0030
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
@@ -1595,8 +1595,8 @@ def test_r6b_p1_5_0027_zero_amount_deltas_strict_published_provenance_no_draft_o
                 (nd, claim_sep_id),
             )
 
-        # Upgrade 0027 -> 0030 (runs 0028, 0029, 0030)
-        migrate.upgrade(owner_url, "0030")
+        # Upgrade 0027 -> head (runs 0028, 0029, 0030..0031)
+        migrate.upgrade(owner_url, "head")
 
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
             # Case A: Ambiguous delta MUST remain 0 (NOT guessed as -8000 or -12000!)
@@ -1711,9 +1711,9 @@ def test_r6b_p2_1_staged_0022_via_0026_or_0027_to_0030_reconciliation_closure(
             )
             ha_tok = admin.issue_token(conn, ha)
 
-        # Stage 1 & Stage 2: 0022 -> mid_rev -> 0030
+        # Stage 1 & Stage 2: 0022 -> mid_rev -> head (through 0030..0031)
         migrate.upgrade(owner_url, mid_rev)
-        migrate.upgrade(owner_url, "0030")
+        migrate.upgrade(owner_url, "head")
 
         # (1) upgrade_preflight MUST flag the exact ambiguous row
         udb = UpgradeDatabase(cluster, dbname, t, wa, nd)

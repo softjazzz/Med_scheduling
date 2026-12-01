@@ -396,7 +396,7 @@ export function buildRosterPayload(
   const needsFullAssignments =
     d.hasMultiAssignments ||
     Boolean(roster?.has_multi_assignments) ||
-    sourceAssignments.some((a) => requiresFullAssignments(a, wardId));
+    sourceAssignments.length > 0;
   if (!needsFullAssignments) {
     return { cells: d.cells };
   }
@@ -436,7 +436,9 @@ export function buildRosterPayload(
           assignments.push(toAssignmentInput(orig));
         } else {
           // Edited local cell: send fresh shift_code and clear stale frozen metadata so server
-          // resolves current template metadata cleanly.
+          // resolves current template metadata cleanly. Always preserve orig.service_scope
+          // (never silently rewrite a float-out cell's service_scope back to defaultScope,
+          // even when switching to rest/off).
           assignments.push({
             ...(orig?.assignment_id ? { assignment_id: orig.assignment_id } : {}),
             ...(orig?.staff_id ? { staff_id: orig.staff_id } : {}),
@@ -444,7 +446,7 @@ export function buildRosterPayload(
             date,
             slot: "primary",
             shift_code: code,
-            service_scope: defaultScope,
+            service_scope: orig?.service_scope ?? defaultScope,
           });
         }
       }

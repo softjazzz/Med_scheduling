@@ -6,6 +6,7 @@
 // or inside `web/e2e/run.mjs`.
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -75,6 +76,40 @@ export async function verifyS33FortnightSplitPublish(args) {
   };
 
   await page.setViewportSize({ width: 1440, height: 900 });
+
+  // R7-A Item 3: Ensure Ward B demand (A>=3, P>=2 = 5/day > 4 local nurses in Ward B)
+  // mathematically guarantees cross-ward float-out support shifts from Ward A to Ward B on
+  // EVERY day of Week 1 & Week 2!
+  const wbRulesResp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_b}/rule-set`, {
+    headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
+  });
+  assert.equal(wbRulesResp.status, 200, "S33: expected 200 fetching Ward B rule-set");
+  const wbRulesData = await wbRulesResp.json();
+  const updatedWbRules = (wbRulesData.rules ?? []).map((entry) => {
+    const rule = structuredClone(entry.rule);
+    if (rule.template === "T02" && rule.params?.shifts?.codes?.includes("A")) {
+      rule.params.min = 3;
+      rule.business_label = "白班至少 3 人";
+    } else if (rule.template === "T02" && rule.params?.shifts?.codes?.includes("P")) {
+      rule.params.min = 2;
+      rule.business_label = "小夜班至少 2 人";
+    }
+    return { rule, meta: { source_level: "ward", reason: "S33 双周验收强制跨区支援覆盖底线" } };
+  });
+  const wbRulesPut = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_b}/rule-set`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${s33.dept_head_nurse_token}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": randomUUID(),
+    },
+    body: JSON.stringify({
+      expected_version: wbRulesData.version,
+      rules: updatedWbRules,
+      note: "R7-A 保证跨区支援覆盖",
+    }),
+  });
+  assert.equal(wbRulesPut.status, 201, `S33: expected 201 updating Ward B rule-set, got ${wbRulesPut.status}`);
 
   // 1. Sign in as S33 dept_head_nurse, open SmartSolveDrawer -> 14-day fortnight split mode
   await signInWithToken(page, baseUrl, s33.dept_head_nurse_token);
@@ -232,6 +267,49 @@ export async function verifyS33FortnightSplitPublish(args) {
       is_external_support: Boolean(a.is_external_support),
       home_ward_id: a.home_ward_id ?? null,
     }));
+  const wbBaseAssignsEarly = Array.isArray(wbW1Before.assignments) ? wbW1Before.assignments : [];
+  const crossWardBeforeBEarly = wbBaseAssignsEarly
+    .filter(
+      (a) =>
+        Boolean(a.is_external_support) ||
+        (a.service_scope && (a.service_scope.level !== "ward" || a.service_scope.id !== s33.ward_b)),
+    )
+    .map((a) => ({
+      staff: a.staff,
+      staff_id: a.staff_id ?? null,
+      date: a.date,
+      slot: a.slot,
+      shift_code: a.shift_code,
+      service_scope: a.service_scope,
+      is_external_support: Boolean(a.is_external_support),
+      home_ward_id: a.home_ward_id ?? null,
+    }));
+
+  // R7-A Item 3: Explicitly assert non-empty cross-ward support on BOTH wards AND an identical
+  // shared cross-ward support shift (staff_id, date, shift_code) BEFORE any editing!
+  check(
+    crossWardBeforeA.length > 0 && crossWardBeforeBEarly.length > 0,
+    `R7-A Item 3: verified non-empty cross-ward support before edit (Ward A=${crossWardBeforeA.length}, Ward B=${crossWardBeforeBEarly.length})`,
+  );
+  const sharedSupport = crossWardBeforeA.find(
+    (fa) =>
+      !fa.is_external_support &&
+      fa.service_scope?.level === "ward" &&
+      fa.service_scope?.id === s33.ward_b &&
+      Boolean(fa.staff_id) &&
+      crossWardBeforeBEarly.some(
+        (fb) =>
+          fb.is_external_support &&
+          fb.home_ward_id === s33.ward_a &&
+          fb.staff_id === fa.staff_id &&
+          fb.date === fa.date &&
+          fb.shift_code === fa.shift_code,
+      ),
+  );
+  check(
+    Boolean(sharedSupport),
+    `R7-A Item 3: confirmed identical shared cross-ward support shift on BOTH wards (${sharedSupport?.staff}@${sharedSupport?.date}:${sharedSupport?.shift_code})`,
+  );
 
   const pickCellShift = async (staffCode, dateIso, shiftCode) => {
     const cell = page.locator(`[data-cell="${staffCode}|${dateIso}"]`);
@@ -242,6 +320,116 @@ export async function verifyS33FortnightSplitPublish(args) {
     await editor.locator(`.shift-option[data-shift-code="${shiftCode}"]`).click();
     await editor.waitFor({ state: "detached", timeout: 10000 });
   };
+
+  const fetchCrossWardSnapshot = async (wardId, periodId) => {
+    const pResp = await fetch(`${baseUrl}/api/v1/wards/${wardId}/periods`, {
+      headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
+    });
+    const plist = await pResp.json();
+    const pObj = plist.find((p) => p.id === periodId);
+    const ver = pObj.roster_version;
+    const rResp = await fetch(`${baseUrl}/api/v1/wards/${wardId}/periods/${periodId}/rosters/${ver}`, {
+      headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
+    });
+    const rData = await rResp.json();
+    return {
+      version: ver,
+      crossWard: (rData.assignments ?? [])
+        .filter(
+          (a) =>
+            Boolean(a.is_external_support) ||
+            (a.service_scope && (a.service_scope.level !== "ward" || a.service_scope.id !== wardId)),
+        )
+        .map((a) => ({
+          staff: a.staff,
+          staff_id: a.staff_id ?? null,
+          date: a.date,
+          slot: a.slot,
+          shift_code: a.shift_code,
+          service_scope: a.service_scope,
+          is_external_support: Boolean(a.is_external_support),
+          home_ward_id: a.home_ward_id ?? null,
+        })),
+    };
+  };
+
+  // R7-A Item 3 Scenario 1: Editing a float-out cell on Ward A (changing shift_code) -> rejected
+  // with 409 CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED, reload confirms BOTH wards 100% intact!
+  expectedFailures?.push("409 /api/v1/wards/");
+  expectedConsole?.push("409");
+  const altWorkShift = sharedSupport.shift_code === "A" ? "P" : "A";
+  await pickCellShift(sharedSupport.staff, sharedSupport.date, altWorkShift);
+  await btn(page, "保存").first().click();
+  await page.locator(".ant-message-error").getByText(/受援病区已存在对应的跨区支援记录/).first().waitFor({ timeout: 10000 });
+  await page.reload();
+  await selectWardByName(page, "双周一区（合成）");
+  await selectPeriodByText(page, "2027-04-05 至 2027-04-11");
+  await page.locator('[data-workflow-badge="published"]').waitFor({ timeout: 15000 });
+  const afterS1A = await fetchCrossWardSnapshot(s33.ward_a, s33.ward_a_w1);
+  const afterS1B = await fetchCrossWardSnapshot(s33.ward_b, s33.ward_b_w1);
+  assert.equal(afterS1A.version, 1, "R7-A Scenario 1: Ward A version must remain 1 after rejected float-out edit");
+  assert.deepEqual(afterS1A.crossWard, crossWardBeforeA, "R7-A Scenario 1: Ward A cross-ward records must stay intact");
+  assert.deepEqual(afterS1B.crossWard, crossWardBeforeBEarly, "R7-A Scenario 1: Ward B cross-ward records must stay intact");
+  check(true, "R7-A Item 3 Scenario 1: editing float-out cell on Ward A rejected (409) & both wards intact after reload");
+
+  // R7-A Item 3 Scenario 2: Attempting to revoke/pull back float-out by switching to rest ('休')
+  // in UI -> rejected (409 CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED), reload confirms BOTH wards intact!
+  expectedFailures?.push("409 /api/v1/wards/");
+  expectedConsole?.push("409");
+  await pickCellShift(sharedSupport.staff, sharedSupport.date, "休");
+  await btn(page, "保存").first().click();
+  await page.locator(".ant-message-error").getByText(/受援病区已存在对应的跨区支援记录/).first().waitFor({ timeout: 10000 });
+  await page.reload();
+  await selectWardByName(page, "双周一区（合成）");
+  await selectPeriodByText(page, "2027-04-05 至 2027-04-11");
+  await page.locator('[data-workflow-badge="published"]').waitFor({ timeout: 15000 });
+  const afterS2A = await fetchCrossWardSnapshot(s33.ward_a, s33.ward_a_w1);
+  const afterS2B = await fetchCrossWardSnapshot(s33.ward_b, s33.ward_b_w1);
+  assert.equal(afterS2A.version, 1, "R7-A Scenario 2: Ward A version must remain 1 after rejected float-out revoke");
+  assert.deepEqual(afterS2A.crossWard, crossWardBeforeA, "R7-A Scenario 2: Ward A cross-ward records must stay intact");
+  assert.deepEqual(afterS2B.crossWard, crossWardBeforeBEarly, "R7-A Scenario 2: Ward B cross-ward records must stay intact");
+  check(true, "R7-A Item 3 Scenario 2: switching float-out cell to rest/off rejected (409) & both wards intact after reload");
+
+  // R7-A Item 3 Scenario 3: Mutate Ward A shift template 'A' (version increment + segment update)
+  // after publish, reload browser, then click-edit ANOTHER nurse, unlock, save, reload ->
+  // succeeds with ZERO 409 LEGACY_CELLS_WRITE_LOSSY & preserves untouched published cells' frozen metadata!
+  const waShiftsResp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_a}/shift-types`, {
+    headers: { Authorization: `Bearer ${s33.dept_head_nurse_token}` },
+  });
+  assert.equal(waShiftsResp.status, 200, "R7-A Scenario 3: expected 200 loading Ward A shift types");
+  const waShifts = await waShiftsResp.json();
+  const shiftA = waShifts.find((s) => s.code === "A");
+  assert.ok(shiftA, "R7-A Scenario 3: expected shift A on Ward A");
+  const origShiftAVersion = shiftA.version;
+  const origShiftAStart = shiftA.segments?.[0]?.start;
+  const patchShiftAResp = await fetch(`${baseUrl}/api/v1/wards/${s33.ward_a}/shift-types/${shiftA.id}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${s33.dept_head_nurse_token}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": randomUUID(),
+    },
+    body: JSON.stringify({
+      expected_version: origShiftAVersion,
+      segments: [{ start: "08:30", end: "16:30" }],
+    }),
+  });
+  assert.equal(patchShiftAResp.status, 200, `R7-A Scenario 3: expected 200 patching shift A, got ${patchShiftAResp.status}`);
+  const untouchedACell = baseAssignments.find(
+    (a) =>
+      a.date !== day0Date &&
+      a.shift_code === "A" &&
+      (a.slot ?? "primary") === "primary" &&
+      !a.is_external_support &&
+      (!a.service_scope || (a.service_scope.level === "ward" && a.service_scope.id === s33.ward_a)),
+  );
+  assert.ok(untouchedACell, "R7-A Scenario 3: expected an untouched local 'A' cell on another day");
+
+  // Reload browser so UI loads upgraded shift template A (version+1, 08:30-16:30)
+  await page.reload();
+  await selectWardByName(page, "双周一区（合成）");
+  await selectPeriodByText(page, "2027-04-05 至 2027-04-11");
+  await page.locator('[data-workflow-badge="published"]').waitFor({ timeout: 15000 });
 
   // Real browser click-edit on Ward A Week 1: swap pair.s1 and pair.s2 on day0Date
   await pickCellShift(pair.s1, day0Date, pair.c2);
@@ -296,7 +484,28 @@ export async function verifyS33FortnightSplitPublish(args) {
   assert.deepEqual(crossWardAfterA, crossWardBeforeA, "R6-A P1-1: Ward A cross-ward assignments must stay 100% intact after UI save");
   assert.equal(w1V2.cells[pair.s1][0], pair.c2);
   assert.equal(w1V2.cells[pair.s2][0], pair.c1);
-  check(true, "R6-A P1-1: Ward A server API confirmed staff_id, service_scope & edited shifts intact");
+  const untouchedAAfter = (w1V2.assignments ?? []).find(
+    (a) =>
+      a.staff === untouchedACell.staff &&
+      a.date === untouchedACell.date &&
+      (a.slot ?? "primary") === "primary" &&
+      !a.is_external_support,
+  );
+  assert.ok(untouchedAAfter, "R7-A Scenario 3: untouched published 'A' cell missing in v2");
+  assert.equal(
+    untouchedAAfter.shift_version,
+    origShiftAVersion,
+    `R7-A Scenario 3: untouched 'A' cell must keep frozen shift_version=${origShiftAVersion}, got ${untouchedAAfter.shift_version}`,
+  );
+  assert.equal(
+    untouchedAAfter.segments?.[0]?.start,
+    origShiftAStart,
+    `R7-A Scenario 3: untouched 'A' cell must keep frozen segment start=${origShiftAStart}, got ${untouchedAAfter.segments?.[0]?.start}`,
+  );
+  check(
+    true,
+    "R7-A Item 3 Scenario 3: template-upgraded post-publish UI edit succeeded without 409 LEGACY_CELLS_WRITE_LOSSY & preserved frozen metadata",
+  );
 
   await submitApprovePublish(page);
   check(true, "S33 AC-04: Week 1 unlocked via UI, revised to v2, approved, and republished");
@@ -363,27 +572,37 @@ export async function verifyS33FortnightSplitPublish(args) {
   await page.locator(".status-line").getByText("当前违规 0 处").waitFor({ timeout: 15000 });
 
   const wbBaseAssigns = Array.isArray(wbW1Before.assignments) ? wbW1Before.assignments : [];
-  const wbLocalDay0 = new Map();
-  for (const a of wbBaseAssigns) {
-    if (
-      a.date === day0Date &&
-      (a.slot ?? "primary") === "primary" &&
-      !a.is_external_support &&
-      (!a.service_scope || (a.service_scope.level === "ward" && a.service_scope.id === s33.ward_b))
-    ) {
-      wbLocalDay0.set(a.staff, a.shift_code);
-    }
-  }
-  const wbStaffCodes = [...wbLocalDay0.keys()].sort();
+  const wbDates = Array.isArray(wbW1Before.dates) ? wbW1Before.dates : [day0Date];
   let wbPair = null;
-  for (let i = 0; i < wbStaffCodes.length && !wbPair; i += 1) {
-    for (let j = i + 1; j < wbStaffCodes.length && !wbPair; j += 1) {
-      const c1 = wbLocalDay0.get(wbStaffCodes[i]);
-      const c2 = wbLocalDay0.get(wbStaffCodes[j]);
-      if (c1 !== c2) wbPair = { s1: wbStaffCodes[i], c1, s2: wbStaffCodes[j], c2 };
+  let wbSwapDate = day0Date;
+  let wbSwapDayIdx = 0;
+  for (let dIdx = 0; dIdx < wbDates.length && !wbPair; dIdx += 1) {
+    const candidateDate = wbDates[dIdx];
+    const wbLocalDay = new Map();
+    for (const a of wbBaseAssigns) {
+      if (
+        a.date === candidateDate &&
+        (a.slot ?? "primary") === "primary" &&
+        !a.is_external_support &&
+        (!a.service_scope || (a.service_scope.level === "ward" && a.service_scope.id === s33.ward_b))
+      ) {
+        wbLocalDay.set(a.staff, a.shift_code);
+      }
+    }
+    const wbStaffCodes = [...wbLocalDay.keys()].sort();
+    for (let i = 0; i < wbStaffCodes.length && !wbPair; i += 1) {
+      for (let j = i + 1; j < wbStaffCodes.length && !wbPair; j += 1) {
+        const c1 = wbLocalDay.get(wbStaffCodes[i]);
+        const c2 = wbLocalDay.get(wbStaffCodes[j]);
+        if (c1 !== c2) {
+          wbPair = { s1: wbStaffCodes[i], c1, s2: wbStaffCodes[j], c2 };
+          wbSwapDate = candidateDate;
+          wbSwapDayIdx = dIdx;
+        }
+      }
     }
   }
-  assert.ok(wbPair, "S33: expected two Ward B local nurses with different day-0 shifts to swap");
+  assert.ok(wbPair, "S33: expected two Ward B local nurses with different shifts to swap");
   const crossWardBeforeB = wbBaseAssigns
     .filter(
       (a) =>
@@ -401,8 +620,8 @@ export async function verifyS33FortnightSplitPublish(args) {
       home_ward_id: a.home_ward_id ?? null,
     }));
 
-  await pickCellShift(wbPair.s1, day0Date, wbPair.c2);
-  await pickCellShift(wbPair.s2, day0Date, wbPair.c1);
+  await pickCellShift(wbPair.s1, wbSwapDate, wbPair.c2);
+  await pickCellShift(wbPair.s2, wbSwapDate, wbPair.c1);
   await page.locator(".status-line").getByText("当前违规 0 处").waitFor({ timeout: 15000 });
   await btn(page, "保存").first().click();
   await page.locator(".status-line").getByText("草案 v2").waitFor({ timeout: 15000 });
@@ -410,8 +629,8 @@ export async function verifyS33FortnightSplitPublish(args) {
   await selectWardByName(page, "双周二区（合成）");
   await selectPeriodByText(page, "2027-04-05 至 2027-04-11");
   await page.locator(".status-line").getByText("草案 v2").waitFor({ timeout: 15000 });
-  const wbCellS1Text = await page.locator(`[data-cell="${wbPair.s1}|${day0Date}"]`).innerText();
-  const wbCellS2Text = await page.locator(`[data-cell="${wbPair.s2}|${day0Date}"]`).innerText();
+  const wbCellS1Text = await page.locator(`[data-cell="${wbPair.s1}|${wbSwapDate}"]`).innerText();
+  const wbCellS2Text = await page.locator(`[data-cell="${wbPair.s2}|${wbSwapDate}"]`).innerText();
   check(
     wbCellS1Text.includes(wbPair.c2) && wbCellS2Text.includes(wbPair.c1),
     `R6-A P1-1: Ward B browser UI click-edit-save-reload persisted swapped shifts (${wbPair.s1}->${wbPair.c2}, ${wbPair.s2}->${wbPair.c1})`,
@@ -438,8 +657,8 @@ export async function verifyS33FortnightSplitPublish(args) {
       home_ward_id: a.home_ward_id ?? null,
     }));
   assert.deepEqual(crossWardAfterB, crossWardBeforeB, "R6-A P1-1: Ward B external support rows & staff_id must stay 100% intact after UI save");
-  assert.equal(wbV2.cells[wbPair.s1][0], wbPair.c2);
-  assert.equal(wbV2.cells[wbPair.s2][0], wbPair.c1);
+  assert.equal(wbV2.cells[wbPair.s1][wbSwapDayIdx], wbPair.c2);
+  assert.equal(wbV2.cells[wbPair.s2][wbSwapDayIdx], wbPair.c1);
   check(true, "R6-A P1-1: Ward B server API confirmed external support rows, staff_id & edited shifts intact");
 
   await page.setViewportSize({ width: 390, height: 844 });
