@@ -14,4 +14,4 @@
 - [x] T4 S36 方案 S1（AC-03）。第 4 段在呼叫弹窗选择 OC01 距 `firstDate` ≥ 2 天的最后一条已发布排班（断言存在），呼叫/到岗/重复签到/交接相对该日期；其余断言不变。
   - 绿（T2 同一方法，固定 `firstDate+1 00:30`）：`firstDate=2026-12-01`，回填事件移到 `2026-12-07`（窗口 12-08 00:15–02:30），移动端 `called_at=2026-12-02T00:28+08:00 -> 201`，exit 0。
   - 原文件本机 `node e2e/s36-tiered-oncall-ledger.mjs`：20 项通过，含跨午夜回填与 135 分钟断言。
-- [ ] T5 收口：focused 门禁受控提交；不推送，除非用户同意。云端效果需推送后由 CI 验证。
+- [x] T5 收口：`fe34c9b` 以 focused 模式受控提交（不是全量）：engine/api 风格与 Pyright、web 构建、vitest 77 项、`grid-200.mjs` 40 项（本机 p95 18.20ms）、`s36-tiered-oncall-ledger.mjs` 20 项通过。首次门禁因 worktree 缺 engine 虚拟环境（离线缓存缺 hypothesis）在第一步失败、未提交，`uv sync --frozen` 后重跑。未推送；云端效果需推送后由 CI 验证。
