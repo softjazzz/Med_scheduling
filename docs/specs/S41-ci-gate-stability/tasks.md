@@ -15,3 +15,4 @@
   - 绿（T2 同一方法，固定 `firstDate+1 00:30`）：`firstDate=2026-12-01`，回填事件移到 `2026-12-07`（窗口 12-08 00:15–02:30），移动端 `called_at=2026-12-02T00:28+08:00 -> 201`，exit 0。
   - 原文件本机 `node e2e/s36-tiered-oncall-ledger.mjs`：20 项通过，含跨午夜回填与 135 分钟断言。
 - [x] T5 收口：`fe34c9b` 以 focused 模式受控提交（不是全量）：engine/api 风格与 Pyright、web 构建、vitest 77 项、`grid-200.mjs` 40 项（本机 p95 18.20ms）、`s36-tiered-oncall-ledger.mjs` 20 项通过。首次门禁因 worktree 缺 engine 虚拟环境（离线缓存缺 hypothesis）在第一步失败、未提交，`uv sync --frozen` 后重跑。未推送；云端效果需推送后由 CI 验证。
+- [x] T6 云端验证（用户授权推送，2026-12-02）：推送 `codex/ci-flake-investigation`（HEAD `d8e6a1b`），运行 46780818448。Engine、API、Harness 通过；Web 任务里 grid-200 四组掉帧都是 0，200/1440 打印 `REPORT ONLY (ci) met: p95 16.70ms`，40 项通过。随后 `run.mjs` 在 `unsaved-navigation` 步骤失败：点击 AntD 下拉选项 `2041-02-05 至 2041-02-11` 时，元素先在视口外，随后从 DOM 脱离，30 秒超时。所以 S36 这次**没跑到**，修正后的 S36 尚无云端结果。该失败与本切片的两项修正无关，属于第三类不稳定：AntD 下拉虚拟列表点击。早先运行 46641134408（`a7aabf4`）在另一步骤点选项 `S001` 时也这样超时。不在本切片范围，另行处理。
