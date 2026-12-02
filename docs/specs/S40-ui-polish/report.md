@@ -63,4 +63,4 @@
 - 云端与本机的差别：Linux 共享机器；200 人桌面 p95 只报告，该次 33.40ms **未达标**。
 - **待补**：最终代码的 200 人滚动性能未在本机空闲条件下验证。补测方法：关掉后台应用、接电，在 `web/` 下运行 `npm run build` 和 `node e2e/grid-200.mjs`（不设 `NSCHED_PERF_PROFILE`）。
 - 收口提交 `1a001ae`（相对 `c8e083e` 只改 Markdown）：运行 46856573635 各任务通过，`run.mjs` 741、S29 30、s40-ui-polish 29、s40-pages 94、s40-mobile 60 项。200 人桌面 p95 33.40ms **未达标**（只报告），max 33.40ms、long task 0。
-- 741 比上次少 1 项：`s32-joint-solve-drawer.mjs` 的“head_nurse does not see department joint solve mode”没有执行。该检查只在智能排班按钮当时已出现且可用时运行，否则**静默跳过**（既有写法，S40/S41 未改该文件）。该权限检查因此在这次运行中没有得到验证；上次运行通过。未修改。
+- 741 比上次少 1 项：`s32-joint-solve-drawer.mjs` 的“head_nurse does not see department joint solve mode”没有执行。该检查只在智能排班按钮当时已出现且可用时运行，否则**静默跳过**（既有写法，S40/S41 未改该文件）。该权限检查因此在这次运行中没有得到验证；上次运行通过。随后已修，见 [S41 T9](../S41-ci-gate-stability/tasks.md)。

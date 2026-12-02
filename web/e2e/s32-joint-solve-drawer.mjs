@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
+import { chooseOption } from "./select-option.mjs";
 
 async function signInWithToken(page, baseUrl, token) {
   await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
@@ -26,7 +27,7 @@ async function selectWardByName(page, wardName) {
 }
 
 export async function verifyS32JointSolveDrawer(args) {
-  const { page, baseUrl, token, nurseToken, s32 } = args;
+  const { page, baseUrl, wardId, token, nurseToken, s32 } = args;
   assert.ok(s32?.dept_head_nurse_token, "S32 requires s32 fixture from e2e_env.py");
   const checks = [];
   const check = (cond, msg) => {
@@ -36,9 +37,21 @@ export async function verifyS32JointSolveDrawer(args) {
 
   await page.setViewportSize({ width: 1440, height: 900 });
 
+  // An unpublished synthetic period in the head nurse's ward: without one the toolbar has no
+  // smart solve trigger, and the role checks below would pass or be skipped without testing anything.
+  const created = await fetch(`${baseUrl}/api/v1/wards/${wardId}/periods`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+    body: JSON.stringify({ start_date: "2012-03-05", end_date: "2012-03-11", holidays: [] }),
+  });
+  assert.ok(created.ok, `create S32 role-check period: ${created.status}`);
+  const roleWard = (await (await fetch(`${baseUrl}/api/v1/me`, { headers: { Authorization: `Bearer ${token}` } })).json())
+    .wards.find((ward) => ward.id === wardId).name;
+
   // 1. Nurse role must NOT see the smart solve write trigger
   if (nurseToken) {
     await signInWithToken(page, baseUrl, nurseToken);
+    await page.locator(".period-select").waitFor(); // toolbar rendered, so an absent trigger means something
     const nurseTriggerCount = await page.locator('[data-testid="smart-solve-trigger"]').count();
     check(nurseTriggerCount === 0, "S32 AC-07: nurse role does not render 智能排班 button");
   }
@@ -46,14 +59,15 @@ export async function verifyS32JointSolveDrawer(args) {
   // 2. Head nurse can open drawer for single-ward mode, but does NOT see dept_joint mode
   await signInWithToken(page, baseUrl, token);
   const headTrigger = page.locator('[data-testid="smart-solve-trigger"]');
-  if ((await headTrigger.count()) > 0 && !(await headTrigger.isDisabled())) {
-    await headTrigger.click();
-    await page.locator('[data-testid="smart-solve-drawer"]').waitFor();
-    const headJointCount = await page.locator('[data-testid="mode-dept-joint"]').count();
-    check(headJointCount === 0, "S32 AC-07: head_nurse does not see department joint solve mode");
-    await page.locator(".smart-solve-drawer .ant-drawer-close").click();
-    await page.locator('[data-testid="smart-solve-drawer"]').waitFor({ state: "detached" });
-  }
+  await selectWardByName(page, roleWard);
+  await chooseOption(page, ".period-select", "2012-03-05 至 2012-03-11");
+  await headTrigger.click(); // waits for the trigger to be visible and enabled; fails otherwise
+  await page.locator('[data-testid="smart-solve-drawer"]').waitFor();
+  await page.locator('[data-testid="mode-rotation-matrix"]').waitFor(); // mode list rendered
+  const headJointCount = await page.locator('[data-testid="mode-dept-joint"]').count();
+  check(headJointCount === 0, "S32 AC-07: head_nurse does not see department joint solve mode");
+  await page.locator(".smart-solve-drawer .ant-drawer-close").click();
+  await page.locator('[data-testid="smart-solve-drawer"]').waitFor({ state: "detached" });
 
   // 3. Sign in as S32 dept_head_nurse (2 wards in DEPT_S32: 联合一区 & 联合二区)
   await signInWithToken(page, baseUrl, s32.dept_head_nurse_token);
