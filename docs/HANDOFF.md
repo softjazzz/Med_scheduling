@@ -1,5 +1,7 @@
 # 交接文档
 
+> **2026-12-01 S41 云端门禁稳定（分支 `codex/ci-flake-investigation`，基于 `cb493f5`，独立于 S40，未推送）：** 见[S41规格](specs/S41-ci-gate-stability/spec.md)与[任务](specs/S41-ci-gate-stability/tasks.md)。用户批准：grid-200 在 `ci.yml` 设 `NSCHED_PERF_PROFILE=ci` 时 p95 只报告、max≤100ms 与 long task=0 阻塞，本机判据不变；S36 跨午夜回填改用 OC01 距 firstDate ≥2 天的排班，修复 CI 在上海 00:15–02:30 的 409。专项模式提交，非全量；云端效果待推送后验证。本机 grid-200 也会掉 ≥4 帧，全量门禁仍可能因负载失败。
+
 > **S25 视觉校正** 已按用户指定的1487×1058稿修订工作台构图，AC-08、红绿与同尺寸实景见[S25报告末节](specs/S25-aurora-workbench/report.md)。本次为前端模块修订，受控专项范围见提交说明。下段全量结果对应首版。
 
 > **2026-11-17 S25 UI4 工作台改造完成（优先于下方历史状态）：** 用户选定Scribe UI4极光玻璃效果稿并授权实现，分支`codex/s25-aurora-workbench`基于main `356d0be`，见[S25规格](specs/S25-aurora-workbench/spec.md)、[完成报告](specs/S25-aurora-workbench/report.md)。保留原React/Ant Design/API/业务守卫，只改外壳与班表呈现、本地字体、短周期列宽；原导航/生成/发布/锁定/版本/导出/修复与390px合同保留。

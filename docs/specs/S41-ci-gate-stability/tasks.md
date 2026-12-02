@@ -6,6 +6,12 @@
   - 红（`REPRO_AT=00:30`，exit 1）：`called_at=2026-12-02T00:28:00+08:00 -> 409 ONCALL_DUTY_CONFLICT`，`conflict_kind=active_oncall_event`，指向 OC01 的第 4 段事件（`duty_date=2026-12-01`，到岗 `2026-12-02T00:15+08:00`，交接 `02:30+08:00`），失败消息与 CI 运行 46690478654 相同：`create mobile call event: 409`。
   - 对照（`REPRO_AT=02:40`，exit 0）：同一副本 `called_at=02:38+08:00 -> 201`，16 项检查通过。冲突仅由第 4 段回填窗口 [00:15, 02:30) 引起，已证实。
   - 本机不复现的原因：本机浏览器时区为上海，`firstDate+1 00:15` 总在未来。
-- [ ] T3 待用户选定 grid-200 方案（spec §2.4，推荐 A）后，先改 S08 spec/本规格，再写红灯，再实现。
-- [ ] T4 待用户确认 S36 方案（spec §3.3，推荐 S1）后实施；绿灯需含：原文件本机通过、用 T2 副本方法验证固定 00:30 时不再冲突。
-- [ ] T5 收口：focused 门禁受控提交；不推送，除非用户同意。
+- [x] T3 grid-200 方案 A（AC-01、AC-02）。先改 S08 spec AC-09（云端补充段）与本规格 §5。
+  - 红：新增 `web/e2e/grid-200-gate.test.mjs`（vitest include 增加 `e2e/**/*.test.mjs`），`grid-200-gate.mjs` 不存在时测试文件加载失败（1 failed, no tests）。
+  - 绿：新增纯函数 `grid-200-gate.mjs`，7 项通过：未设/空为 local，仅 `ci` 为 ci，其余值抛错；local 下阻塞项与原两条标签逐字相同；用云端 46690433348 的样本（5 帧 33.3ms）ci 不阻塞、local 阻塞；S08 红灯形态（long task、max 120ms）在 ci 下仍阻塞。
+  - 接线：`grid-200.mjs` 只经该函数判定，只报告项写入 `metrics.reported_only` 并打印 `REPORT ONLY`；`ci.yml` 仅在 run.mjs 步骤设 `NSCHED_PERF_PROFILE=ci`。
+  - 本机真实浏览器（`node e2e/grid-200.mjs`，40 项）：未设变量 exit 0，p95 16.90ms，long task 只报告；`ci` exit 0，**本次本机也掉 6 帧，p95 33.30ms，按 ci 只报告**，max 50.10ms、long task 0 阻塞通过；`bogus` exit 1，报 `NSCHED_PERF_PROFILE must be unset or "ci"`。注意：本机同样会出现 ≥4 帧掉帧，本机全量门禁的 p95 判据未改，仍可能因机器负载失败。
+- [x] T4 S36 方案 S1（AC-03）。第 4 段在呼叫弹窗选择 OC01 距 `firstDate` ≥ 2 天的最后一条已发布排班（断言存在），呼叫/到岗/重复签到/交接相对该日期；其余断言不变。
+  - 绿（T2 同一方法，固定 `firstDate+1 00:30`）：`firstDate=2026-12-01`，回填事件移到 `2026-12-07`（窗口 12-08 00:15–02:30），移动端 `called_at=2026-12-02T00:28+08:00 -> 201`，exit 0。
+  - 原文件本机 `node e2e/s36-tiered-oncall-ledger.mjs`：20 项通过，含跨午夜回填与 135 分钟断言。
+- [ ] T5 收口：focused 门禁受控提交；不推送，除非用户同意。云端效果需推送后由 CI 验证。
