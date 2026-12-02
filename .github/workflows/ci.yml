@@ -176,6 +176,10 @@ jobs:
         working-directory: web
         run: node e2e/s40-pages.mjs
 
+      - name: Real Chrome E2E (S40 mobile H5)
+        working-directory: web
+        run: node e2e/s40-mobile.mjs
+
   harness:
     name: Harness (nsched-bridge typecheck & tests)
     runs-on: ubuntu-latest

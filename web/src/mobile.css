@@ -1,0 +1,98 @@
+/* S40 stage 4 (AC-07): #/mobile H5 portal. Solid surfaces, no glass.
+   Control heights (44px) come from the local ConfigProvider in MobilePortal.tsx.
+   Uses tokens.css only. */
+
+.mobile-portal {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  max-width: 100vw;
+  /* clip, not hidden: hidden makes this a scroll container and the sticky header scrolls away. */
+  overflow-x: clip;
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+/* Top bar */
+.mobile-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 56px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-card);
+}
+.mobile-header-btn.ant-btn { padding-inline: 8px; color: var(--ink-2); }
+.mobile-header-title { display: flex; flex: 1; flex-direction: column; align-items: center; min-width: 0; }
+.mobile-header-title strong {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--fs-section);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-header-title span { font-size: var(--fs-caption); color: var(--ink-3); }
+
+/* Content */
+.mobile-body { flex: 1; min-width: 0; max-width: 100%; padding: 12px; }
+.mobile-period-bar { margin-bottom: var(--space-3); }
+.mobile-portal .ant-card { box-shadow: var(--shadow-1); }
+.mobile-portal .ant-card-head { min-height: 54px; }
+.mobile-portal .ant-card-head-title { font-weight: 600; }
+.mobile-portal .ant-radio-wrapper { min-height: 44px; align-items: center; }
+.mobile-portal .ant-list-item-action { margin-inline-start: var(--space-2); }
+
+/* Bottom navigation */
+.mobile-bottom-nav {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--surface-card);
+}
+.mobile-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 56px;
+  border: 0;
+  background: transparent;
+  box-shadow: inset 0 2px 0 transparent;
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+.mobile-nav-item .anticon { font-size: 18px; color: inherit; }
+.mobile-nav-item .ant-badge { color: inherit; }
+.mobile-nav-item.active { box-shadow: inset 0 2px 0 var(--brand); color: var(--brand); font-weight: 600; }
+.mobile-nav-item:focus-visible { outline: 2px solid var(--brand); outline-offset: -3px; }
+
+/* Two month panels are 560px wide: on a phone stack them and pin the popup inside the
+   viewport, so both months and their prev/next buttons stay reachable. */
+@media (max-width: 767px) {
+  .mobile-range-popup.ant-picker-dropdown {
+    position: fixed !important;
+    inset: 12px 16px auto !important;
+    display: flex;
+    justify-content: center;
+  }
+  .mobile-range-popup.ant-picker-dropdown-hidden { display: none; }
+  .mobile-range-popup .ant-picker-range-arrow { display: none !important; }
+  .mobile-range-popup .ant-picker-panels { flex-direction: column; }
+  .mobile-range-popup .ant-picker-panel-container { max-height: calc(100vh - 24px); overflow-y: auto; }
+}

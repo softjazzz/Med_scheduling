@@ -3,6 +3,7 @@ import "./tokens.css";
 import "./aurora.css";
 import "./shell.css";
 import "./pages.css";
+import "./mobile.css";
 
 import { App as AntApp, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
@@ -42,7 +43,6 @@ createRoot(root).render(
         Modal: { borderRadiusLG: 20, titleFontSize: 16 },
         Tag: { defaultBg: "#f3f6fb" },
         Segmented: { trackBg: "rgba(14,22,48,.06)" },
-        Alert: { borderRadiusLG: 12 },
       },
     }}>
       <AntApp>

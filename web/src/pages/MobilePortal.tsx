@@ -14,6 +14,7 @@ import {
   Badge,
   Button,
   Card,
+  ConfigProvider,
   DatePicker,
   Empty,
   Form,
@@ -73,7 +74,21 @@ interface WishValues {
   shift_codes?: string[];
 }
 
+// S40 AC-07: 44px touch targets, scoped to the H5 portal (desktop keeps its own control heights).
+const TOUCH = { controlHeight: 44, controlHeightSM: 44 };
+const TOUCH_THEME = {
+  components: { Button: TOUCH, Input: TOUCH, Select: { ...TOUCH, optionHeight: 44 }, DatePicker: { controlHeight: 44 } },
+};
+
 export function MobilePortal() {
+  return (
+    <ConfigProvider theme={TOUCH_THEME}>
+      <PortalContent />
+    </ConfigProvider>
+  );
+}
+
+function PortalContent() {
   const session = useSession();
   const { message } = App.useApp();
   const base = wardPath(session);
@@ -857,7 +872,7 @@ export function MobilePortal() {
                   onFinish={handleSubmitWish}
                 >
                   <Form.Item name="range" label="日期范围" rules={[{ required: true }]}>
-                    <DatePicker.RangePicker className="full" />
+                    <DatePicker.RangePicker className="full" classNames={{ popup: { root: "mobile-range-popup" } }} />
                   </Form.Item>
                   <Form.Item name="wish_mode" label="偏好">
                     <Radio.Group
@@ -1029,7 +1044,7 @@ export function MobilePortal() {
                       style={{ display: "block", padding: "8px 0" }}
                       data-testid="mobile-notification-item"
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                         <Tag color={item.read_at ? "default" : "blue"}>
                           {BCC_EVENT_TYPE_TEXT[item.event_type] ?? item.event_type}
                         </Tag>
@@ -1058,6 +1073,7 @@ export function MobilePortal() {
         <button
           type="button"
           className={`mobile-nav-item${tab === "roster" ? " active" : ""}`}
+          aria-current={tab === "roster" ? "page" : undefined}
           onClick={() => setTab("roster")}
           data-testid="mobile-nav-roster"
         >
@@ -1067,6 +1083,7 @@ export function MobilePortal() {
         <button
           type="button"
           className={`mobile-nav-item${tab === "actions" ? " active" : ""}`}
+          aria-current={tab === "actions" ? "page" : undefined}
           onClick={() => setTab("actions")}
           data-testid="mobile-nav-actions"
         >
@@ -1076,10 +1093,11 @@ export function MobilePortal() {
         <button
           type="button"
           className={`mobile-nav-item${tab === "inbox" ? " active" : ""}`}
+          aria-current={tab === "inbox" ? "page" : undefined}
           onClick={() => setTab("inbox")}
           data-testid="mobile-nav-inbox"
         >
-          <Badge count={inbox.unread_count} size="small" offset={[6, -2]}>
+          <Badge count={inbox.unread_count} size="small" offset={[8, 2]}>
             <BellOutlined />
           </Badge>
           <span>通知</span>

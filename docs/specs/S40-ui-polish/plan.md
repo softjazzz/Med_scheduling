@@ -8,7 +8,7 @@
    - `RosterGrid.tsx`：单元格追加 `weekend`/`holiday` 类名，不改虚拟化、memo 与回调。
    - `aurora.css`：命令组分隔、状态语义色、网格周末列、浮层层级。
 3. **阶段 3**：`styles.css`/新建 `pages.css` 为 `.page` 统一页头、筛选栏、卡片、表格；看板指标卡。逐页 1440/390 实景核对。
-4. **阶段 4**：`MobilePortal` 相关样式，S35 回归。
+4. **阶段 4**：先写 `web/e2e/s40-mobile.mjs` 并在阶段 3 构建上跑红。`styles.css` 的 `.mobile-*` 规则移到新建 `mobile.css` 并改用 token；`MobilePortal.tsx` 外包一层局部 `ConfigProvider`（只改 Button/Select/Input/DatePicker 的控件高度），底部导航加 `aria-current`；数据加载、权限与回调不动。S35、S36、S37 回归。
 5. 每阶段：typecheck、单测、构建、LF 检查；真实浏览器跑 `aurora-workbench.mjs`、`grid-200.mjs`、`s40-ui-polish.mjs` 及受影响切片。提交按 AGENTS.md 用 `tools/commit-checked.sh --mode focused`，最终集成后跑一次默认全量门禁。
 
 ## 过程记录
