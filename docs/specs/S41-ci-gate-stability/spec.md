@@ -92,6 +92,31 @@ GitHub Actions “Full CI Gate”（`.github/workflows/ci.yml` 的 Web 任务）
 
 推荐 S1。
 
+## 3A. 问题三：AntD 下拉选项点击 30 秒超时（2026-12-02 用户确认按本节实施）
+
+### 3A.1 证据
+
+- 运行 46780818448（`d8e6a1b`）：`unsaved-navigation` 的 `choose()` 点击 `2041-02-05 至 2041-02-11` 超时。年份 2041 是该文件第 7 次 `setup()`，即 `history-branch` 的 **390px** 分支的 `open()`。调用日志：resolved → 滚动 → element is outside of the viewport → not stable → detached from the DOM，循环到 30 秒。
+- 运行 46641134408（`a7aabf4`）：S35 在 **390×844** 下点 `S001`，形态相同；`cb493f5` 只在 s35 文件里局部修补。
+- 期间列表按 `start_date DESC` 返回；整套 run.mjs 前面的步骤建了很多更晚的期间，目标被推到 AntD Select 虚拟列表的边缘。AntD 6 只渲染约 10 个选项（可见 8 个），列表容器 `.ant-select-dropdown-list-holder` 为 `overflow: hidden`，由自身的滚轮处理滚动。
+
+### 3A.2 根因
+
+各 e2e 文件各写一份“点开 → 按文字点选项”的写法，全靠 Playwright 的通用自动滚动去够虚拟列表里的选项。这有两种失败：
+
+1. **确定性**：目标不在已渲染窗口内，DOM 里根本没有，定位器等满 30 秒。本机已稳定复现（T7 红灯）。
+2. **间歇性**：目标已渲染但被裁掉，Playwright 直接改列表容器的滚动位置，虚拟列表随即重渲染，节点移动或被替换，点击前的稳定性检查反复失败。CI 日志是这一形态；本机（含 20 倍 CPU 降速）未复现，属推断。
+
+### 3A.3 修正
+
+新增共享模块 `web/e2e/select-option.mjs`，所有通用单选下拉改用它：
+
+- `chooseOption(page, select, text)`：字段已显示目标则不操作；字段滚到视口中央并等稳定；打开；用字段的 `aria-controls` 找到**它自己的**弹层并等动画结束；`revealOption`；只点一次；等弹层关闭，3 秒内不关闭即报错。
+- `revealOption(page, dropdown, text)`：鼠标移到列表上，用**真实滚轮**逐屏滚动（目标不在窗口时先回到顶部，再向下扫描），每步等列表静止；目标出现后按被裁掉的像素数补滚，直到完整可见且位置稳定。滚到底仍找不到就报“不在列表中”。这是遍历列表，不重试点击。
+- run.mjs 与 selector-fidelity 的 `pickOption` 保留各自的点击后核对，只把“找到并显示选项”换成 `dropdownOf` + `revealOption`，`settle` 改为共享。
+
+不改业务代码与断言，不加重试，不改超时。其余 s29–s39 文件里直接点选项的写法本次不动（S35 除外），列为后续。
+
 ## 4. 不在本切片范围
 
 - 不改 `ci.yml` 以外的门禁脚本，不改业务代码与 API。
@@ -102,3 +127,5 @@ GitHub Actions “Full CI Gate”（`.github/workflows/ci.yml` 的 Web 任务）
 - **AC-01** 判据集中在纯函数 `web/e2e/grid-200-gate.mjs`：未设或空的 `NSCHED_PERF_PROFILE` 为 local，`ci` 为 ci，其他值抛错。local 下桌面 200 人判据与原来逐字相同（p95 ≤ 33ms、max ≤ 100ms 阻塞，long task 只报告）；ci 下 p95 只报告，max ≤ 100ms 与 long task = 0 阻塞。用云端真实失败样本（5 帧 33.3ms）与 S08 红灯形态（含 long task、max 超 100ms）做单元测试。
 - **AC-02** `grid-200.mjs` 只通过该函数判定；只报告项写入输出与 metrics，不计入通过数。`ci.yml` 只在 Web 任务设 `NSCHED_PERF_PROFILE=ci`。
 - **AC-03** S36 第 4 段跨午夜回填使用 OC01 的、距 `firstDate` ≥ 2 天的已发布大科二值排班（断言该间隔），呼叫/到岗/重复签到/交接时刻相对该日期；其余断言与 135 分钟结论不变。T2 的复现方法在修正后固定 00:30 不再 409；原文件本机通过。
+- **AC-04** `web/e2e/select-option-acceptance.mjs` 建 16 个合成期间（2001–2016，排在列表底部），在 1440px 与 390×844 下依次选 2001（最后一项，打开时不在 DOM）、2008、2016（在当前选中项上方的窗口外）、2003，每次核对字段显示；旧写法红，新写法绿。
+- **AC-05** unsaved-navigation、s24、absence、print-export、holiday-stale、aurora-workbench、s35 的单选下拉，以及 run.mjs、selector-fidelity 的 `pickOption` 都经 `select-option.mjs`；这些文件单独运行通过。

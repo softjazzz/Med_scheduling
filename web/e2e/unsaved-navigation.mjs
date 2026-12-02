@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
+import { chooseOption } from "./select-option.mjs";
 
 const CASES = ["menu", "hash", "history", "history-race", "history-branch", "history-latest", "period", "ward", "version", "mobile"];
 const QUESTION = "放弃未保存的修改？";
@@ -47,13 +48,7 @@ export async function verifyUnsavedNavigation({ page, baseUrl, wardId, token, mu
     assert.deepEqual(head.cells, fixture.cells, `${description}: unsaved edits never persist`);
     check(list.length === versions, `${description}: navigation creates no roster version`);
   };
-  const choose = async (target, selectClass, optionText) => {
-    const sel = target.locator(`${selectClass}:visible`);
-    await sel.scrollIntoViewIfNeeded();
-    if ((await sel.innerText()).trim() === optionText) return;
-    await sel.click();
-    await target.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: optionText }).click();
-  };
+  const choose = (target, selectClass, optionText) => chooseOption(target, selectClass, optionText);
   // Ward and period are chosen explicitly; nothing relies on default ordering.
   const wardName = async (bearer) => {
     const me = await (await fetch(`${baseUrl}/api/v1/me`, { headers: { Authorization: `Bearer ${bearer}` } })).json();

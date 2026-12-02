@@ -5,24 +5,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
-
-// Wait until an element has no running animations and keeps the same position for
-// consecutive frames, so a click lands where the element finally rests.
-async function settle(locator, what) {
-  const still = await locator.evaluate(async (element) => {
-    await Promise.all(element.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)));
-    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    let last = JSON.stringify(element.getBoundingClientRect());
-    for (let i = 0; i < 30; i += 1) {
-      await frame();
-      const now = JSON.stringify(element.getBoundingClientRect());
-      if (now === last) return true;
-      last = now;
-    }
-    return false;
-  });
-  if (!still) throw new Error(`${what} kept moving and never settled`);
-}
+import { dropdownOf, revealOption, settle } from "./select-option.mjs";
 
 async function pickOption(page, combo, text) {
   // Long rule pages put the editor near the viewport edge; scrolling while the dropdown
@@ -30,12 +13,9 @@ async function pickOption(page, combo, text) {
   await combo.scrollIntoViewIfNeeded();
   await settle(combo, "selector field");
   await combo.click();
-  const dropdown = page.locator(".ant-select-dropdown:visible");
-  await dropdown.waitFor();
-  const option = dropdown.locator(".ant-select-item-option", { hasText: text }).first();
-  await option.scrollIntoViewIfNeeded();
-  await settle(dropdown, "selector dropdown");
-  await settle(option, `selector option “${text}”`);
+  // The option may sit outside AntD's rendered virtual-list window (S41 T7).
+  const dropdown = await dropdownOf(page, combo);
+  const option = await revealOption(page, dropdown, text);
   const wasSelected = await option.evaluate((element) => element.classList.contains("ant-select-item-option-selected"));
   await option.click();
   // The click must visibly toggle the option (select, or deselect one already chosen)

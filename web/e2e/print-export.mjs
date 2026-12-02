@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
+import { chooseOption } from "./select-option.mjs";
 
 export async function verifyPrintExport({ page, baseUrl, wardId, token, grid, multiward }) {
   const checks = [];
@@ -107,10 +108,7 @@ export async function verifyPrintExport({ page, baseUrl, wardId, token, grid, mu
     // AC-D3: the workbench download name follows the same rule.
     await tab.goto(`${baseUrl}/#/workbench`);
     await tab.reload();
-    const choose = async (selectClass, text) => {
-      await tab.locator(`${selectClass}:visible`).click();
-      await tab.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: text }).click();
-    };
+    const choose = (selectClass, text) => chooseOption(tab, selectClass, text);
     if ((await tab.locator(".ward-select").innerText()).trim() !== names.get(grid.ward)) await choose(".ward-select", names.get(grid.ward));
     await choose(".period-select", published.label);
     await tab.getByText(/^当前违规 \d+ 处$/).waitFor();

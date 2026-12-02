@@ -4,6 +4,7 @@ import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
+import { chooseOption } from "./select-option.mjs";
 
 export async function verifyAuroraWorkbench(args, onlyCase = "all") {
   const { page, baseUrl, wardId, token } = args;
@@ -63,11 +64,9 @@ export async function verifyAuroraWorkbench(args, onlyCase = "all") {
     const wardName = me.wards.find((w) => w.id === wardId).name;
     await page.locator(".ward-select").first().waitFor();
     if (!(await page.locator(".ward-select").first().innerText()).includes(wardName)) {
-      await page.locator(".ward-select").first().click();
-      await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: wardName }).click();
+      await chooseOption(page, page.locator(".ward-select").first(), wardName);
     }
-    await page.locator(".period-select").click();
-    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "2044-11-14 至 2044-11-20" }).click();
+    await chooseOption(page, page.locator(".period-select").first(), "2044-11-14 至 2044-11-20");
     await page.locator(".grid-scroll").waitFor();
     const textSizes = (selectors) => page.evaluate((items) => items.map((item) =>
       getComputedStyle(document.querySelector(item)).fontSize), selectors);
