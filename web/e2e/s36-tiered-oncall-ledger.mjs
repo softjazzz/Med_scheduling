@@ -234,12 +234,28 @@ export async function verifyS36TieredOncallLedger(args) {
   await page.getByRole("tab", { name: "呼叫与事件台账" }).click();
   await page.locator('[data-testid="oncall-events-tab"]').waitFor({ timeout: 10000 });
 
-  // Open Call Modal and initiate cross-midnight call at 23:30 on firstDate
+  // S41: the backfilled cross-midnight event must never sit next to "now". firstDate is the
+  // browser's today (UTC on CI), so its next night overlaps the real-time mobile call in
+  // section 5 between Shanghai 00:15 and 02:30. Use an OC01 duty >= 2 days after firstDate:
+  // its window then starts >= 2 days after Shanghai's today in any browser time zone.
+  const dayIndex = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+  const crossDate = schedListRes.data
+    .filter((s) => s.staff_id === s36.nurse_staff_id && dayIndex(s.duty_date) - dayIndex(firstDate) >= 2)
+    .map((s) => s.duty_date)
+    .sort()
+    .at(-1);
+  assert.ok(crossDate, `S41: an OC01 Tier-2 duty >= 2 days after ${firstDate} is required for the cross-midnight backfill`);
+
+  // Open Call Modal and initiate cross-midnight call at 23:30 on crossDate
   await page.locator('[data-testid="oncall-call-btn"]').click();
   const callModal = page.locator('[data-testid="oncall-call-modal"]');
   await callModal.waitFor({ timeout: 5000 });
-  const nextDate = addDaysIso(firstDate, 1);
-  await callModal.locator('[data-testid="call-at-input"]').fill(`${firstDate} 23:30`);
+  const nextDate = addDaysIso(crossDate, 1);
+  await callModal.locator('[data-testid="call-schedule-select"]').click();
+  const scheduleOptions = page.locator(".ant-select-dropdown:visible").last();
+  await scheduleOptions.waitFor({ timeout: 5000 });
+  await scheduleOptions.locator(".ant-select-item-option", { hasText: `${crossDate} · ${s36.nurse_name}` }).first().click();
+  await callModal.locator('[data-testid="call-at-input"]').fill(`${crossDate} 23:30`);
   await callModal.locator('[data-testid="call-reason-input"]').fill("S36夜间急诊手术增援");
   await page.locator(".ant-modal-footer button.ant-btn-primary").click();
   await page.getByText("已发起听班呼叫并发送私发通知").waitFor({ timeout: 10000 });
@@ -284,7 +300,7 @@ export async function verifyS36TieredOncallLedger(args) {
     `S36 AC-03: duplicate arrival rejected with 409 ONCALL_ALREADY_ARRIVED (got ${dupArrive.status} ${dupArrive.data?.code})`,
   );
 
-  // Handover cross-midnight at nextDate 02:30 via explicit Backfill toggle -> 135 min on firstDate
+  // Handover cross-midnight at nextDate 02:30 via explicit Backfill toggle -> 135 min on crossDate
   await page.locator('[data-testid^="event-handover-btn-"]').first().click();
   const handoverModal = page.locator('[data-testid="oncall-handover-modal"]');
   await handoverModal.waitFor({ timeout: 5000 });

@@ -23,6 +23,7 @@ import { verifyUnsavedNavigation } from "./unsaved-navigation.mjs";
 import { verifyPrintExport } from "./print-export.mjs";
 import { runAbsenceSuite } from "./absence-workbench.mjs";
 import { verifyS24Usability } from "./s24-usability.mjs";
+import { dropdownOf, revealOption, settle } from "./select-option.mjs";
 import { verifyAuroraWorkbench } from "./aurora-workbench.mjs";
 import { verifyS31WeeklyApproval } from "./s31-weekly-approval.mjs";
 import { verifyS32JointSolveDrawer } from "./s32-joint-solve-drawer.mjs";
@@ -122,37 +123,15 @@ function killTree(child) {
 const btn = (page, name) =>
   page.getByRole("button", { name: new RegExp(name.split("").join("\\s*")) });
 
-// Wait until an element has no running animations and keeps the same position for
-// consecutive frames, so a click lands where the element finally rests (as in
-// selector-fidelity.mjs).
-async function settle(locator, what) {
-  const still = await locator.evaluate(async (element) => {
-    await Promise.all(element.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)));
-    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    let last = JSON.stringify(element.getBoundingClientRect());
-    for (let i = 0; i < 30; i += 1) {
-      await frame();
-      const now = JSON.stringify(element.getBoundingClientRect());
-      if (now === last) return true;
-      last = now;
-    }
-    return false;
-  });
-  if (!still) throw new Error(`${what} kept moving and never settled`);
-}
-
 async function pickOption(page, combo, text) {
   // Scrolling while the dropdown is still positioning can move the option away from a
   // pending click; an ignored click then fails much later with a misleading message.
   await combo.scrollIntoViewIfNeeded();
   await settle(combo, "select field");
   await combo.click();
-  const dropdown = page.locator(".ant-select-dropdown:visible").last();
-  await dropdown.waitFor();
-  const option = dropdown.locator(".ant-select-item-option", { hasText: text }).first();
-  await option.scrollIntoViewIfNeeded();
-  await settle(dropdown, "select dropdown");
-  await settle(option, `select option “${text}”`);
+  // The option may sit outside AntD's rendered virtual-list window (S41 T7).
+  const dropdown = await dropdownOf(page, combo);
+  const option = await revealOption(page, dropdown, text);
   const wasSelected = await option.evaluate((element) => element.classList.contains("ant-select-item-option-selected"));
   await option.click();
   // One click, no retry. A single select closes once the click registered; a multiple

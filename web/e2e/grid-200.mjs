@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
+import { desktopScrollVerdicts, resolvePerfProfile } from "./grid-200-gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const output = path.join(here, "out");
@@ -123,6 +124,8 @@ export async function verifyGrid200({ page, baseUrl, grid, fixtures }) {
   const checks = [];
   const metrics = {
     schema_version: "nsched-s08-grid-browser/v1",
+    perf_profile: resolvePerfProfile(process.env),
+    reported_only: [],
     browser_version: page.context().browser().version(),
     node_version: process.version, platform: process.platform,
     fixture: { generator: "tools/synth/ward.py", data_seed: 7, days: 31, rule_scope: "isolated empty ruleset; display acceptance, not clinical scheduling quality" },
@@ -219,8 +222,13 @@ export async function verifyGrid200({ page, baseUrl, grid, fixtures }) {
         check(scrolling.framesMs.length > 0 && scrolling.scrollTop + scrolling.clientHeight >= scrolling.scrollHeight - 1, `${count}/${viewport.width}: fixed three-row frame steps reach the bottom`);
         check(scrolling.scrollLeft > 0 && scrolling.scrollLeft + scrolling.clientWidth >= scrolling.scrollWidth - 1, `${count}/${viewport.width}: real horizontal scrolling reaches the right edge`);
         if (count === 200 && viewport.width === 1440) {
-          check(scrolling.p95Ms <= 33, `200/1440: scroll frame p95 <= 33ms (${scrolling.p95Ms.toFixed(2)}ms)`);
-          check(scrolling.maxFrameMs <= 100, `200/1440: maximum frame <= 100ms (${scrolling.maxFrameMs.toFixed(2)}ms)`);
+          for (const verdict of desktopScrollVerdicts(metrics.perf_profile, scrolling)) {
+            if (verdict.blocking) check(verdict.pass, verdict.label);
+            else {
+              metrics.reported_only.push(verdict);
+              console.log(`REPORT ONLY (${metrics.perf_profile}) ${verdict.pass ? "met" : "NOT met"}: ${verdict.label}`);
+            }
+          }
         }
         check(scrolling.lastName.includes(`S${String(count).padStart(3, "0")}`) && scrolling.lastRowVisible, `${count}/${viewport.width}: final staff row is fully visible`);
         assert.deepEqual(scrolling.lastValues, cells[`S${String(count).padStart(3, "0")}`]);

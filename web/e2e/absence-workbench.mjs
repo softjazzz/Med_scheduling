@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runAbsenceAcceptance } from "./absence-browser-fixture.mjs";
+import { chooseOption } from "./select-option.mjs";
 
 const CASES = ["entry", "validation", "preview", "preview-race", "repair", "publish", "draft-head", "draft-head-mobile", "publish-blocked", "published-history", "cancel", "resume", "active-stale", "infeasible", "stale", "access"];
 
@@ -82,10 +83,7 @@ export async function verifyAbsenceWorkbench({ page, browser, baseUrl, wardId, t
     return { period, dates, cells, version: published.published_version, label: `${dates[0]} 至 ${dates[6]}` };
   };
   const fixture = await setupPeriod(starts[0], 0);
-  const choose = async (selector, optionText) => {
-    await page.locator(selector).click();
-    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: optionText }).click();
-  };
+  const choose = (selector, optionText) => chooseOption(page, selector, optionText);
   const open = async (target = fixture) => {
     await page.goto(`${baseUrl}/#/workbench`);
     await page.reload();
@@ -510,8 +508,7 @@ export async function verifyAbsenceWorkbench({ page, browser, baseUrl, wardId, t
       await nursePage.getByPlaceholder("nst_...").fill(nurseToken);
       await nursePage.getByRole("button", { name: /^登\s*录$/ }).click();
       await nursePage.getByText("排班工作台").first().waitFor();
-      await nursePage.locator(".period-select").click();
-      await nursePage.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: fixture.label }).click();
+      await chooseOption(nursePage, ".period-select", fixture.label);
       await nursePage.getByText(/^当前违规 \d+ 处$/).waitFor();
       check((await nursePage.getByRole("button", { name: "缺岗修复" }).count()) === 0, "a nurse session has no repair write entry in the DOM");
       check(nurseErrors.length === 0, "the nurse read-only workbench has no console errors");

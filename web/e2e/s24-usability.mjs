@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
+import { chooseOption } from "./select-option.mjs";
 
 const CASES = ["totals", "tables", "rule-form"];
 const START = "2041-03-04";
@@ -30,10 +31,7 @@ export async function verifyS24Usability({ page, baseUrl, wardId, token }, onlyC
     assert.ok(response.ok, `${method} ${suffix} returned ${response.status}`);
     return response.json();
   };
-  const choose = async (selectClass, optionText) => {
-    await page.locator(`${selectClass}:visible`).click();
-    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: optionText }).click();
-  };
+  const choose = (selectClass, optionText) => chooseOption(page, selectClass, optionText);
 
   // The ward is chosen explicitly; earlier suites may have left another ward selected.
   const me = await (await fetch(`${baseUrl}/api/v1/me`, { headers: { Authorization: `Bearer ${token}` } })).json();

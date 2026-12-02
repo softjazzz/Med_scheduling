@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
+import { chooseOption } from "./select-option.mjs";
 
 export async function verifyHolidayStale({ page, baseUrl, wardId, token }) {
   const checks = [];
@@ -41,8 +42,7 @@ export async function verifyHolidayStale({ page, baseUrl, wardId, token }) {
   const show = async () => {
     await page.goto(`${baseUrl}/#/workbench`);
     await page.reload();
-    await page.locator(".period-select:visible").click();
-    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: label }).click();
+    await chooseOption(page, ".period-select", label);
     await cell.waitFor();
     await page.getByText(/^当前违规 \d+ 处$/).waitFor();
   };

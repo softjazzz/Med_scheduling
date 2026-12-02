@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
+import { chooseOption } from "./select-option.mjs";
 
 async function signInWithToken(page, baseUrl, token, hash = "#/requests") {
   const normalized = hash.startsWith("#") ? hash : `#${hash}`;
@@ -483,16 +484,7 @@ export async function verifyS35RequestsMobileH5(args) {
   await page.locator('[data-testid="mobile-manager-draft-card"]').waitFor({ timeout: 10000 });
   const mgrCard = page.locator('[data-testid="mobile-manager-draft-card"]');
   await mgrCard.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  const pickMgrSelect = async (idx, optionText) => {
-    const sel = mgrCard.locator(".ant-select").nth(idx);
-    await sel.evaluate((el) => el.scrollIntoView({ block: "center" }));
-    await sel.click();
-    const dropdown = page.locator(".ant-select-dropdown:visible").last();
-    await dropdown.waitFor({ timeout: 10000 });
-    const opt = dropdown.locator(".ant-select-item-option", { hasText: optionText }).first();
-    await opt.scrollIntoViewIfNeeded();
-    await opt.click();
-  };
+  const pickMgrSelect = (idx, optionText) => chooseOption(page, mgrCard.locator(".ant-select").nth(idx), optionText);
   await pickMgrSelect(0, "S001");
   await pickMgrSelect(1, "2046-05-13");
   await pickMgrSelect(2, `（${keepShiftCode}）`);

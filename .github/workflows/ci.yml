@@ -162,6 +162,10 @@ jobs:
 
       - name: Real Chrome E2E (full run.mjs suite)
         working-directory: web
+        # S41: shared runners drop ~5% of vsync frames on their own; p95 is reported here and
+        # blocks only in the local full gate. max <= 100ms and zero long tasks still block.
+        env:
+          NSCHED_PERF_PROFILE: ci
         run: node e2e/run.mjs
 
       - name: Real Chrome E2E (S29 templates & governance)
