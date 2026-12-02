@@ -1,0 +1,154 @@
+/* S42-A scoped styles for Staff CRUD, Pregnancy Drawer, Specialist Auth, and Support Ward Auth.
+   Uses S40 tokens.css variables only; zero horizontal overflow at 1440x900 and 390x844;
+   no backdrop-filter on table/grid cells; no Alert borderRadiusLG override. */
+
+.staff-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.staff-subtoolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-inset);
+}
+
+.staff-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.staff-count-caption {
+  font-size: var(--fs-caption);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.staff-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-4);
+}
+
+.staff-absence-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.staff-absence-row .ant-form-item {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.staff-pregnancy-active-box {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-inset);
+  margin-bottom: var(--space-4);
+}
+
+.staff-pregnancy-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.staff-pregnancy-record-card {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-card);
+  margin-bottom: var(--space-3);
+}
+
+.staff-pregnancy-record-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.staff-pregnancy-meta {
+  font-size: var(--fs-caption);
+  color: var(--ink-3);
+  margin-top: var(--space-1);
+}
+
+.staff-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.staff-filter-control {
+  width: 168px;
+  max-width: 100%;
+}
+
+.staff-scope-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 104px auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.staff-scope-row .ant-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.staff-dept-select {
+  min-width: 220px;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .staff-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .staff-subtoolbar {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .staff-filter-control,
+  .staff-dept-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .staff-scope-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

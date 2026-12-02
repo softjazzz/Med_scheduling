@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../api/client";
 import type { NurseMyReportResponse, OrgReportCaliber } from "../api/types";
+import { AuditEventsTab } from "../components/AuditEventsTab";
 import { ExcelSupplementTab } from "../components/ExcelSupplementTab";
 import { HospitalInterfacesTab } from "../components/HospitalInterfacesTab";
 import { OrgReportsSummaryTab } from "../components/OrgReportsSummaryTab";
@@ -167,6 +168,21 @@ export function OrgReports() {
                 wardId={session.ward.id}
                 wardName={session.ward.name}
                 canWrite={canWriteExcel}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...(canViewBatches
+      ? [
+          {
+            key: "audit",
+            label: "病区审计日志",
+            children: (
+              <AuditEventsTab
+                active={activeTab === "audit"}
+                wardId={session.ward.id}
+                wardName={session.ward.name}
               />
             ),
           },

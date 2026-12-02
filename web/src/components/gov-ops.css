@@ -1,0 +1,127 @@
+/* S42-B scoped styles for hospital shift templates, multi-level rule governance,
+   ward audit log, and manual BCC dispatch. Uses tokens.css variables only.
+   No backdrop-filter on any table, grid, or panel cell. */
+
+.gov-ops-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.gov-ops-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gov-ops-hint {
+  font-size: var(--fs-caption);
+  color: var(--ink-3);
+}
+
+/* Multi-level governance scope bar inside .governance-panel */
+.gov-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.gov-scope-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gov-scope-select {
+  min-width: 220px;
+  max-width: 100%;
+}
+
+.gov-item-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: 2px;
+}
+
+.gov-item-override-note {
+  font-size: var(--fs-caption);
+  color: var(--ink-3);
+}
+
+/* Audit events viewer */
+.audit-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.audit-filter-select {
+  min-width: 170px;
+  max-width: 100%;
+}
+
+.audit-filter-input {
+  width: 220px;
+  max-width: 100%;
+}
+
+.audit-detail-pre {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-width: 100%;
+}
+
+/* Manual BCC send modal */
+.bcc-recipient-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.bcc-trigger-btn {
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .gov-scope-bar {
+    padding: var(--space-2);
+  }
+
+  .gov-scope-select,
+  .audit-filter-select,
+  .audit-filter-input {
+    min-width: 0;
+    width: 100%;
+  }
+}

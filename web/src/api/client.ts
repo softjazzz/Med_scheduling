@@ -110,6 +110,7 @@ async function request<T>(
     } as T;
   }
   if (options.raw) return (await resp.blob()) as T;
+  if (resp.status === 204) return undefined as T;
   return (await resp.json()) as T;
 }
 
@@ -120,6 +121,7 @@ export const api = {
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body, { write: true }),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body, { write: true }),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body, { write: true }),
+  del: <T>(path: string) => request<T>("DELETE", path, undefined, { write: true }),
   upload: <T>(path: string, form: FormData, write: boolean) =>
     request<T>("POST", path, undefined, { form, write }),
   blob: (path: string) => request<Blob>("GET", path, undefined, { raw: true }),

@@ -1,13 +1,17 @@
-// Header BCC private notification bell and drawer (S35 AC-05, AC-07).
+// Header BCC private notification bell and drawer (S35 AC-05, AC-07; S42 AC-09 manual BCC).
 
-import { BellOutlined, CheckOutlined } from "@ant-design/icons";
-import { App, Badge, Button, Drawer, Empty, List, Space, Spin, Tag, Typography } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { BellOutlined, CheckOutlined, SendOutlined } from "@ant-design/icons";
+import { Alert, App, Badge, Button, Drawer, Empty, List, Space, Spin, Tag, Typography } from "antd";
+import { useCallback, useContext, useEffect, useState } from "react";
 
 import { api } from "../api/client";
+import type { ManualBccSendResponse } from "../api/s42bTypes";
 import type { BccNotification, BccNotificationsResponse } from "../api/types";
+import { SessionContext } from "../context";
 import { BCC_EVENT_TYPE_TEXT } from "../labels";
 import { errorText } from "../useLoad";
+import { BccSendModal } from "./BccSendModal";
+import { formatBccSendSummary } from "./govOpsHelpers";
 
 export function notifyInboxChanged(): void {
   window.dispatchEvent(new CustomEvent("nsched:notifications-changed"));
@@ -21,11 +25,16 @@ function formatTime(iso: string): string {
 }
 
 export function NotificationBell() {
+  const session = useContext(SessionContext);
   const { message } = App.useApp();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [data, setData] = useState<BccNotificationsResponse>({ unread_count: 0, items: [] });
+  const [bccModalOpen, setBccModalOpen] = useState(false);
+  const [lastBccResult, setLastBccResult] = useState<ManualBccSendResponse | null>(null);
+
+  const canSendBcc = Boolean(session?.canWrite && session.ward?.id);
 
   const load = useCallback(async (showSpin = false) => {
     if (showSpin) setLoading(true);
@@ -104,16 +113,33 @@ export function NotificationBell() {
         }
         size={400}
         extra={
-          data.unread_count > 0 ? (
-            <Button
-              size="small"
-              icon={<CheckOutlined />}
-              loading={busyId === "ALL"}
-              onClick={() => void markAllRead()}
-              data-testid="notification-read-all"
-            >
-              全部已读
-            </Button>
+          canSendBcc || data.unread_count > 0 ? (
+            <Space size={6}>
+              {canSendBcc && (
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<SendOutlined />}
+                  className="bcc-trigger-btn"
+                  onClick={() => setBccModalOpen(true)}
+                  aria-label="发送私发通知"
+                  data-testid="bcc-send-open-btn"
+                >
+                  发送私发通知
+                </Button>
+              )}
+              {data.unread_count > 0 && (
+                <Button
+                  size="small"
+                  icon={<CheckOutlined />}
+                  loading={busyId === "ALL"}
+                  onClick={() => void markAllRead()}
+                  data-testid="notification-read-all"
+                >
+                  全部已读
+                </Button>
+              )}
+            </Space>
           ) : null
         }
       >
@@ -121,6 +147,17 @@ export function NotificationBell() {
           <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 12 }}>
             每条通知均为逐人私发，仅包含与您本人相关的班次或审批结果，不展示他人信息。
           </Typography.Paragraph>
+          {lastBccResult && (
+            <Alert
+              type="success"
+              showIcon
+              closable
+              className="mb"
+              data-testid="bcc-send-result-alert"
+              title={formatBccSendSummary(lastBccResult)}
+              onClose={() => setLastBccResult(null)}
+            />
+          )}
           {loading ? (
             <div style={{ textAlign: "center", padding: 32 }}>
               <Spin />
@@ -189,6 +226,20 @@ export function NotificationBell() {
           )}
         </div>
       </Drawer>
+      {canSendBcc && session && (
+        <BccSendModal
+          open={bccModalOpen}
+          wardId={session.ward.id}
+          wardName={session.ward.name}
+          onClose={() => setBccModalOpen(false)}
+          onSent={(result) => {
+            setBccModalOpen(false);
+            setLastBccResult(result);
+            notifyInboxChanged();
+            void load(false);
+          }}
+        />
+      )}
     </>
   );
 }

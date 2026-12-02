@@ -17,6 +17,7 @@ import {
   Space,
   Switch,
   Table,
+  Tabs,
   Tag,
   TimePicker,
   Tooltip,
@@ -26,6 +27,7 @@ import { useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import type { RuleSet, ShiftSegment, ShiftType } from "../api/types";
+import { HospitalShiftTemplatesTab } from "../components/HospitalShiftTemplatesTab";
 import { useSession, wardPath } from "../context";
 import { hours } from "../labels";
 import { errorText, useLoad } from "../useLoad";
@@ -177,6 +179,7 @@ export function ShiftTypes() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState<"ward" | "templates">("ward");
   const canWrite = session.canWrite;
   const isNurse = session.me.role === "nurse";
 
@@ -307,8 +310,8 @@ export function ShiftTypes() {
   const templateLocked = Boolean(draft?.template_id);
   const perfForbidden = draft ? isPerfForbidden(draft.state, draft.tags) : false;
 
-  return (
-    <div className="page">
+  const wardContent = (
+    <>
       <div className="toolbar">
         {canWrite && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setDraft(draftOf(null))}>
@@ -424,6 +427,37 @@ export function ShiftTypes() {
             : []),
         ]}
       />
+    </>
+  );
+
+  return (
+    <div className="page">
+      {isNurse ? (
+        wardContent
+      ) : (
+        <Tabs
+          activeKey={activeTab}
+          onChange={(k) => setActiveTab(k as "ward" | "templates")}
+          data-testid="shifts-page-tabs"
+          items={[
+            {
+              key: "ward",
+              label: "病区班种",
+              children: wardContent,
+            },
+            {
+              key: "templates",
+              label: "护理部班种模板",
+              children: (
+                <HospitalShiftTemplatesTab
+                  active={activeTab === "templates"}
+                  onSynced={() => void shiftsQ.reload()}
+                />
+              ),
+            },
+          ]}
+        />
+      )}
 
       <Modal
         open={!!draft}
