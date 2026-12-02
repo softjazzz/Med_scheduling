@@ -6,6 +6,7 @@ on:
       - main
       - "codex/**"
       - "feat/**"
+      - "agy/**"
   pull_request:
   workflow_dispatch:
 
@@ -183,6 +184,14 @@ jobs:
       - name: Real Chrome E2E (S40 mobile H5)
         working-directory: web
         run: node e2e/s40-mobile.mjs
+
+      - name: Real Chrome E2E (S42-A staff, pregnancy & auth)
+        working-directory: web
+        run: node e2e/s42a-staff-auth.mjs
+
+      - name: Real Chrome E2E (S42-B templates, governance & ops)
+        working-directory: web
+        run: node e2e/s42b-gov-ops.mjs
 
   harness:
     name: Harness (nsched-bridge typecheck & tests)
