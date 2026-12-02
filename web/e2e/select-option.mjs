@@ -29,6 +29,53 @@ export async function settle(locator, what) {
   if (!still) throw new Error(`${what} kept moving and never settled`);
 }
 
+// Diagnostics only (cloud run 46840738657: "no option list", cause unknown). Records focus,
+// mouse and popup class changes while a pick is in progress; never changes the page or a verdict.
+export async function watchSelects(page) {
+  await page.evaluate(() => {
+    window.nschedSelectWatch?.stop();
+    const events = [];
+    const name = (e) => (e?.tagName ? `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className).slice(0, 60)}` : "document");
+    const add = (what, e) => { events.push(`${Math.round(performance.now())} ${what} ${name(e)}`); if (events.length > 40) events.shift(); };
+    const types = ["focusin", "focusout", "mousedown", "mouseup", "click", "scroll"];
+    const listener = (event) => add(event.type, event.target);
+    for (const type of types) document.addEventListener(type, listener, { capture: true, passive: true });
+    const observer = new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (target.classList?.contains("ant-select-dropdown")) {
+          events.push(`${Math.round(performance.now())} popup ${target.className}`);
+          if (events.length > 40) events.shift();
+        }
+      }
+    });
+    observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    window.nschedSelectWatch = {
+      events,
+      stop: () => {
+        for (const type of types) document.removeEventListener(type, listener, { capture: true });
+        observer.disconnect();
+        delete window.nschedSelectWatch;
+      },
+    };
+  });
+  return () => page.evaluate(() => window.nschedSelectWatch?.stop()).catch(() => undefined);
+}
+
+// The scene at the moment of a failure, as one line for the CI log.
+const scene = (page) => page.evaluate(() => JSON.stringify({
+  now: Math.round(performance.now()),
+  hash: window.location.hash,
+  popups: [...document.querySelectorAll(".ant-select-dropdown")].map((e) => ({
+    class: e.className,
+    height: Math.round(e.getBoundingClientRect().height),
+    list: Boolean(e.querySelector(".ant-select-dropdown-list-holder")),
+    text: e.textContent.slice(0, 40),
+  })),
+  focus: document.activeElement?.outerHTML.slice(0, 160) ?? "",
+  modals: [...document.querySelectorAll(".ant-modal-wrap")].filter((e) => e.getBoundingClientRect().height > 0).length,
+  events: window.nschedSelectWatch?.events ?? [],
+})).catch((error) => `scene unavailable: ${error.message}`);
+
 // The open dropdown that belongs to this select field (not whichever popup is visible).
 export async function dropdownOf(page, field) {
   const listId = await field.evaluate((element) =>
@@ -68,7 +115,7 @@ export async function revealOption(page, dropdown, optionText) {
   const holder = dropdown.locator(".ant-select-dropdown-list-holder").first();
   if ((await holder.count()) === 0) {
     // AntD always renders the holder; without it, the dropdown is empty or not a Select list.
-    throw new Error(`${what}: the dropdown has no option list`);
+    throw new Error(`${what}: the dropdown has no option list; ${await scene(page)}`);
   }
   const box = await holder.boundingBox();
   if (!box) throw new Error(`${what}: the option list is not visible`);
@@ -127,12 +174,17 @@ export async function chooseOption(page, select, optionText) {
   // Centre the field so the popup has room on either side and needs no page scrolling.
   await field.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
   await settle(field, "select field");
-  await field.click();
-  const dropdown = await dropdownOf(page, field);
-  const option = await revealOption(page, dropdown, optionText);
-  await option.click();
-  // A single select closes once the click registered; one click, then the shown state.
-  await dropdown.waitFor({ state: "hidden", timeout: 3000 }).catch(() => {
-    throw new Error(`select option “${optionText}” was clicked but the dropdown stayed open`);
-  });
+  const stopWatching = await watchSelects(page);
+  try {
+    await field.click();
+    const dropdown = await dropdownOf(page, field);
+    const option = await revealOption(page, dropdown, optionText);
+    await option.click();
+    // A single select closes once the click registered; one click, then the shown state.
+    await dropdown.waitFor({ state: "hidden", timeout: 3000 }).catch(async () => {
+      throw new Error(`select option “${optionText}” was clicked but the dropdown stayed open; ${await scene(page)}`);
+    });
+  } finally {
+    await stopWatching();
+  }
 }

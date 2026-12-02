@@ -4,7 +4,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserAcceptance } from "./browser-fixture.mjs";
-import { chooseOption } from "./select-option.mjs";
+import { chooseOption, revealOption, watchSelects } from "./select-option.mjs";
 
 export async function verifySelectOption({ page, baseUrl, wardId, token }) {
   const checks = [];
@@ -45,6 +45,20 @@ export async function verifySelectOption({ page, baseUrl, wardId, token }) {
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+
+  // A failure must carry the scene (popups, focus, recent events): opened, then closed again.
+  const stop = await watchSelects(page);
+  await page.locator(".period-select:visible").first().click();
+  const popup = page.locator(".ant-select-dropdown:visible");
+  await popup.waitFor();
+  await page.keyboard.press("Escape");
+  await popup.waitFor({ state: "hidden" });
+  const error = await revealOption(page, popup, labels.get(2008)).then(() => null, (e) => e);
+  await stop();
+  check(/has no option list/.test(error?.message) && /"popups":\[\{/.test(error.message) && /"focus":"/.test(error.message)
+    && /mousedown/.test(error.message) && /ant-select-dropdown-hidden/.test(error.message),
+    "a failed pick reports popups, focus and recent events");
+  check((await page.evaluate(() => window.nschedSelectWatch)) === undefined, "the event watch is removed afterwards");
   return checks;
 }
 

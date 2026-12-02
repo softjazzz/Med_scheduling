@@ -25,3 +25,7 @@
   - 整套 `node e2e/run.mjs`：未设性能变量时 exit 1，失败在 grid-200 200/1440 p95 33.50ms（10 帧掉帧，long task 0），之前 204 项通过，含 run.mjs 里所有 `pickOption` 步骤，属 T3 记录的本机掉帧问题，与本改动无关；设 `NSCHED_PERF_PROFILE=ci` 重跑 **E2E PASSED（741 项）**，1047 秒。这不是本机全量门禁。
   - 首次受控提交被门禁拦下（未提交）：select-option-acceptance、unsaved-navigation、s35 通过，selector-fidelity 在 `staff-both-labels` 选多选项 N4 时报 `could not be scrolled fully into the list`。该文件此前单独运行通过，属间歇。原因判断：`revealOption` 只在开始时记一次列表位置，多选框标签高度变化后弹层移动，补滚依据的是过期位置。改为每次实时读取选项所在列表容器的位置；补滚后列表不再移动而选项仍被裁时，报出 scrollTop 和裁掉的像素数。改后 selector-fidelity 连续单独运行 3 次，均 73 项通过。该原因未被单独复现，属推断。
   - 未做：s29、s31–s34、s36–s39 中直接点选项的写法未迁移；云端效果需推送后验证。
+- [x] T8 下拉失败诊断（用户 2026-12-02 授权，在 `codex/ui-polish-stage1` 上做，因云端运行 46840738657 报 `the dropdown has no option list`、原因未定）。
+  - 红：`select-option-acceptance.mjs` 先加断言（报错须带弹层、焦点、最近事件；监听结束后移除），因 `watchSelects` 未导出而加载失败。绿：验收 11 项、unsaved-navigation 114 项通过。
+  - 实现：`select-option.mjs` 在一次 `chooseOption` 期间记录焦点、鼠标、弹层类名变化（最多 40 条），只在“没有列表”和“弹层未关闭”两处报错里附上现场。判定、等待时间、点击次数不变，不加重试。
+  - 附带结论：弹层打开后被关闭时，辅助函数报的正是 `has no option list`。云端那次是否如此、为何关闭，待下次失败的现场信息确认。
