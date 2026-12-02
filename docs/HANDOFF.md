@@ -1,5 +1,7 @@
 # 交接文档
 
+> **2026-12-02 S40 前端 UI 精修（优先于下方状态）：** 分支 `codex/ui-polish-stage1`，基于 `cb493f5`，已合并 S41（`988c5e8`），未并入 main。见[S40规格](specs/S40-ui-polish/spec.md)、[报告](specs/S40-ui-polish/report.md)。四阶段只改前端呈现，`api/`、`engine/`、`web/src/api`、`web/src/state` 零改动。用户决定以云端 CI 收口（`c8e083e` 运行 46851257422 各任务通过），**没有跑本机全量门禁**。待补：本机空闲时跑 `node e2e/grid-200.mjs`。待处理：下拉 `the dropdown has no option list` 间歇失败原因未定（诊断已加，下次失败看 CI 日志）；云端 200 人 p95 只报告，本机判据不变，跑本机全量前先关掉后台应用，并设 `NSCHED_WSL_DISTRO=DSH-Ubuntu-D`。样式入口：`tokens.css`（与 `main.tsx` ConfigProvider 同步）、`aurora.css`、`shell.css`、`pages.css`、`mobile.css`。注意 AntD 组件 token 若算出与全局相同的值会被去重丢弃（提示条圆角曾因此变 0）。
+
 > **2026-12-02 S41 T7 下拉选项点击超时：** 分支 `claude/s41-dropdown-flake`（基于 `codex/ci-flake-investigation` 0df1488），见[S41规格 §3A](specs/S41-ci-gate-stability/spec.md)与 tasks T7。新增共享 `web/e2e/select-option.mjs`（虚拟列表逐屏滚轮显示选项后只点一次），9 个 e2e 改用它。专项模式提交，非全量；本机 run.mjs 在 `NSCHED_PERF_PROFILE=ci` 下 741 项通过，不设时仍会因本机 grid-200 掉帧失败。未推送；s29、s31–s34、s36–s39 的直接点选项写法未迁移。
 
 > **2026-12-01 S41 云端门禁稳定（分支 `codex/ci-flake-investigation`，基于 `cb493f5`，独立于 S40，未推送）：** 见[S41规格](specs/S41-ci-gate-stability/spec.md)与[任务](specs/S41-ci-gate-stability/tasks.md)。用户批准：grid-200 在 `ci.yml` 设 `NSCHED_PERF_PROFILE=ci` 时 p95 只报告、max≤100ms 与 long task=0 阻塞，本机判据不变；S36 跨午夜回填改用 OC01 距 firstDate ≥2 天的排班，修复 CI 在上海 00:15–02:30 的 409。专项模式提交，非全量；云端效果待推送后验证。本机 grid-200 也会掉 ≥4 帧，全量门禁仍可能因负载失败。
