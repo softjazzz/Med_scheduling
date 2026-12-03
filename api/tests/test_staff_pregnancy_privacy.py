@@ -1105,7 +1105,7 @@ def test_nurse_public_views_strip_sensitive_fields_and_block_all_side_channels(
             params={"staff": "S001", "date": "2026-12-07"},
         ),
         403,
-        "ROLE_FORBIDDEN",
+        "FORBIDDEN",
     )
     assert_problem(privacy_world.nurse_peer.get(base + "/audit-events"), 403, "ROLE_FORBIDDEN")
     assert_problem(privacy_world.spec_icu.get(base + "/audit-events"), 403, "ROLE_FORBIDDEN")

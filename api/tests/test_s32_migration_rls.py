@@ -117,7 +117,8 @@ def test_0017_schema_same_dept_fks_and_period_lock(owner: psycopg.Connection) ->
             ),
         )
 
-    # Cross-department support ward rejected by composite FK
+    # Cross-tenant support ward rejected by composite (tenant_id, support_ward_id) FK
+    # (0033 allows nursing_dept-approved cross-department grants within the same tenant)
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         owner.execute(
             """
@@ -131,7 +132,7 @@ def test_0017_schema_same_dept_fks_and_period_lock(owner: psycopg.Connection) ->
                 ids["dept_a"],
                 ids["s_a1"],
                 ids["w_a1"],
-                ids["w_b1"],
+                ids["w_t2"],
                 ids["dept_head_w"],
             ),
         )
