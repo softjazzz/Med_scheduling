@@ -26,9 +26,11 @@ from nsched_api import admin, cli, migrate
 from nsched_api.db import Conn, connect_dicts
 from nsched_api.domain.rule_memory import stamp
 from nsched_api.domain.rules import RuleEntry
+from nsched_api.domain.snapshot import build as build_snapshot
 from nsched_api.domain.staff_import import COLUMNS
 from nsched_api.domain.templates import TEMPLATES
 from nsched_api.ids import uuid7
+from nsched_api.jobs import store_input
 from nsched_api.pgcluster import APP_ROLE, OWNER_ROLE, LocalCluster, find_bin_dir, free_port
 from nsched_api.routes.shift_types import insert_shift_type
 from nsched_api.routes.staff import insert_staff
@@ -866,6 +868,259 @@ def seed_s38_org_reports(conn: Conn, tenant: UUID, out: Path) -> dict[str, objec
     }
 
 
+def seed_s43_fixtures(conn: Conn, tenant: UUID) -> dict[str, object]:
+    """Isolated 2-department, 3-ward fixture for S43A & S43B Chrome E2E acceptance."""
+    campus_id = admin.create_site(conn, tenant, "S43_CAMPUS", "S43验收院区（合成）")
+    dept_a = admin.create_department(
+        conn, tenant, "DEPT_S43A", "S43内科大科（合成）", campus_id=campus_id
+    )
+    dept_b = admin.create_department(
+        conn, tenant, "DEPT_S43B", "S43外科大科（合成）", campus_id=campus_id
+    )
+    ward_a1 = admin.create_ward(
+        conn, tenant, "S43A1", "S43内科一区（合成）", site_ids=[campus_id], department_id=dept_a
+    )
+    ward_a2 = admin.create_ward(
+        conn, tenant, "S43A2", "S43内科二区（合成）", site_ids=[campus_id], department_id=dept_a
+    )
+    ward_b1 = admin.create_ward(
+        conn, tenant, "S43B1", "S43外科一区（合成）", site_ids=[campus_id], department_id=dept_b
+    )
+
+    shifts = TEMPLATES["apn"]["shift_types"]
+    for wid in (ward_a1, ward_a2, ward_b1):
+        for i, shift in enumerate(shifts):
+            insert_shift_type(conn, tenant, wid, {"sort_order": i * 10} | shift)
+
+    staff_a1: list[dict[str, object]] = []
+    for i in range(4):
+        row = insert_staff(
+            conn,
+            tenant,
+            ward_a1,
+            {
+                "code": f"S43N{i + 1:02d}",
+                "employee_no": f"S430{i + 1:02d}",
+                "name": f"S43合成护士0{i + 1}",
+                "labels": ["N3" if i < 2 else "N2"],
+                "pools": ["rotating"],
+                "mentor_qualified": i < 2,
+                "target_minutes": 40 * 60,
+            },
+        )
+        staff_a1.append(dict(row))
+
+    head_a1 = admin.create_user(
+        conn,
+        tenant,
+        "S43一区护士长",
+        "head_nurse",
+        [ward_a1],
+        username="s43_head_a1",
+        password="S43Head123",
+    )
+    dept_head_a = admin.create_user(
+        conn,
+        tenant,
+        "S43内科科护长",
+        "dept_head_nurse",
+        username="s43_dept_a",
+        password="S43Dept123",
+    )
+    admin.grant_org_scope(conn, tenant, dept_head_a, "department", dept_a, "write")
+    nursing_s43 = admin.create_user(
+        conn,
+        tenant,
+        "S43护理部主任",
+        "nursing_dept",
+        username="s43_nursing",
+        password="S43Admin123",
+    )
+    admin.grant_org_scope(conn, tenant, nursing_s43, "tenant", tenant, "write")
+
+    nurse_a1 = admin.create_user(
+        conn,
+        tenant,
+        "S43合成护士01",
+        "nurse",
+        [ward_a1],
+        staff_id=UUID(str(staff_a1[0]["id"])),
+        employee_no="S43001",
+        username="s43_nurse01",
+        password="S43Nurse123",
+    )
+    nurse_a2 = admin.create_user(
+        conn,
+        tenant,
+        "S43合成护士02",
+        "nurse",
+        [ward_a1],
+        staff_id=UUID(str(staff_a1[1]["id"])),
+        employee_no="S43002",
+        username="s43_nurse02",
+        password="S43Nurse123",
+    )
+    nurse_a3 = admin.create_user(
+        conn,
+        tenant,
+        "S43合成护士03",
+        "nurse",
+        [ward_a1],
+        staff_id=UUID(str(staff_a1[2]["id"])),
+        employee_no="S43003",
+    )
+
+    # Seed one national rule + one ward coverage rule on ward_a1 for AC-08 upper-rule-lock testing
+    raw_rules = [
+        {
+            "rule": {
+                "id": "s43-nat-cov-a",
+                "template": "T02",
+                "priority": "hard",
+                "business_label": "国家规范：白班至少 1 人",
+                "params": {"shifts": {"codes": ["A"]}, "min": 1},
+            },
+            "meta": {"source_level": "national", "reason": "S43 国家基础覆盖规范"},
+        },
+        {
+            "rule": {
+                "id": "s43-ward-cov-p",
+                "template": "T02",
+                "priority": "hard",
+                "business_label": "病区规范：小夜班至少 1 人",
+                "params": {"shifts": {"codes": ["P"]}, "min": 1},
+            },
+            "meta": {"source_level": "ward", "reason": "S43 病区小夜班覆盖"},
+        },
+    ]
+    entries = [
+        e.model_dump(mode="json")
+        for e in stamp(
+            [RuleEntry.model_validate(r) for r in raw_rules],
+            [],
+            str(nursing_s43),
+            datetime.now(UTC),
+        )
+    ]
+    conn.execute(
+        "INSERT INTO rule_set_version "
+        "(tenant_id, ward_id, version, rules, note, created_by, public_note) "
+        "VALUES (%s, %s, 1, %s, %s, %s, true)",
+        (tenant, ward_a1, Jsonb(entries), "S43 验收规则集", nursing_s43),
+    )
+    conn.execute(
+        "UPDATE ward SET rule_set_version = 1, config_version = 1 WHERE id = %s",
+        (ward_a1,),
+    )
+
+    # Published period (2027-06-07 .. 2027-06-13) with clean 0-violation roster
+    pub_period = uuid7()
+    pub_period_row = conn.execute(
+        "INSERT INTO schedule_period "
+        "(id, tenant_id, ward_id, start_date, end_date, holidays, "
+        "roster_version, published_version, approval_required) "
+        "VALUES (%s, %s, %s, %s, %s, %s, 1, 1, false) "
+        "RETURNING *",
+        (pub_period, tenant, ward_a1, date(2027, 6, 7), date(2027, 6, 13), []),
+    ).fetchone()
+    assert pub_period_row is not None
+    pub_input = store_input(
+        conn,
+        tenant_id=tenant,
+        ward_id=ward_a1,
+        period_id=pub_period,
+        snap=build_snapshot(conn, ward_a1, pub_period_row),
+        detail="S43 验收输入",
+    )
+    pub_cells = {
+        "S43N01": ["A", "A", "A", "A", "A", "休", "休"],
+        "S43N02": ["P", "P", "P", "P", "P", "休", "休"],
+        "S43N03": ["A", "休", "休", "A", "A", "A", "A"],
+        "S43N04": ["休", "P", "P", "休", "休", "P", "P"],
+    }
+    conn.execute(
+        "INSERT INTO roster_version "
+        "(id, tenant_id, ward_id, period_id, version, source, cells, input_id, "
+        "rule_set_version, config_version, requests_version, hard_violations, "
+        "publishable, created_by) "
+        "VALUES (%s, %s, %s, %s, 1, 'manual', %s, %s, 1, 1, 0, 0, true, %s)",
+        (uuid7(), tenant, ward_a1, pub_period, Jsonb(pub_cells), pub_input["id"], head_a1),
+    )
+    conn.execute(
+        "INSERT INTO roster_publication "
+        "(id, tenant_id, ward_id, period_id, version, kind, changes, notify, note, published_by) "
+        "VALUES (%s, %s, %s, %s, 1, 'publish', '[]'::jsonb, %s, 'S43 初始发布', %s)",
+        (uuid7(), tenant, ward_a1, pub_period, list(pub_cells.keys()), head_a1),
+    )
+
+    # Draft period (2027-06-14 .. 2027-06-20) with approval_required and pending weekly approval
+    draft_period = uuid7()
+    draft_period_row = conn.execute(
+        "INSERT INTO schedule_period "
+        "(id, tenant_id, ward_id, start_date, end_date, holidays, "
+        "roster_version, published_version, approval_required) "
+        "VALUES (%s, %s, %s, %s, %s, %s, 1, NULL, true) "
+        "RETURNING *",
+        (draft_period, tenant, ward_a1, date(2027, 6, 14), date(2027, 6, 20), []),
+    ).fetchone()
+    assert draft_period_row is not None
+    draft_input = store_input(
+        conn,
+        tenant_id=tenant,
+        ward_id=ward_a1,
+        period_id=draft_period,
+        snap=build_snapshot(conn, ward_a1, draft_period_row),
+        detail="S43 验收输入",
+    )
+    draft_rv_id = uuid7()
+    conn.execute(
+        "INSERT INTO roster_version "
+        "(id, tenant_id, ward_id, period_id, version, source, cells, input_id, "
+        "rule_set_version, config_version, requests_version, hard_violations, "
+        "publishable, created_by) "
+        "VALUES (%s, %s, %s, %s, 1, 'manual', %s, %s, 1, 1, 0, 0, true, %s)",
+        (draft_rv_id, tenant, ward_a1, draft_period, Jsonb(pub_cells), draft_input["id"], head_a1),
+    )
+    pending_approval_id = uuid7()
+    conn.execute(
+        "INSERT INTO roster_approval "
+        "(id, tenant_id, ward_id, period_id, roster_version, "
+        "rule_set_version, config_version, requests_version, "
+        "status, submitted_by, submit_note) "
+        "VALUES (%s, %s, %s, %s, 1, 1, 1, 0, 'pending_approval', %s, 'S43 H5 待审周班表')",
+        (pending_approval_id, tenant, ward_a1, draft_period, head_a1),
+    )
+
+    return {
+        "campus_id": str(campus_id),
+        "dept_a_id": str(dept_a),
+        "dept_b_id": str(dept_b),
+        "ward_a1_id": str(ward_a1),
+        "ward_a2_id": str(ward_a2),
+        "ward_b1_id": str(ward_b1),
+        "period_published_id": str(pub_period),
+        "period_draft_id": str(draft_period),
+        "pending_approval_id": str(pending_approval_id),
+        "head_a1_token": admin.issue_token(conn, head_a1),
+        "dept_head_a_token": admin.issue_token(conn, dept_head_a),
+        "nursing_dept_token": admin.issue_token(conn, nursing_s43),
+        "nurse_a1_token": admin.issue_token(conn, nurse_a1),
+        "nurse_a2_token": admin.issue_token(conn, nurse_a2),
+        "nurse_a1_staff_id": str(staff_a1[0]["id"]),
+        "nurse_a2_staff_id": str(staff_a1[1]["id"]),
+        "nurse_a3_user_id": str(nurse_a3),
+        "nurse_a1_code": "S43N01",
+        "nurse_a2_code": "S43N02",
+        "accounts": {
+            "head_a1": {"username": "s43_head_a1", "password": "S43Head123"},
+            "dept_head_a": {"username": "s43_dept_a", "password": "S43Dept123"},
+            "nursing_dept": {"username": "s43_nursing", "password": "S43Admin123"},
+            "nurse_a1": {"username": "s43_nurse01", "password": "S43Nurse123"},
+            "nurse_a2": {"username": "s43_nurse02", "password": "S43Nurse123"},
+        },
+    }
+
+
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
@@ -951,6 +1206,53 @@ def main() -> None:
                 "nurse_b_token": nurse_b_token,
                 "nurse_b_staff_id": str(staff_s005["id"]),
             }
+            # Seed synthetic demo username/password credentials without changing any tokens
+            head_tok_row = conn.execute(
+                "SELECT user_id FROM api_token WHERE token_hash = %s",
+                (admin.hash_token(seeded["head_nurse_token"]),),
+            ).fetchone()
+            nurse_tok_row = conn.execute(
+                "SELECT user_id FROM api_token WHERE token_hash = %s",
+                (admin.hash_token(seeded["nurse_token"]),),
+            ).fetchone()
+            if head_tok_row is not None:
+                admin.set_user_credentials(
+                    conn,
+                    head_tok_row["user_id"],
+                    username="demo_head_nurse",
+                    password="DemoHead123",
+                )
+            if nurse_tok_row is not None:
+                admin.set_user_credentials(
+                    conn,
+                    nurse_tok_row["user_id"],
+                    username="demo_nurse01",
+                    password="DemoNurse123",
+                )
+            admin.set_user_credentials(
+                conn, nurse_b_user, username="demo_nurse05", password="DemoNurse123"
+            )
+            admin.set_user_credentials(
+                conn, dept_head_user, username="demo_dept_head", password="DemoDept123"
+            )
+            admin.set_user_credentials(
+                conn, nursing_dept_user, username="demo_nursing_dept", password="DemoAdmin123"
+            )
+            admin.set_user_credentials(
+                conn, specialist_user, username="demo_specialist", password="DemoSpec123"
+            )
+            s43_tenant = admin.create_tenant(conn, "S43验收医院（合成）")
+            s43 = seed_s43_fixtures(conn, s43_tenant) | {
+                "tenant_id": str(s43_tenant),
+                "demo_credentials": {
+                    "head_nurse": {"username": "demo_head_nurse", "password": "DemoHead123"},
+                    "nurse": {"username": "demo_nurse01", "password": "DemoNurse123"},
+                    "nurse_b": {"username": "demo_nurse05", "password": "DemoNurse123"},
+                    "dept_head_nurse": {"username": "demo_dept_head", "password": "DemoDept123"},
+                    "nursing_dept": {"username": "demo_nursing_dept", "password": "DemoAdmin123"},
+                    "specialist": {"username": "demo_specialist", "password": "DemoSpec123"},
+                },
+            }
         info = seeded | {
             "dsn": pg.dsn(APP_ROLE, DBNAME),
             "fixtures": fixtures(out),
@@ -965,6 +1267,7 @@ def main() -> None:
             "s36": s36,
             "s37": s37,
             "s38": s38,
+            "s43": s43,
         }
         print(json.dumps(info, ensure_ascii=False), flush=True)
         sys.stdin.read()  # until the test runner closes our stdin

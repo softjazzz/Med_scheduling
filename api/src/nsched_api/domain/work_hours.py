@@ -196,6 +196,7 @@ def sync_published_period_hours(
     actor_user_id: uuid.UUID,
     *,
     respect_auto_switch: bool = True,
+    skip_external_sync: bool = False,
 ) -> dict[str, Any]:
     """Idempotently record `plan` work_hour_entry rows from a published period snapshot.
 
@@ -488,7 +489,7 @@ def sync_published_period_hours(
         else:
             existing_count += 1
 
-    if external_entries or has_old_external or int(pub_ver) > 1:
+    if not skip_external_sync and (external_entries or has_old_external or int(pub_ver) > 1):
         ext_json = [
             {
                 "staff_id": str(e["staff_id"]),

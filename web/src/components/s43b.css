@@ -1,0 +1,152 @@
+/* S43-B scoped styles: Quick-Swap modal, two-level support requests panel,
+   admin user credentials modal, and strict monotonic governance controls.
+   Uses S40 tokens.css variables only; zero backdrop-filter; zero Alert borderRadiusLG override;
+   zero horizontal overflow at 1440x900 and 390x844. */
+
+.s43b-quick-swap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.s43b-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.s43b-swap-side-card {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  min-width: 0;
+}
+
+.s43b-swap-side-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.s43b-swap-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--brand-line);
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+  margin-bottom: var(--space-3);
+}
+
+.s43b-swap-preview-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-body);
+  color: var(--ink);
+}
+
+.s43b-candidates-box {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-card);
+  margin-bottom: var(--space-3);
+}
+
+.s43b-candidates-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.s43b-support-panel {
+  margin-bottom: var(--space-4);
+}
+
+.s43b-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.s43b-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.s43b-filter-select {
+  min-width: 148px;
+  max-width: 100%;
+}
+
+.s43b-credentials-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.s43b-credentials-search {
+  width: 240px;
+  max-width: 100%;
+}
+
+.s43b-strict-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.s43b-strict-banner.is-enforced {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+}
+
+.s43b-strict-bound-hint {
+  font-size: var(--fs-caption);
+  color: var(--warning);
+}
+
+.s43b-strict-bound-hint.is-violated {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .s43b-quick-swap-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .s43b-filter-select,
+  .s43b-credentials-search {
+    width: 100%;
+    min-width: 0;
+  }
+}

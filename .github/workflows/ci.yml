@@ -193,6 +193,14 @@ jobs:
         working-directory: web
         run: node e2e/s42b-gov-ops.mjs
 
+      - name: Real Chrome E2E (S43-A leave, swap, H5 & formal login)
+        working-directory: web
+        run: node e2e/s43a-leave-swap-mobile-auth.mjs
+
+      - name: Real Chrome E2E (S43-B quick-swap, PNG, support & strict gov)
+        working-directory: web
+        run: node e2e/s43b-workbench-support-gov.mjs
+
   harness:
     name: Harness (nsched-bridge typecheck & tests)
     runs-on: ubuntu-latest

@@ -260,6 +260,57 @@ def head_entries(
     return row["version"], [RuleEntry.model_validate(e) for e in row["rules"]]
 
 
+def check_upper_rules_locked(previous: list[RuleEntry], incoming: list[RuleEntry]) -> None:
+    """When strict monotonic governance is enabled, non-nursing_dept roles may not delete,
+    downgrade, or tamper with existing ``national`` or ``hospital`` rules (S43 AC-08)."""
+    locked_levels = ("national", "hospital")
+    incoming_by_id: dict[str, RuleEntry] = {}
+    for entry in incoming:
+        rid = entry.rule.get("id")
+        if isinstance(rid, str):
+            incoming_by_id[rid] = entry
+
+    violations: list[dict[str, str]] = []
+    for prev in previous:
+        if prev.meta.source_level not in locked_levels:
+            continue
+        rid = prev.rule.get("id")
+        if not isinstance(rid, str):
+            continue
+        inc = incoming_by_id.get(rid)
+        if inc is None:
+            violations.append(
+                {
+                    "path": "rules",
+                    "rule_id": rid,
+                    "message": f"上层规则 {rid}（{prev.meta.source_level}）已锁定，不能删除",
+                }
+            )
+            continue
+        if (
+            inc.meta.source_level != prev.meta.source_level
+            or inc.rule != prev.rule
+            or inc.meta.valid_from != prev.meta.valid_from
+            or inc.meta.valid_until != prev.meta.valid_until
+        ):
+            violations.append(
+                {
+                    "path": "rules",
+                    "rule_id": rid,
+                    "message": f"上层规则 {rid}（{prev.meta.source_level}）已锁定，不能修改或降级",
+                }
+            )
+
+    if violations:
+        raise ApiError(
+            403,
+            "UPPER_RULE_LOCKED",
+            "已启用「上层规则只能加严」，仅护理部可修改或删除国家/院级规则",
+            "病区角色只能新增更严格的病区/个人规则，不可删改已有国家或院级规则",
+            errors=violations,
+        )
+
+
 def ensure_rules_still_valid(conn: Conn, ward_id: uuid.UUID) -> None:
     """After a configuration change in this transaction, the current rule set must
     still validate without errors (S03-Q9, AC-15)."""

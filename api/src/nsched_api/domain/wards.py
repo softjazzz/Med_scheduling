@@ -6,16 +6,32 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from nsched_api.db import Conn
+from nsched_api.db import Conn, trusted
 from nsched_api.errors import ApiError
+
+
+def _has_swap_auto_approve_column(conn: Conn) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND table_name = 'ward' "
+        "AND column_name = 'swap_auto_approve_enabled'"
+    ).fetchone()
+    return row is not None
 
 
 def ward_summaries(conn: Conn, ward_ids: Sequence[uuid.UUID]) -> list[dict[str, Any]]:
     if not ward_ids:
         return []
+    swap_col = (
+        "w.swap_auto_approve_enabled,"
+        if _has_swap_auto_approve_column(conn)
+        else "false AS swap_auto_approve_enabled,"
+    )
     rows = conn.execute(
-        """
+        trusted(
+            f"""
         SELECT w.id, w.code, w.name, w.timezone, w.config_version, w.rule_set_version,
+               {swap_col}
                w.department_id,
                d.code AS department_code,
                d.name AS department_name,
@@ -29,7 +45,8 @@ def ward_summaries(conn: Conn, ward_ids: Sequence[uuid.UUID]) -> list[dict[str, 
         LEFT JOIN site s ON s.id = ws.site_id
         WHERE w.id = ANY(%s)
         GROUP BY w.id, d.code, d.name, d.campus_id ORDER BY w.code
-        """,
+        """
+        ),
         (list(ward_ids),),
     ).fetchall()
     return [
@@ -40,6 +57,7 @@ def ward_summaries(conn: Conn, ward_ids: Sequence[uuid.UUID]) -> list[dict[str, 
             "timezone": r["timezone"],
             "config_version": r["config_version"],
             "rule_set_version": r["rule_set_version"],
+            "swap_auto_approve_enabled": bool(r["swap_auto_approve_enabled"]),
             "department_id": str(r["department_id"]) if r["department_id"] else None,
             "department_code": r["department_code"],
             "department_name": r["department_name"],

@@ -51,17 +51,17 @@ EXPECTED_HEAD_NURSE_SIDEBAR_KEYS = [
 
 
 def test_s39_zero_new_migration_and_alembic_head_0022(owner: psycopg.Connection) -> None:
-    """Alembic head and upgrade_preflight stay in lockstep at 0032 (Codex Round-8 closure)."""
+    """Alembic head and upgrade_preflight stay in lockstep at 0033 (S43)."""
     cfg = migrate.config("postgresql+psycopg://localhost/unused")
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0032"], f"Expected single Alembic head '0032', got {heads}"
+    assert heads == ["0033"], f"Expected single Alembic head '0033', got {heads}"
 
     row = owner.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert row == [("0032",)], f"Isolated test DB expected 0032, got {row}"
+    assert row == [("0033",)], f"Isolated test DB expected 0033, got {row}"
 
-    assert upgrade_preflight.HEAD_REVISION == "0032"
-    expected_revs = {f"{n:04d}" for n in range(7, 33)}
+    assert upgrade_preflight.HEAD_REVISION == "0033"
+    expected_revs = {f"{n:04d}" for n in range(7, 34)}
     assert expected_revs.issubset(upgrade_preflight.REVISIONS)
 
 
@@ -107,8 +107,8 @@ def test_s39_all_public_business_tables_enforce_fail_closed_rls(
         """
     ).fetchall()
 
-    assert len(table_rows) == 57, (
-        f"Expected 57 public tables at migration 0031 (5 whitelist + 52 business), "
+    assert len(table_rows) == 59, (
+        f"Expected 59 public tables at migration 0033 (5 whitelist + 54 business), "
         f"got {len(table_rows)}: {[r[0] for r in table_rows]}"
     )
 
@@ -130,8 +130,8 @@ def test_s39_all_public_business_tables_enforce_fail_closed_rls(
         f"Non-RLS table mismatch: extra={non_rls_actual - NON_RLS_TABLES}, "
         f"missing={NON_RLS_TABLES - non_rls_actual}"
     )
-    assert len(business_tables) == 52, (
-        f"Expected 52 RLS-protected business tables, got {len(business_tables)}"
+    assert len(business_tables) == 54, (
+        f"Expected 54 RLS-protected business tables, got {len(business_tables)}"
     )
 
     # 3. Pre-auth identity tables must grant NO write privileges to nsched_app
@@ -176,6 +176,7 @@ def test_s39_rls_real_data_positive_and_four_dimensional_negative_isolation(
     da = admin.create_department(owner, ta, "DA", "A内科", ca)
     db_dept = admin.create_department(owner, ta, "DB", "A外科", cb)
     wa = admin.create_ward(owner, ta, "WA", "A一区", [ca], department_id=da)
+    wa2 = admin.create_ward(owner, ta, "WA2", "A一区副", [ca], department_id=da)
     wb = admin.create_ward(owner, ta, "WB", "A二区", [cb], department_id=db_dept)
     ha_uid = admin.create_user(owner, ta, "A护长", "head_nurse", [wa])
     hb_uid = admin.create_user(owner, ta, "A异病区护长", "head_nurse", [wb])
@@ -221,6 +222,19 @@ def test_s39_rls_real_data_positive_and_four_dimensional_negative_isolation(
         "start_date, end_date, created_by) "
         "VALUES (%s, %s, %s, %s, %s, 'leave', '2026-11-03', '2026-11-03', %s)",
         (uuid7(), ta, wa, period_id, staff_id, ha_uid),
+    )
+    owner.execute(
+        "INSERT INTO leave_request (id, tenant_id, ward_id, period_id, staff_id, leave_type, "
+        "start_date, end_date, status, submitted_by) "
+        "VALUES (%s, %s, %s, %s, %s, 'annual', '2026-11-04', '2026-11-04', 'pending_approval', %s)",
+        (uuid7(), ta, wa, period_id, staff_id, ha_uid),
+    )
+    owner.execute(
+        "INSERT INTO support_ward_request (id, tenant_id, staff_id, home_ward_id, "
+        "home_department_id, support_ward_id, support_department_id, approval_level, "
+        "status, requested_by) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, 'department', 'pending', %s)",
+        (uuid7(), ta, staff_id, wa, da, wa2, da, ha_uid),
     )
     owner.execute(
         "INSERT INTO staff_pregnancy_lactation (id, tenant_id, ward_id, staff_id, status_type, "
@@ -361,6 +375,8 @@ def test_s39_rls_real_data_positive_and_four_dimensional_negative_isolation(
         "schedule_period",
         "roster_version",
         "period_request",
+        "leave_request",
+        "support_ward_request",
         "staff_pregnancy_lactation",
         "bcc_notification",
         "work_hour_entry",

@@ -15,6 +15,7 @@ import {
   getReadableDepartments,
   getTargetSupportWards,
 } from "./staffAdminHelpers";
+import { SupportWardRequestPanel } from "./SupportWardRequestPanel";
 
 interface SupportFormValues {
   home_ward_id: string;
@@ -191,8 +192,10 @@ export function SupportWardAuthTab() {
         showIcon
         className="mb"
         data-testid="support-ward-s43-notice"
-        title="当前为大科直接授权；跨区支援双向申请与二级审批流将在 S43 提供。"
+        title="已启用 S43 跨区支援二级申请审批流：同大科申请由科护士长或护理部审批，跨大科申请须由护理部终审；下方同时保留大科直接授权。"
       />
+
+      <SupportWardRequestPanel onApproved={loadGrants} />
 
       <Card size="small" title="大科跨病区支援授权">
         <div className="staff-toolbar-row mb">

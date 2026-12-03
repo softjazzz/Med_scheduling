@@ -33,8 +33,17 @@ class BindStaffRequest(BaseModel):
 def me(principal: CurrentPrincipal, db: Annotated[Database, Depends(database)]) -> dict[str, Any]:
     with db.tx_for_principal(principal) as conn:
         wards = ward_summaries(conn, sorted(principal.read_ward_ids))
+        u_row = conn.execute(
+            "SELECT username FROM app_user WHERE id = %s AND tenant_id = %s",
+            (principal.user_id, principal.tenant_id),
+        ).fetchone()
+    username = u_row["username"] if u_row is not None else None
     return {
-        "user": {"id": str(principal.user_id), "display_name": principal.display_name},
+        "user": {
+            "id": str(principal.user_id),
+            "display_name": principal.display_name,
+            "username": username,
+        },
         "role": principal.role,
         "staff_id": str(principal.staff_id) if principal.staff_id else None,
         "wards": wards,

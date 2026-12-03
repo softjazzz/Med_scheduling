@@ -339,3 +339,250 @@ def dispatch_oncall_bcc(
         sent_count += 1
 
     return {"sent_count": sent_count, "skipped_unbound_count": skipped_unbound_count}
+
+
+def dispatch_leave_request_bcc(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    leave_row: Mapping[str, Any],
+    decision: Literal["approved", "rejected"],
+    created_by: uuid.UUID,
+) -> dict[str, int]:
+    """Send per-recipient BCC for nurse self-service leave request approval/rejection (S43)."""
+    event_type = "leave_request_approved" if decision == "approved" else "leave_request_rejected"
+    status_zh = "已通过" if decision == "approved" else "已驳回"
+    start_str = (
+        leave_row["start_date"].isoformat()
+        if hasattr(leave_row["start_date"], "isoformat")
+        else str(leave_row["start_date"])
+    )
+    end_str = (
+        leave_row["end_date"].isoformat()
+        if hasattr(leave_row["end_date"], "isoformat")
+        else str(leave_row["end_date"])
+    )
+    leave_id = str(leave_row["id"])
+    note_part = f"（备注：{leave_row['decision_note']}）" if leave_row.get("decision_note") else ""
+    date_range = start_str if start_str == end_str else f"{start_str} 至 {end_str}"
+
+    return dispatch_bcc_notifications(
+        conn,
+        tenant_id=tenant_id,
+        ward_id=ward_id,
+        recipients=[
+            {
+                "recipient_staff_id": leave_row["staff_id"],
+                "title": f"请假申请{status_zh}",
+                "body": f"您提交的 {date_range} 请假申请{status_zh}{note_part}。",
+                "payload": {
+                    "leave_request_id": leave_id,
+                    "start_date": start_str,
+                    "end_date": end_str,
+                    "decision": decision,
+                    "period_request_id": (
+                        str(leave_row["period_request_id"])
+                        if leave_row.get("period_request_id")
+                        else None
+                    ),
+                },
+            }
+        ],
+        event_type=event_type,
+        ref_type="leave_request",
+        ref_id=leave_id,
+        created_by=created_by,
+    )
+
+
+def dispatch_swap_peer_bcc(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    req_row: Mapping[str, Any],
+    event_type: Literal[
+        "swap_peer_requested",
+        "swap_peer_accepted",
+        "swap_peer_declined",
+        "swap_auto_approved",
+    ],
+    created_by: uuid.UUID,
+) -> dict[str, int]:
+    """Send masked per-recipient BCC for shift-swap peer consent and auto-approve events (S43)."""
+    day_str = (
+        req_row["target_date"].isoformat()
+        if hasattr(req_row["target_date"], "isoformat")
+        else str(req_row["target_date"])
+    )
+    req_id = str(req_row["id"])
+    recipients: list[dict[str, Any]] = []
+
+    if event_type == "swap_peer_requested" and req_row.get("target_staff_id") is not None:
+        recipients.append(
+            {
+                "recipient_staff_id": req_row["target_staff_id"],
+                "title": "新的换班确认请求",
+                "body": f"您有一条涉及 {day_str} 的换班确认请求，请及时前往换班列表同意或拒绝。",
+                "payload": {
+                    "request_id": req_id,
+                    "target_date": day_str,
+                    "event_type": event_type,
+                },
+            }
+        )
+    elif event_type == "swap_peer_accepted":
+        recipients.append(
+            {
+                "recipient_staff_id": req_row["requester_staff_id"],
+                "title": "同事已同意换班申请",
+                "body": f"您提交的 {day_str} 换班申请已获同事同意，现已转入待护士长审批。",
+                "payload": {
+                    "request_id": req_id,
+                    "target_date": day_str,
+                    "event_type": event_type,
+                },
+            }
+        )
+    elif event_type == "swap_peer_declined":
+        note_part = f"（说明：{req_row['peer_note']}）" if req_row.get("peer_note") else ""
+        recipients.append(
+            {
+                "recipient_staff_id": req_row["requester_staff_id"],
+                "title": "同事已拒绝换班申请",
+                "body": f"您提交的 {day_str} 换班申请未获同事同意{note_part}。",
+                "payload": {
+                    "request_id": req_id,
+                    "target_date": day_str,
+                    "event_type": event_type,
+                },
+            }
+        )
+    elif event_type == "swap_auto_approved":
+        ver = req_row.get("applied_roster_version")
+        for sid in (req_row["requester_staff_id"], req_row.get("target_staff_id")):
+            if sid is None:
+                continue
+            recipients.append(
+                {
+                    "recipient_staff_id": sid,
+                    "title": "合规换班已自动生效",
+                    "body": (
+                        f"涉及您 {day_str} 的换班已通过规则校验并自动生效（v{ver}），"
+                        "请查看最新班表。"
+                    ),
+                    "payload": {
+                        "request_id": req_id,
+                        "target_date": day_str,
+                        "event_type": event_type,
+                        "applied_roster_version": ver,
+                    },
+                }
+            )
+
+    return dispatch_bcc_notifications(
+        conn,
+        tenant_id=tenant_id,
+        ward_id=ward_id,
+        recipients=recipients,
+        event_type=event_type,
+        ref_type="schedule_change_request",
+        ref_id=req_id,
+        created_by=created_by,
+    )
+
+
+def dispatch_support_request_bcc(
+    conn: Conn,
+    *,
+    tenant_id: uuid.UUID,
+    req_row: Mapping[str, Any],
+    decision: Literal["approved", "rejected"],
+    created_by: uuid.UUID,
+) -> dict[str, int]:
+    """Send per-recipient BCC for two-level support_ward_request approval/rejection (S43)."""
+    event_type = (
+        "support_request_approved" if decision == "approved" else "support_request_rejected"
+    )
+    status_zh = "已通过" if decision == "approved" else "已驳回"
+    req_id = str(req_row["id"])
+    home_ward_id: uuid.UUID = req_row["home_ward_id"]
+    note_part = f"（备注：{req_row['decision_note']}）" if req_row.get("decision_note") else ""
+    support_name = req_row.get("support_ward_name") or str(req_row["support_ward_id"])
+
+    sent_count = 0
+    requested_by: uuid.UUID = req_row["requested_by"]
+    req_user = conn.execute(
+        "SELECT id, staff_id FROM app_user WHERE id = %s AND tenant_id = %s AND active",
+        (requested_by, tenant_id),
+    ).fetchone()
+    if req_user is not None:
+        conn.execute(
+            """
+            INSERT INTO bcc_notification
+                (id, tenant_id, ward_id, recipient_user_id, recipient_staff_id,
+                 event_type, ref_type, ref_id, title, body, payload, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                uuid7(),
+                tenant_id,
+                home_ward_id,
+                req_user["id"],
+                None,
+                event_type,
+                "support_ward_request",
+                req_id,
+                f"跨区支援申请{status_zh}",
+                f"您提交的支援「{support_name}」跨区申请{status_zh}{note_part}。",
+                Jsonb(
+                    {
+                        "support_request_id": req_id,
+                        "approval_level": req_row["approval_level"],
+                        "decision": decision,
+                        "grant_id": str(req_row["grant_id"]) if req_row.get("grant_id") else None,
+                    }
+                ),
+                created_by,
+            ),
+        )
+        sent_count += 1
+
+    # Also notify bound staff member if different from requester
+    staff_user = conn.execute(
+        "SELECT id FROM app_user WHERE tenant_id = %s AND active AND staff_id = %s",
+        (tenant_id, req_row["staff_id"]),
+    ).fetchone()
+    if staff_user is not None and staff_user["id"] != requested_by:
+        conn.execute(
+            """
+            INSERT INTO bcc_notification
+                (id, tenant_id, ward_id, recipient_user_id, recipient_staff_id,
+                 event_type, ref_type, ref_id, title, body, payload, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                uuid7(),
+                tenant_id,
+                home_ward_id,
+                staff_user["id"],
+                req_row["staff_id"],
+                event_type,
+                "support_ward_request",
+                req_id,
+                f"跨区支援授权{status_zh}",
+                f"涉及您的跨病区支援授权申请（目标：{support_name}）{status_zh}。",
+                Jsonb(
+                    {
+                        "support_request_id": req_id,
+                        "approval_level": req_row["approval_level"],
+                        "decision": decision,
+                    }
+                ),
+                created_by,
+            ),
+        )
+        sent_count += 1
+
+    return {"sent_count": sent_count, "skipped_unbound_count": 0}

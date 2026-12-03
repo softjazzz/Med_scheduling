@@ -17,6 +17,7 @@ import psycopg
 from psycopg.rows import tuple_row
 
 from nsched_api.ids import uuid7
+from nsched_api.passwords import hash_password
 
 
 def hash_token(token: str) -> str:
@@ -98,6 +99,8 @@ def create_user(
     binding_code: str | None = None,
     binding_code_staff_id: uuid.UUID | None = None,
     binding_code_expires_at: datetime | None = None,
+    username: str | None = None,
+    password: str | None = None,
 ) -> uuid.UUID:
     user_id = uuid7()
     code_hash = hash_token(binding_code.strip()) if binding_code and binding_code.strip() else None
@@ -141,12 +144,41 @@ def create_user(
                 binding_code_expires_at,
             ),
         )
+    if username is not None or password is not None:
+        set_user_credentials(conn, user_id, username=username, password=password)
     for ward_id in ward_ids:
         conn.execute(
             "INSERT INTO user_ward (tenant_id, user_id, ward_id) VALUES (%s, %s, %s)",
             (tenant_id, user_id, ward_id),
         )
     return user_id
+
+
+def set_user_credentials(
+    conn: psycopg.Connection[Any],
+    user_id: uuid.UUID,
+    *,
+    username: str | None = None,
+    password: str | None = None,
+) -> None:
+    """Owner-role helper for setting username and scrypt password hash in seeds/tests."""
+    clean_username = username.strip() if username is not None else None
+    pw_hash = hash_password(password) if password is not None else None
+    conn.execute(
+        """
+        UPDATE app_user
+           SET username = coalesce(%s::text, username),
+               password_hash = coalesce(%s::text, password_hash),
+               password_updated_at = CASE
+                   WHEN %s::text IS NOT NULL THEN now()
+                   ELSE password_updated_at
+               END,
+               failed_login_count = 0,
+               locked_until = NULL
+         WHERE id = %s
+        """,
+        (clean_username, pw_hash, pw_hash, user_id),
+    )
 
 
 def issue_binding_code(

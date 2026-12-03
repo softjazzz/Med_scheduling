@@ -22,9 +22,12 @@ import { useMemo, useState } from "react";
 
 import { api } from "../api/client";
 import type { Period, PeriodRequest, ShiftType, Staff } from "../api/types";
+import type { S43WardSummary } from "../api/s43aTypes";
 import { ChangeRequestsTab } from "../components/ChangeRequestsTab";
 import { LeaveConflictPanel } from "../components/LeaveConflictPanel";
+import { LeaveRequestsTab } from "../components/LeaveRequestsTab";
 import { OpenShiftsTab } from "../components/OpenShiftsTab";
+import { isManagerRole } from "../components/s43aHelpers";
 import { useSession, wardPath } from "../context";
 import { errorText, useLoad } from "../useLoad";
 
@@ -521,6 +524,24 @@ export function Requests() {
             ),
           },
           {
+            key: "leave-approvals",
+            label: "请假审批",
+            children: (
+              <LeaveRequestsTab
+                wardId={session.ward.id}
+                period={period}
+                canWrite={session.canWrite}
+                isManager={isManagerRole(session.me.role)}
+                isNurse={isNurse}
+                myStaffId={myStaffId}
+                onApproved={() => {
+                  void requestsQ.reload();
+                  setConflictRefresh((n) => n + 1);
+                }}
+              />
+            ),
+          },
+          {
             key: "change-requests",
             label: "班表变更申请",
             children: (
@@ -530,8 +551,11 @@ export function Requests() {
                 staff={staffQ.data ?? []}
                 shifts={shiftsQ.data ?? []}
                 canWrite={session.canWrite}
+                isManager={isManagerRole(session.me.role)}
                 isNurse={isNurse}
                 myStaffId={myStaffId}
+                ward={session.ward as S43WardSummary}
+                onRefreshWard={session.refreshMe}
               />
             ),
           },

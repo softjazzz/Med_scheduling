@@ -10,10 +10,10 @@ from typing import Any
 from fastapi import Request
 
 from nsched_api import audit
-from nsched_api.auth import WardScope, require_pc_channel
-from nsched_api.db import Conn
+from nsched_api.auth import Principal, WardScope, require_pc_channel
+from nsched_api.db import Conn, Database
 from nsched_api.domain.config import load_shift_types, load_staff
-from nsched_api.domain.notifications import dispatch_change_request_bcc
+from nsched_api.domain.notifications import dispatch_change_request_bcc, dispatch_swap_peer_bcc
 from nsched_api.domain.publishing import publish_roster_mutation
 from nsched_api.domain.rosters import (
     VALID_SLOTS,
@@ -39,6 +39,7 @@ CHANGE_REQUEST_COLUMNS = (
     "r.target_staff_id, ts.code AS target_staff_code, ts.name AS target_staff_name, "
     "r.target_date, r.end_date, r.base_roster_version, r.payload, r.note, r.status, "
     "r.submitted_by, r.submitted_at, r.decided_by, r.decided_at, r.decision_note, "
+    "r.peer_responded_by, r.peer_responded_at, r.peer_note, r.auto_approved, "
     "r.applied_roster_version, r.version"
 )
 
@@ -72,6 +73,14 @@ def change_request_out(row: Mapping[str, Any]) -> dict[str, Any]:
         "decided_by": str(row["decided_by"]) if row["decided_by"] else None,
         "decided_at": row["decided_at"].isoformat() if row["decided_at"] else None,
         "decision_note": row["decision_note"],
+        "peer_responded_by": (
+            str(row["peer_responded_by"]) if row.get("peer_responded_by") else None
+        ),
+        "peer_responded_at": (
+            row["peer_responded_at"].isoformat() if row.get("peer_responded_at") else None
+        ),
+        "peer_note": row.get("peer_note"),
+        "auto_approved": bool(row.get("auto_approved", False)),
         "applied_roster_version": row["applied_roster_version"],
         "version": row["version"],
     }
@@ -508,6 +517,13 @@ def approve_change_request(
     ).fetchone()
     if req is None:
         raise ApiError(404, "REQUEST_NOT_FOUND", "没有找到这条班表变更申请")
+    if req["status"] == "pending_peer":
+        raise ApiError(
+            409,
+            "PEER_CONSENT_REQUIRED",
+            "该换班申请尚未获得对方同事同意，暂不能审批",
+            current_status=req["status"],
+        )
     if req["status"] != "pending":
         raise ApiError(
             409,
@@ -682,3 +698,182 @@ def approve_change_request(
         created_by=scope.principal.user_id,
     )
     return change_request_out(out)
+
+
+class _AutoApproveFallback(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def attempt_auto_approve_swap(
+    db: Database,
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    ward_id: uuid.UUID,
+    period_id: uuid.UUID,
+    request_id: uuid.UUID,
+    expected_version: int,
+    actor_user_id: uuid.UUID,
+    actor_display_name: str,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Attempt controlled worker-tx auto-approval of a peer-accepted shift_swap (S43 AC-02).
+
+    Returns ``(approved_body, None)`` on clean 0-violation auto-apply, or
+    ``(None, fallback_reason)`` after rolling back the worker tx so the request stays ``pending``.
+    """
+    worker_principal = Principal(
+        user_id=actor_user_id,
+        tenant_id=tenant_id,
+        role="worker",
+        display_name=actor_display_name,
+        read_ward_ids=frozenset({ward_id}),
+        write_ward_ids=frozenset({ward_id}),
+    )
+    worker_scope = WardScope(worker_principal, ward_id)
+
+    try:
+        with db.tx(
+            tenant_id,
+            read_ward_ids=(ward_id,),
+            write_ward_ids=(ward_id,),
+            actor_role="worker",
+            actor_user_id=actor_user_id,
+        ) as wconn:
+            lock_config(wconn, ward_id)
+            ward_row = wconn.execute(
+                "SELECT swap_auto_approve_enabled FROM ward WHERE id = %s",
+                (ward_id,),
+            ).fetchone()
+            if ward_row is None or not ward_row["swap_auto_approve_enabled"]:
+                raise _AutoApproveFallback("病区未开启合规换班免审批，已转交护士长人工审批")
+
+            period = load_period(wconn, ward_id, period_id, lock=True)
+            ensure_planned(period)
+
+            req = wconn.execute(
+                "SELECT * FROM schedule_change_request WHERE id = %s AND period_id = %s FOR UPDATE",
+                (request_id, period_id),
+            ).fetchone()
+            if (
+                req is None
+                or req["request_type"] != "shift_swap"
+                or req["status"] != "pending"
+                or req["peer_responded_by"] is None
+                or int(req["version"]) != expected_version
+            ):
+                raise _AutoApproveFallback("换班申请状态已变更，已转交护士长人工审批")
+
+            was_published = period["published_version"] is not None
+            if was_published and period["roster_version"] != period["published_version"]:
+                raise _AutoApproveFallback("当前存在未发布的班表草稿，已转交护士长人工审批")
+
+            auth_version = int(period["published_version"] or period["roster_version"] or 0)
+            if auth_version < 1:
+                raise _AutoApproveFallback("该周期尚未生成班表，已转交护士长人工审批")
+            if auth_version != int(req["base_roster_version"]):
+                raise _AutoApproveFallback("班表权威版本已变化，已转交护士长人工审批")
+
+            base_row = load_version(wconn, period_id, auth_version)
+            dates = period_dates(period["start_date"], period["end_date"])
+            active_staff = load_staff(wconn, ward_id, include_archived=False)
+            staff_by_id = {s["id"]: s for s in active_staff}
+            staff_codes = {s["code"] for s in active_staff}
+            shift_by_code = {
+                s["code"]: s for s in load_shift_types(wconn, ward_id, include_archived=False)
+            }
+
+            req_staff = staff_by_id.get(req["requester_staff_id"])
+            tgt_staff = staff_by_id.get(req["target_staff_id"]) if req["target_staff_id"] else None
+            if req_staff is None or tgt_staff is None:
+                raise _AutoApproveFallback("换班人员在册状态已变化，已转交护士长人工审批")
+
+            base_assignments = version_assignments(
+                base_row, dates, ward_id, shift_by_code, conn=wconn
+            )
+            raw_next_assignments, affected_slots = _apply_change_to_assignments(
+                request_type="shift_swap",
+                req_code=str(req_staff["code"]),
+                req_staff_id=req["requester_staff_id"],
+                target_code=str(tgt_staff["code"]),
+                target_staff_id=req["target_staff_id"],
+                target_date=req["target_date"],
+                payload=req["payload"] or {},
+                base_assignments=base_assignments,
+                ward_id=ward_id,
+            )
+
+            if has_mutated_cross_ward_assignments(ward_id, base_assignments, raw_next_assignments):
+                raise _AutoApproveFallback(
+                    "涉及跨区外派或跨区入援班次，不能自动生效，已转交护士长人工审批"
+                )
+
+            try:
+                new_version, _, _ = publish_roster_mutation(
+                    wconn,
+                    request,
+                    worker_scope,
+                    period=period,
+                    base_row=base_row,
+                    base_assignments=base_assignments,
+                    raw_next_assignments=raw_next_assignments,
+                    affected_slots=affected_slots,
+                    dates=dates,
+                    staff_codes=staff_codes,
+                    shift_by_code=shift_by_code,
+                    version_source="swap",
+                    was_published=was_published,
+                    auth_version=auth_version,
+                    note=req["peer_note"] or req["note"] or "合规换班自动生效",
+                    rule_violation_code="CHANGE_RULE_VIOLATION",
+                    rule_violation_message="换班后会违反排班硬规则",
+                    invalidation_reason="swap_auto_approved",
+                    skip_external_sync=True,
+                )
+            except ApiError as exc:
+                reason = exc.title
+                if exc.code == "CHANGE_RULE_VIOLATION":
+                    reason = "换班后存在排班硬规则违规，已自动降级为待护士长人工审批"
+                elif exc.code == "CROSS_WARD_FLOAT_OUT_SYNC_REQUIRED":
+                    reason = "涉及跨区外派或跨区入援班次，已自动降级为待护士长人工审批"
+                elif exc.code == "SUPPORT_AUTHORIZATION_REVOKED":
+                    reason = "存在失效的跨区支援授权，已自动降级为待护士长人工审批"
+                elif exc.code == "WEEK1_DEPENDENCY_STALE":
+                    reason = "前置周班表已更新，已自动降级为待护士长人工审批"
+                raise _AutoApproveFallback(reason) from exc
+
+            wconn.execute(
+                """
+                UPDATE schedule_change_request
+                   SET status = 'approved',
+                       auto_approved = true,
+                       decided_at = now(),
+                       decision_note = '合规换班自动生效',
+                       applied_roster_version = %s,
+                       version = version + 1
+                 WHERE id = %s AND version = %s
+                """,
+                (new_version, request_id, expected_version),
+            )
+            out = load_change_request_row(wconn, request_id)
+            audit.record(
+                wconn,
+                request,
+                worker_scope,
+                "change_request.auto_approve",
+                "schedule_change_request",
+                str(request_id),
+                {"request_type": "shift_swap", "applied_roster_version": new_version},
+            )
+            dispatch_swap_peer_bcc(
+                wconn,
+                tenant_id=tenant_id,
+                ward_id=ward_id,
+                req_row=out,
+                event_type="swap_auto_approved",
+                created_by=actor_user_id,
+            )
+            return change_request_out(out) | {"auto_approve_fallback_reason": None}, None
+    except _AutoApproveFallback as fb:
+        return None, fb.reason

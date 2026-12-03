@@ -7,6 +7,7 @@ import {
   FileTextOutlined,
   FundProjectionScreenOutlined,
   HistoryOutlined,
+  KeyOutlined,
   LogoutOutlined,
   MenuOutlined,
   MobileOutlined,
@@ -21,6 +22,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError, getToken, setToken, setUnauthorizedHandler } from "./api/client";
 import type { Me, Proposal } from "./api/types";
+import type { S43Me } from "./api/s43aTypes";
+import { ChangePasswordModal } from "./components/ChangePasswordModal";
 import { type Session, SessionContext } from "./context";
 import { ROLE_TEXT } from "./labels";
 import { NotificationBell } from "./components/NotificationBell";
@@ -141,6 +144,7 @@ export function App() {
   const [wardId, setWardId] = useState<string | null>(null);
   const [periodId, setPeriodId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pwdOpen, setPwdOpen] = useState(false);
   const unsaved = useRef(false);
   const setUnsaved = useCallback((value: boolean) => {
     unsaved.current = value;
@@ -307,6 +311,13 @@ export function App() {
     />
   );
   const logout = () => {
+    const currentToken = getToken();
+    if (currentToken) {
+      void fetch("/api/v1/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${currentToken}` },
+      }).catch(() => undefined);
+    }
     setToken(null);
     setMe(null);
   };
@@ -420,12 +431,23 @@ export function App() {
               {me.user.display_name}（{ROLE_TEXT[me.role] ?? me.role}）
             </span>
           )}
+          <Tooltip title="修改密码">
+            <Button
+              type="text"
+              className="header-icon"
+              icon={<KeyOutlined />}
+              onClick={() => setPwdOpen(true)}
+              aria-label="修改密码"
+              data-testid="change-password-btn"
+            />
+          </Tooltip>
           <Button
             type="text"
             className="header-icon"
             icon={<LogoutOutlined />}
             onClick={logout}
             aria-label="退出登录"
+            data-testid="logout-btn"
           />
         </Layout.Header>
         <Layout className="app-body">
@@ -471,6 +493,11 @@ export function App() {
           </Layout.Content>
         </Layout>
       </Layout>
+      <ChangePasswordModal
+        open={pwdOpen}
+        username={(me as unknown as S43Me).user.username}
+        onClose={() => setPwdOpen(false)}
+      />
     </SessionContext.Provider>
   );
 }

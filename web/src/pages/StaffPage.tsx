@@ -1,14 +1,15 @@
 // Staff list, single-record CRUD/phone/archive, pregnancy drawer, specialist & support tabs,
 // and Excel import (S03 AC-21..23; S08 AC-17; S42 AC-01..05).
 
-import { PlusOutlined, ReloadOutlined, UploadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Card, Popconfirm, Space, Switch, Table, Tabs, Tag, Upload } from "antd";
+import { KeyOutlined, PlusOutlined, ReloadOutlined, SwapOutlined, UploadOutlined } from "@ant-design/icons";
+import { Alert, App, Button, Card, Drawer, Popconfirm, Space, Switch, Table, Tabs, Tag, Upload } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useMemo, useState } from "react";
 
 import { api, download } from "../api/client";
 import type { StaffDetail } from "../api/s42aTypes";
 import type { ImportPreview } from "../api/types";
+import { canManageUserCredentials } from "../components/s43bHelpers";
 import { SpecialistAuthTab } from "../components/SpecialistAuthTab";
 import {
   canEditStaffPhone,
@@ -25,6 +26,8 @@ import {
 import { StaffFormModal } from "../components/StaffFormModal";
 import { StaffPregnancyDrawer } from "../components/StaffPregnancyDrawer";
 import { SupportWardAuthTab } from "../components/SupportWardAuthTab";
+import { SupportWardRequestPanel } from "../components/SupportWardRequestPanel";
+import { UserCredentialsModal } from "../components/UserCredentialsModal";
 import { useSession, wardPath } from "../context";
 import { hours, POOL_TEXT } from "../labels";
 import { errorText, useLoad } from "../useLoad";
@@ -63,6 +66,13 @@ export function StaffPage() {
 
   // Pregnancy drawer state
   const [pregnancyStaff, setPregnancyStaff] = useState<StaffDetail | null>(null);
+
+  // S43-B: head_nurse support-request drawer (preserves flat #/staff layout without tabs)
+  // & manager user credentials modal
+  const [supportDrawerOpen, setSupportDrawerOpen] = useState(false);
+  const [credentialsModalOpen, setCredentialsModalOpen] = useState(false);
+  const canManageCredentials = canManageUserCredentials(role);
+  const isHeadNurse = role === "head_nurse";
 
   const staffList = staffQ.data ?? [];
   const existingLabels = useMemo(() => {
@@ -336,16 +346,36 @@ export function StaffPage() {
           刷新
         </Button>
       </div>
-      {session.canWrite && (
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={openCreateModal}
-          data-testid="staff-create-btn"
-        >
-          新增人员
-        </Button>
-      )}
+      <div className="staff-toolbar-group">
+        {isHeadNurse && session.canWrite && (
+          <Button
+            icon={<SwapOutlined />}
+            onClick={() => setSupportDrawerOpen(true)}
+            data-testid="staff-support-requests-open-btn"
+          >
+            申请跨区支援
+          </Button>
+        )}
+        {canManageCredentials && (
+          <Button
+            icon={<KeyOutlined />}
+            onClick={() => setCredentialsModalOpen(true)}
+            data-testid="staff-credentials-open-btn"
+          >
+            账号密码管理
+          </Button>
+        )}
+        {session.canWrite && (
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={openCreateModal}
+            data-testid="staff-create-btn"
+          >
+            新增人员
+          </Button>
+        )}
+      </div>
     </div>
   );
 
@@ -530,6 +560,28 @@ export function StaffPage() {
           await staffQ.reload();
         }}
       />
+
+      {isHeadNurse && (
+        <Drawer
+          title="跨病区支援申请"
+          open={supportDrawerOpen}
+          onClose={() => setSupportDrawerOpen(false)}
+          size={860}
+          styles={{ wrapper: { maxWidth: "100vw" } }}
+          destroyOnHidden
+        >
+          <div data-testid="staff-support-requests-drawer">
+            {supportDrawerOpen && <SupportWardRequestPanel compact />}
+          </div>
+        </Drawer>
+      )}
+
+      {canManageCredentials && (
+        <UserCredentialsModal
+          open={credentialsModalOpen}
+          onClose={() => setCredentialsModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -1,18 +1,26 @@
-// 390px Mobile H5 portal (#/mobile): masked roster view, nurse self-service,
-// head-nurse draft edit & approval submit (publish button strictly hidden) (S35 AC-07).
+// 390px Mobile H5 portal (#/mobile): masked roster view, nurse self-service
+// (leave + attachment, shift swap + peer consent, wishes, open shifts, oncall),
+// and H5 manager approvals (leave, draft/overtime changes, weekly approvals)
+// with publish strictly PC-only (S35 AC-07, S40 AC-07, S43 AC-01/02/03).
 
 import {
   ArrowLeftOutlined,
   BellOutlined,
   CalendarOutlined,
   CheckOutlined,
+  DownloadOutlined,
   FormOutlined,
+  PaperClipOutlined,
+  SearchOutlined,
+  SwapOutlined,
+  UploadOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
   App,
   Badge,
   Button,
+  type ButtonProps,
   Card,
   ConfigProvider,
   DatePicker,
@@ -20,6 +28,7 @@ import {
   Form,
   Input,
   List,
+  Modal,
   Radio,
   Select,
   Space,
@@ -30,8 +39,16 @@ import {
 import type { Dayjs } from "dayjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { api } from "../api/client";
+import { api, download } from "../api/client";
 import type {
+  LeaveRequest,
+  LeaveRequestType,
+  S43ScheduleChangeRequest,
+  SwapCandidate,
+  SwapCandidatesResponse,
+} from "../api/s43aTypes";
+import type {
+  ApprovalRecord,
   BccNotification,
   BccNotificationsResponse,
   MobileRosterEntry,
@@ -45,9 +62,26 @@ import type {
   ShiftType,
   Staff,
 } from "../api/types";
+import {
+  ALLOWED_ATTACHMENT_ACCEPT,
+  canApproveChangeRequestOnH5,
+  canDecideWeeklyApproval,
+  canPeerRespondChangeRequest,
+  canWithdrawChangeRequest,
+  formatBccEventLabel,
+  formatFileSize,
+  isManagerRole,
+  LEAVE_STATUS_COLOR,
+  LEAVE_STATUS_TEXT,
+  LEAVE_TYPE_TEXT,
+  S43_CHANGE_REQUEST_STATUS_COLOR,
+  S43_CHANGE_REQUEST_STATUS_TEXT,
+  validateLeaveAttachmentFile,
+} from "../components/s43aHelpers";
 import { useSession, wardPath } from "../context";
 import {
   BCC_EVENT_TYPE_TEXT,
+  CHANGE_REQUEST_TYPE_TEXT,
   dayLabel,
   hours,
   ONCALL_EVENT_STATUS_TEXT,
@@ -74,10 +108,28 @@ interface WishValues {
   shift_codes?: string[];
 }
 
+interface MobileLeaveValues {
+  leave_type: LeaveRequestType;
+  range: [Dayjs, Dayjs];
+  note?: string;
+}
+
+type RejectModalState =
+  | { kind: "leave"; item: LeaveRequest }
+  | { kind: "change"; item: S43ScheduleChangeRequest }
+  | { kind: "weekly"; item: ApprovalRecord }
+  | { kind: "peer_decline"; item: S43ScheduleChangeRequest }
+  | null;
+
 // S40 AC-07: 44px touch targets, scoped to the H5 portal (desktop keeps its own control heights).
 const TOUCH = { controlHeight: 44, controlHeightSM: 44 };
 const TOUCH_THEME = {
-  components: { Button: TOUCH, Input: TOUCH, Select: { ...TOUCH, optionHeight: 44 }, DatePicker: { controlHeight: 44 } },
+  components: {
+    Button: TOUCH,
+    Input: TOUCH,
+    Select: { ...TOUCH, optionHeight: 44 },
+    DatePicker: { controlHeight: 44 },
+  },
 };
 
 export function MobilePortal() {
@@ -93,6 +145,8 @@ function PortalContent() {
   const { message } = App.useApp();
   const base = wardPath(session);
   const isNurse = session.me.role === "nurse";
+  const isManager = isManagerRole(session.me.role);
+  const canDecideWeekly = canDecideWeeklyApproval(session.me.role);
   const myStaffId = session.me.staff_id ?? null;
 
   const [tab, setTab] = useState<MobileTab>("roster");
@@ -102,6 +156,11 @@ function PortalContent() {
 
   const [openShifts, setOpenShifts] = useState<OpenShift[]>([]);
   const [requests, setRequests] = useState<PeriodRequest[]>([]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
+  const [changeRequests, setChangeRequests] = useState<S43ScheduleChangeRequest[]>([]);
+  const [weeklyApprovals, setWeeklyApprovals] = useState<ApprovalRecord[]>([]);
+  const [fallbackReasons, setFallbackReasons] = useState<Record<string, string>>({});
+
   const [myOncallEvents, setMyOncallEvents] = useState<OncallEvent[]>([]);
   const [myHoursSummary, setMyHoursSummary] = useState<MyHoursCompSummaryResponse | null>(null);
   const [inbox, setInbox] = useState<BccNotificationsResponse>({ unread_count: 0, items: [] });
@@ -110,6 +169,23 @@ function PortalContent() {
   const [draftStaff, setDraftStaff] = useState<string | undefined>(undefined);
   const [draftDate, setDraftDate] = useState<string | undefined>(undefined);
   const [draftShift, setDraftShift] = useState<string | undefined>(undefined);
+
+  // S43 nurse leave attachment state
+  const leaveFileRef = useRef<HTMLInputElement | null>(null);
+  const [leaveFile, setLeaveFile] = useState<File | null>(null);
+  const [leaveForm] = Form.useForm<MobileLeaveValues>();
+
+  // S43 nurse shift-swap initiation state
+  const [swapDate, setSwapDate] = useState<string | undefined>(undefined);
+  const [swapCandidates, setSwapCandidates] = useState<SwapCandidate[]>([]);
+  const [swapCandidatesLoaded, setSwapCandidatesLoaded] = useState(false);
+  const [swapCandidatesLoading, setSwapCandidatesLoading] = useState(false);
+  const [swapTargetStaffId, setSwapTargetStaffId] = useState<string | undefined>(undefined);
+  const [swapNote, setSwapNote] = useState("");
+
+  // Shared reject / peer-decline modal
+  const [rejectModal, setRejectModal] = useState<RejectModalState>(null);
+  const [rejectNote, setRejectNote] = useState("");
 
   const [bindForm] = Form.useForm<BindValues>();
   const [wishForm] = Form.useForm<WishValues>();
@@ -161,12 +237,23 @@ function PortalContent() {
     setRosterData(null);
     setOpenShifts([]);
     setRequests([]);
+    setLeaveRequests([]);
+    setChangeRequests([]);
+    setWeeklyApprovals([]);
     setSelectedDate(undefined);
     setDraftStaff(undefined);
     setDraftDate(undefined);
     setDraftShift(undefined);
+    setSwapDate(undefined);
+    setSwapCandidates([]);
+    setSwapCandidatesLoaded(false);
+    setSwapTargetStaffId(undefined);
+    setSwapNote("");
+    setLeaveFile(null);
+    if (leaveFileRef.current) leaveFileRef.current.value = "";
     wishForm.resetFields(["range", "shift_codes"]);
-  }, [session.ward.id, periodId, wishForm]);
+    leaveForm.resetFields(["range", "note"]);
+  }, [session.ward.id, periodId, wishForm, leaveForm]);
 
   const loadMobileRoster = useCallback(async () => {
     const seq = ++rosterSeqRef.current;
@@ -195,21 +282,40 @@ function PortalContent() {
     if (!periodId) {
       setOpenShifts([]);
       setRequests([]);
+      setLeaveRequests([]);
+      setChangeRequests([]);
+      setWeeklyApprovals([]);
       return;
     }
     try {
-      const [os, reqs] = await Promise.all([
+      const [os, reqs, leaves, changes, approvals] = await Promise.all([
         api.get<OpenShift[]>(`${base}/periods/${periodId}/open-shifts`),
         api.get<PeriodRequest[]>(`${base}/periods/${periodId}/requests`),
+        api
+          .get<LeaveRequest[]>(`${base}/periods/${periodId}/leave-requests`)
+          .catch(() => [] as LeaveRequest[]),
+        api
+          .get<S43ScheduleChangeRequest[]>(`${base}/periods/${periodId}/change-requests`)
+          .catch(() => [] as S43ScheduleChangeRequest[]),
+        isManager
+          ? api
+              .get<ApprovalRecord[]>(
+                `/approvals?status=pending_approval&ward_id=${encodeURIComponent(session.ward.id)}`,
+              )
+              .catch(() => [] as ApprovalRecord[])
+          : Promise.resolve([] as ApprovalRecord[]),
       ]);
       if (seq !== actionsSeqRef.current) return;
       setOpenShifts(os);
       setRequests(reqs);
+      setLeaveRequests(leaves);
+      setChangeRequests(changes);
+      setWeeklyApprovals(approvals);
     } catch {
       if (seq !== actionsSeqRef.current) return;
       // Ignore transient errors
     }
-  }, [base, periodId]);
+  }, [base, periodId, isManager, session.ward.id]);
 
   const loadInbox = useCallback(async () => {
     const seq = ++inboxSeqRef.current;
@@ -281,6 +387,33 @@ function PortalContent() {
 
   const myActiveWishCount = myActiveWishes.length;
 
+  const incomingPeerSwaps = useMemo(() => {
+    if (!isNurse || !myStaffId) return [];
+    return changeRequests.filter((r) => canPeerRespondChangeRequest(r, true, myStaffId));
+  }, [changeRequests, isNurse, myStaffId]);
+
+  const mySwapRequests = useMemo(() => {
+    if (!isNurse || !myStaffId) return [];
+    return changeRequests.filter(
+      (r) => r.request_type === "shift_swap" && r.requester_staff_id === myStaffId,
+    );
+  }, [changeRequests, isNurse, myStaffId]);
+
+  const pendingLeaveApprovals = useMemo(
+    () => leaveRequests.filter((r) => r.status === "pending_approval"),
+    [leaveRequests],
+  );
+
+  const pendingChangeApprovals = useMemo(
+    () => changeRequests.filter((r) => r.status === "pending"),
+    [changeRequests],
+  );
+
+  const managerPendingCount =
+    pendingLeaveApprovals.length +
+    pendingChangeApprovals.length +
+    (canDecideWeekly ? weeklyApprovals.length : 0);
+
   const handleBind = async (v: BindValues) => {
     const originPeriodKey = periodScopeKeyRef.current;
     setBusy(true);
@@ -340,6 +473,314 @@ function PortalContent() {
       message.success("意愿已撤回");
       if (isSamePeriodScope(originPeriodKey)) {
         await loadActionsData();
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  // -- S43 Cap 1: Mobile nurse leave request + attachment --
+
+  const handleLeaveFileSelect = (file: File | null) => {
+    if (!file) {
+      setLeaveFile(null);
+      return;
+    }
+    const verdict = validateLeaveAttachmentFile(file);
+    if (!verdict.valid) {
+      setLeaveFile(null);
+      if (leaveFileRef.current) leaveFileRef.current.value = "";
+      message.error(verdict.message);
+      return;
+    }
+    setLeaveFile(file);
+  };
+
+  const handleSubmitLeave = async (v: MobileLeaveValues) => {
+    if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      const startDate = v.range[0].format("YYYY-MM-DD");
+      const endDate = v.range[1].format("YYYY-MM-DD");
+      const cleanNote = v.note?.trim() || "";
+      if (leaveFile) {
+        const fd = new FormData();
+        fd.append("leave_type", v.leave_type);
+        fd.append("start_date", startDate);
+        fd.append("end_date", endDate);
+        if (cleanNote) fd.append("note", cleanNote);
+        fd.append("attachment", leaveFile);
+        await api.upload<LeaveRequest>(`${base}/periods/${period.id}/leave-requests`, fd, true);
+      } else {
+        await api.post<LeaveRequest>(`${base}/periods/${period.id}/leave-requests`, {
+          leave_type: v.leave_type,
+          start_date: startDate,
+          end_date: endDate,
+          note: cleanNote || null,
+        });
+      }
+      message.success("请假申请已提交，等待审批");
+      if (isSamePeriodScope(originPeriodKey)) {
+        leaveForm.resetFields(["range", "note"]);
+        setLeaveFile(null);
+        if (leaveFileRef.current) leaveFileRef.current.value = "";
+        await loadActionsData();
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleWithdrawLeave = async (item: LeaveRequest) => {
+    if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      await api.post(`${base}/periods/${period.id}/leave-requests/${item.id}/withdraw`, {
+        expected_version: item.version,
+      });
+      message.success("请假申请已撤回");
+      if (isSamePeriodScope(originPeriodKey)) {
+        await loadActionsData();
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleDownloadLeaveAttachment = async (item: LeaveRequest) => {
+    if (!period) return;
+    setBusy(true);
+    try {
+      await download(
+        `${base}/periods/${period.id}/leave-requests/${item.id}/attachment`,
+        item.attachment_filename || "attachment",
+        { preferServerFilename: true },
+      );
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  // -- S43 Cap 2: Mobile nurse shift swap & peer consent --
+
+  const handleFetchMobileSwapCandidates = async () => {
+    if (!period || !swapDate) {
+      message.warning("请先选择换班日期");
+      return;
+    }
+    const originPeriodKey = periodScopeKeyRef.current;
+    setSwapCandidatesLoading(true);
+    try {
+      const res = await api.get<SwapCandidatesResponse>(
+        `${base}/periods/${period.id}/swap-candidates?date=${encodeURIComponent(swapDate)}`,
+      );
+      if (!isSamePeriodScope(originPeriodKey)) return;
+      setSwapCandidates(res.candidates ?? []);
+      setSwapCandidatesLoaded(true);
+      setSwapTargetStaffId(undefined);
+    } catch (err) {
+      if (isSamePeriodScope(originPeriodKey)) {
+        setSwapCandidates([]);
+        setSwapCandidatesLoaded(false);
+      }
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setSwapCandidatesLoading(false);
+    }
+  };
+
+  const handleSubmitMobileSwap = async () => {
+    if (!period || !swapDate || !swapTargetStaffId) {
+      message.warning("请选择换班日期与合规同事");
+      return;
+    }
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      await api.post<S43ScheduleChangeRequest>(`${base}/periods/${period.id}/change-requests`, {
+        request_type: "shift_swap",
+        target_staff_id: swapTargetStaffId,
+        target_date: swapDate,
+        payload: {},
+        note: swapNote.trim() || null,
+        require_peer_consent: true,
+      });
+      message.success("换班申请已发送，等待对方同事确认");
+      if (isSamePeriodScope(originPeriodKey)) {
+        setSwapTargetStaffId(undefined);
+        setSwapNote("");
+        await loadActionsData();
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handlePeerAcceptSwap = async (item: S43ScheduleChangeRequest) => {
+    if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      const updated = await api.post<S43ScheduleChangeRequest>(
+        `${base}/periods/${period.id}/change-requests/${item.id}/peer-accept`,
+        { expected_version: item.version, note: null },
+      );
+      if (updated.auto_approved) {
+        message.success("已同意换班，系统校验合规并已自动生效");
+      } else if (updated.auto_approve_fallback_reason) {
+        setFallbackReasons((prev) => ({
+          ...prev,
+          [item.id]: updated.auto_approve_fallback_reason ?? "",
+        }));
+        message.warning(`已同意换班，转护士长审批：${updated.auto_approve_fallback_reason}`);
+      } else {
+        message.success("已同意换班，等待护士长审批");
+      }
+      if (isSamePeriodScope(originPeriodKey)) {
+        await Promise.all([loadActionsData(), loadMobileRoster(), loadInbox()]);
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleWithdrawSwap = async (item: S43ScheduleChangeRequest) => {
+    if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      await api.post(`${base}/periods/${period.id}/change-requests/${item.id}/withdraw`, {
+        expected_version: item.version,
+      });
+      message.success("换班申请已撤回");
+      if (isSamePeriodScope(originPeriodKey)) {
+        await loadActionsData();
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  // -- S43 Cap 3: H5 Manager Approvals (leave, change requests, weekly approvals) --
+
+  const handleManagerApproveLeave = async (item: LeaveRequest) => {
+    if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      await api.post(`${base}/periods/${period.id}/leave-requests/${item.id}/approve`, {
+        expected_version: item.version,
+        note: "移动端审批通过",
+      });
+      message.success("请假已批准并同步写入排班请假");
+      if (isSamePeriodScope(originPeriodKey)) {
+        await Promise.all([loadActionsData(), loadInbox()]);
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleManagerApproveChange = async (item: S43ScheduleChangeRequest) => {
+    if (!period) return;
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      await api.post(`${base}/periods/${period.id}/change-requests/${item.id}/approve`, {
+        expected_version: item.version,
+        note: "移动端审批通过",
+      });
+      message.success("变更申请已审批通过");
+      if (isSamePeriodScope(originPeriodKey)) {
+        await Promise.all([loadActionsData(), loadMobileRoster(), loadInbox()]);
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleManagerApproveWeekly = async (item: ApprovalRecord) => {
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      await api.post(
+        `/wards/${item.ward_id}/periods/${item.period_id}/approvals/${item.id}/approve`,
+        {
+          expected_version: item.roster_version,
+          note: "移动端审批通过",
+        },
+      );
+      message.success("周班表审批已通过，请在 PC 端执行最终发布");
+      if (isSamePeriodScope(originPeriodKey)) {
+        await Promise.all([periodsQ.reload(), loadActionsData(), loadInbox()]);
+      }
+    } catch (err) {
+      message.error(errorText(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleConfirmRejectModal = async () => {
+    if (!rejectModal) return;
+    const cleanNote = rejectNote.trim();
+    if (rejectModal.kind !== "peer_decline" && !cleanNote) {
+      message.warning("请填写驳回原因");
+      return;
+    }
+    const originPeriodKey = periodScopeKeyRef.current;
+    setBusy(true);
+    try {
+      if (rejectModal.kind === "leave" && period) {
+        await api.post(
+          `${base}/periods/${period.id}/leave-requests/${rejectModal.item.id}/reject`,
+          { expected_version: rejectModal.item.version, note: cleanNote },
+        );
+        message.success("已驳回请假申请");
+      } else if (rejectModal.kind === "change" && period) {
+        await api.post(
+          `${base}/periods/${period.id}/change-requests/${rejectModal.item.id}/reject`,
+          { expected_version: rejectModal.item.version, note: cleanNote },
+        );
+        message.success("已驳回变更申请");
+      } else if (rejectModal.kind === "weekly") {
+        await api.post(
+          `/wards/${rejectModal.item.ward_id}/periods/${rejectModal.item.period_id}/approvals/${rejectModal.item.id}/reject`,
+          { expected_version: rejectModal.item.roster_version, note: cleanNote },
+        );
+        message.success("已驳回周班表送审");
+        await periodsQ.reload();
+      } else if (rejectModal.kind === "peer_decline" && period) {
+        await api.post(
+          `${base}/periods/${period.id}/change-requests/${rejectModal.item.id}/peer-decline`,
+          { expected_version: rejectModal.item.version, note: cleanNote || null },
+        );
+        message.success("已拒绝换班请求");
+      }
+      setRejectModal(null);
+      setRejectNote("");
+      if (isSamePeriodScope(originPeriodKey)) {
+        await Promise.all([loadActionsData(), loadInbox()]);
       }
     } catch (err) {
       message.error(errorText(err));
@@ -499,6 +940,7 @@ function PortalContent() {
 
   const activeStaff = (staffQ.data ?? []).filter((s) => !s.archived);
   const activeShifts = (shiftsQ.data ?? []).filter((s) => !s.archived);
+  const periodPublished = Boolean(period?.published_version);
 
   return (
     <div className="mobile-portal" data-testid="mobile-portal">
@@ -532,8 +974,24 @@ function PortalContent() {
             className="mb"
             data-testid="mobile-pc-publish-banner"
             title="排班发布仅支持 PC 端操作"
-            description="移动端支持查看脱敏班表、调整草稿并提交审批，最终发布请在 PC 工作台执行。"
+            description="移动端支持查看脱敏班表、调整草稿、送审与审批请假/草稿变更/周班表，最终发布请在 PC 工作台执行。"
           />
+        )}
+
+        {session.me.wards.length > 1 && (
+          <div className="mobile-ward-bar">
+            <Select
+              className="full"
+              value={session.ward.id}
+              onChange={(wid: string) => {
+                session.selectWard(wid, null);
+                setSelectedDate(undefined);
+              }}
+              options={session.me.wards.map((w) => ({ value: w.id, label: w.name }))}
+              aria-label="移动门户科室"
+              data-testid="mobile-ward-select"
+            />
+          </div>
         )}
 
         <div className="mobile-period-bar">
@@ -718,6 +1176,237 @@ function PortalContent() {
           </div>
         ) : tab === "actions" ? (
           <div data-testid="mobile-tab-actions">
+            {/* -- S43 Cap 3: H5 Manager Approval Center -- */}
+            {isManager && (
+              <>
+                <Card
+                  size="small"
+                  title={
+                    <Space size={6}>
+                      <span>待审批请假申请</span>
+                      <Tag color={pendingLeaveApprovals.length > 0 ? "gold" : "default"}>
+                        {pendingLeaveApprovals.length} 条
+                      </Tag>
+                    </Space>
+                  }
+                  className="mb"
+                  data-testid="mobile-manager-leave-approvals"
+                >
+                  {pendingLeaveApprovals.length === 0 ? (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前周期暂无待审批请假" />
+                  ) : (
+                    <List
+                      size="small"
+                      dataSource={pendingLeaveApprovals}
+                      renderItem={(item: LeaveRequest) => (
+                        <List.Item
+                          style={{ display: "block", padding: "10px 0" }}
+                          data-testid="mobile-leave-approval-item"
+                        >
+                          <div className="mobile-approval-head">
+                            <strong>
+                              {item.staff_name}（{item.staff_code}）
+                            </strong>
+                            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                              {LEAVE_TYPE_TEXT[item.leave_type] ?? item.leave_type}
+                            </Tag>
+                          </div>
+                          <div className="mobile-approval-meta">
+                            日期：
+                            {item.start_date === item.end_date
+                              ? item.start_date
+                              : `${item.start_date} 至 ${item.end_date}`}
+                            {item.note ? ` · ${item.note}` : ""}
+                          </div>
+                          {item.has_attachment && (
+                            <div className="mobile-approval-attach">
+                              <Button
+                                size="small"
+                                icon={<DownloadOutlined />}
+                                loading={busy}
+                                onClick={() => void handleDownloadLeaveAttachment(item)}
+                                data-testid="mobile-manager-leave-attachment-btn"
+                              >
+                                下载附件（{formatFileSize(item.attachment_size_bytes)}）
+                              </Button>
+                            </div>
+                          )}
+                          <div className="mobile-approval-actions">
+                            <Button
+                              type="primary"
+                              loading={busy}
+                              onClick={() => void handleManagerApproveLeave(item)}
+                              data-testid="mobile-leave-approve-btn"
+                            >
+                              批准请假
+                            </Button>
+                            <Button
+                              danger
+                              loading={busy}
+                              onClick={() => {
+                                setRejectModal({ kind: "leave", item });
+                                setRejectNote("");
+                              }}
+                              data-testid="mobile-leave-reject-btn"
+                            >
+                              驳回
+                            </Button>
+                          </div>
+                        </List.Item>
+                      )}
+                    />
+                  )}
+                </Card>
+
+                <Card
+                  size="small"
+                  title={
+                    <Space size={6}>
+                      <span>待审批变更与换班</span>
+                      <Tag color={pendingChangeApprovals.length > 0 ? "gold" : "default"}>
+                        {pendingChangeApprovals.length} 条
+                      </Tag>
+                    </Space>
+                  }
+                  className="mb"
+                  data-testid="mobile-manager-change-approvals"
+                >
+                  {pendingChangeApprovals.length === 0 ? (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前周期暂无待审批变更" />
+                  ) : (
+                    <List
+                      size="small"
+                      dataSource={pendingChangeApprovals}
+                      renderItem={(item: S43ScheduleChangeRequest) => {
+                        const verdict = canApproveChangeRequestOnH5(item, periodPublished);
+                        return (
+                          <List.Item
+                            style={{ display: "block", padding: "10px 0" }}
+                            data-testid="mobile-change-approval-item"
+                          >
+                            <div className="mobile-approval-head">
+                              <strong>
+                                {item.requester_staff_name}
+                                {item.target_staff_name ? ` ↔ ${item.target_staff_name}` : ""}
+                              </strong>
+                              <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
+                                {CHANGE_REQUEST_TYPE_TEXT[item.request_type] ?? item.request_type}
+                              </Tag>
+                            </div>
+                            <div className="mobile-approval-meta">
+                              目标日期：{item.target_date}
+                              {item.note ? ` · ${item.note}` : ""}
+                            </div>
+                            {verdict.pcOnlyReason && (
+                              <div
+                                className="mobile-pc-only-hint"
+                                data-testid="mobile-change-pc-only-hint"
+                              >
+                                {verdict.pcOnlyReason}
+                              </div>
+                            )}
+                            <div className="mobile-approval-actions">
+                              {verdict.allowed && (
+                                <Button
+                                  type="primary"
+                                  loading={busy}
+                                  onClick={() => void handleManagerApproveChange(item)}
+                                  data-testid="mobile-change-approve-btn"
+                                >
+                                  通过
+                                </Button>
+                              )}
+                              <Button
+                                danger
+                                loading={busy}
+                                onClick={() => {
+                                  setRejectModal({ kind: "change", item });
+                                  setRejectNote("");
+                                }}
+                                data-testid="mobile-change-reject-btn"
+                              >
+                                驳回
+                              </Button>
+                            </div>
+                          </List.Item>
+                        );
+                      }}
+                    />
+                  )}
+                </Card>
+
+                <Card
+                  size="small"
+                  title={
+                    <Space size={6}>
+                      <span>待审批周班表</span>
+                      <Tag color={weeklyApprovals.length > 0 ? "gold" : "default"}>
+                        {weeklyApprovals.length} 条
+                      </Tag>
+                    </Space>
+                  }
+                  className="mb"
+                  data-testid="mobile-manager-weekly-approvals"
+                >
+                  {weeklyApprovals.length === 0 ? (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前病区暂无待审周班表" />
+                  ) : (
+                    <List
+                      size="small"
+                      dataSource={weeklyApprovals}
+                      renderItem={(item: ApprovalRecord) => (
+                        <List.Item
+                          style={{ display: "block", padding: "10px 0" }}
+                          data-testid="mobile-weekly-approval-item"
+                        >
+                          <div className="mobile-approval-head">
+                            <strong>
+                              {item.period_start_date} 至 {item.period_end_date}
+                            </strong>
+                            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                              v{item.roster_version}
+                            </Tag>
+                          </div>
+                          <div className="mobile-approval-meta">
+                            送审人：{item.submitted_by_name ?? "—"}
+                            {item.submit_note ? ` · ${item.submit_note}` : ""}
+                          </div>
+                          {canDecideWeekly ? (
+                            <div className="mobile-approval-actions">
+                              <Button
+                                type="primary"
+                                loading={busy}
+                                onClick={() => void handleManagerApproveWeekly(item)}
+                                data-testid="mobile-weekly-approve-btn"
+                              >
+                                批准周班表
+                              </Button>
+                              <Button
+                                danger
+                                loading={busy}
+                                onClick={() => {
+                                  setRejectModal({ kind: "weekly", item });
+                                  setRejectNote("");
+                                }}
+                                data-testid="mobile-weekly-reject-btn"
+                              >
+                                驳回
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="mobile-approval-meta">
+                              周班表审批由科护士长或护理部执行；审批后请在 PC 端发布。
+                            </div>
+                          )}
+                        </List.Item>
+                      )}
+                    />
+                  )}
+                </Card>
+              </>
+            )}
+
+            {/* -- Nurse Self-Service Cards -- */}
             {isNurse && myStaffId && (
               <Card
                 size="small"
@@ -748,6 +1437,344 @@ function PortalContent() {
                       仅展示本人排班与实到工时及调休余额（脱敏视图）。
                     </Typography.Text>
                   </Space>
+                )}
+              </Card>
+            )}
+
+            {/* -- S43 Cap 1: Mobile Nurse Leave Request + Attachment -- */}
+            {isNurse && myStaffId && (
+              <Card
+                size="small"
+                title="请假申请与证明附件"
+                className="mb"
+                data-testid="mobile-leave-card"
+              >
+                <Form
+                  form={leaveForm}
+                  layout="vertical"
+                  initialValues={{ leave_type: "annual" }}
+                  onFinish={(v) => void handleSubmitLeave(v)}
+                >
+                  <Form.Item name="leave_type" label="请假类型" rules={[{ required: true }]}>
+                    <Select
+                      options={Object.entries(LEAVE_TYPE_TEXT).map(([value, label]) => ({
+                        value,
+                        label,
+                      }))}
+                      data-testid="mobile-leave-type"
+                    />
+                  </Form.Item>
+                  <Form.Item name="range" label="请假日期" rules={[{ required: true }]}>
+                    <DatePicker.RangePicker
+                      className="full"
+                      classNames={{ popup: { root: "mobile-range-popup" } }}
+                    />
+                  </Form.Item>
+                  <Form.Item name="note" label="备注说明（可选）">
+                    <Input maxLength={300} placeholder="简要说明请假安排" data-testid="mobile-leave-note" />
+                  </Form.Item>
+                  <div className="mobile-file-box mb">
+                    <input
+                      ref={leaveFileRef}
+                      type="file"
+                      accept={ALLOWED_ATTACHMENT_ACCEPT}
+                      style={{ display: "none" }}
+                      onChange={(e) => handleLeaveFileSelect(e.target.files?.[0] ?? null)}
+                      data-testid="mobile-leave-attachment-input"
+                    />
+                    <Button
+                      icon={<UploadOutlined />}
+                      block
+                      onClick={() => leaveFileRef.current?.click()}
+                      data-testid="mobile-leave-attachment-btn"
+                    >
+                      {leaveFile ? `已选：${leaveFile.name}` : "上传证明附件（PNG/JPEG/PDF ≤2MiB）"}
+                    </Button>
+                    {leaveFile && (
+                      <Button
+                        block
+                        onClick={() => {
+                          setLeaveFile(null);
+                          if (leaveFileRef.current) leaveFileRef.current.value = "";
+                        }}
+                      >
+                        移除附件（{formatFileSize(leaveFile.size)}）
+                      </Button>
+                    )}
+                  </div>
+                  <Button
+                    type="primary"
+                    htmlType="submit"
+                    block
+                    loading={busy}
+                    data-testid="mobile-leave-submit"
+                  >
+                    提交请假申请
+                  </Button>
+                </Form>
+
+                <div style={{ marginTop: 12 }} data-testid="mobile-my-leaves">
+                  <Typography.Text strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
+                    我的请假记录（{leaveRequests.length}）
+                  </Typography.Text>
+                  {leaveRequests.length === 0 ? (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      本周期暂未提交请假申请
+                    </Typography.Text>
+                  ) : (
+                    <List
+                      size="small"
+                      dataSource={leaveRequests}
+                      renderItem={(item: LeaveRequest) => (
+                        <List.Item
+                          style={{ display: "block", padding: "8px 0" }}
+                          data-testid="mobile-leave-item"
+                        >
+                          <div className="mobile-approval-head">
+                            <span>
+                              {item.start_date === item.end_date
+                                ? item.start_date
+                                : `${item.start_date} 至 ${item.end_date}`}
+                            </span>
+                            <Space size={4}>
+                              <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                                {LEAVE_TYPE_TEXT[item.leave_type] ?? item.leave_type}
+                              </Tag>
+                              <Tag color={LEAVE_STATUS_COLOR[item.status]} style={{ marginInlineEnd: 0 }}>
+                                {LEAVE_STATUS_TEXT[item.status] ?? item.status}
+                              </Tag>
+                            </Space>
+                          </div>
+                          {item.decision_note && (
+                            <div className="mobile-approval-meta">审批意见：{item.decision_note}</div>
+                          )}
+                          {(item.has_attachment || item.status === "pending_approval") && (
+                            <div className="mobile-approval-actions">
+                              {item.has_attachment && (
+                                <Button
+                                  icon={<PaperClipOutlined />}
+                                  loading={busy}
+                                  onClick={() => void handleDownloadLeaveAttachment(item)}
+                                  data-testid="mobile-leave-attachment-download"
+                                >
+                                  下载附件
+                                </Button>
+                              )}
+                              {item.status === "pending_approval" && (
+                                <Button
+                                  danger
+                                  loading={busy}
+                                  onClick={() => void handleWithdrawLeave(item)}
+                                  data-testid="mobile-leave-withdraw-btn"
+                                >
+                                  撤回
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </List.Item>
+                      )}
+                    />
+                  )}
+                </div>
+              </Card>
+            )}
+
+            {/* -- S43 Cap 2: Mobile Nurse Shift Swap & Peer Consent -- */}
+            {isNurse && myStaffId && (
+              <Card
+                size="small"
+                title={
+                  <Space size={6}>
+                    <SwapOutlined />
+                    <span>自助换班与同事确认</span>
+                  </Space>
+                }
+                className="mb"
+                data-testid="mobile-swap-card"
+              >
+                {incomingPeerSwaps.length > 0 && (
+                  <div className="mb" data-testid="mobile-peer-swap-list">
+                    <Typography.Text strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
+                      待我确认的换班请求（{incomingPeerSwaps.length}）
+                    </Typography.Text>
+                    <List
+                      size="small"
+                      dataSource={incomingPeerSwaps}
+                      renderItem={(item: S43ScheduleChangeRequest) => (
+                        <List.Item
+                          style={{ display: "block", padding: "8px 0" }}
+                          data-testid="mobile-peer-swap-item"
+                        >
+                          <div className="mobile-approval-head">
+                            <strong>{item.requester_staff_name} 请求与您换班</strong>
+                            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                              {item.target_date}
+                            </Tag>
+                          </div>
+                          {item.note && <div className="mobile-approval-meta">说明：{item.note}</div>}
+                          <div className="mobile-approval-actions">
+                            <Button
+                              type="primary"
+                              loading={busy}
+                              onClick={() => void handlePeerAcceptSwap(item)}
+                              data-testid="mobile-peer-accept-btn"
+                            >
+                              同意换班
+                            </Button>
+                            <Button
+                              danger
+                              loading={busy}
+                              onClick={() => {
+                                setRejectModal({ kind: "peer_decline", item });
+                                setRejectNote("");
+                              }}
+                              data-testid="mobile-peer-decline-btn"
+                            >
+                              拒绝
+                            </Button>
+                          </div>
+                        </List.Item>
+                      )}
+                    />
+                  </div>
+                )}
+
+                {periodPublished ? (
+                  <div className="mobile-swap-form">
+                    <Typography.Text strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
+                      发起同日换班（需对方同意）
+                    </Typography.Text>
+                    <Space direction="vertical" className="full" size={8}>
+                      <Select
+                        className="full"
+                        placeholder="选择换班日期"
+                        value={swapDate}
+                        onChange={(d) => {
+                          setSwapDate(d);
+                          setSwapCandidates([]);
+                          setSwapCandidatesLoaded(false);
+                          setSwapTargetStaffId(undefined);
+                        }}
+                        options={availableDates.map((d) => ({ value: d, label: d }))}
+                        aria-label="换班日期"
+                        data-testid="mobile-swap-date-select"
+                      />
+                      <Button
+                        icon={<SearchOutlined />}
+                        block
+                        loading={swapCandidatesLoading}
+                        disabled={!swapDate}
+                        onClick={() => void handleFetchMobileSwapCandidates()}
+                        data-testid="mobile-fetch-swap-candidates"
+                      >
+                        查询合规换班同事
+                      </Button>
+
+                      {swapCandidatesLoaded && (
+                        <div data-testid="mobile-swap-candidates">
+                          {swapCandidates.length === 0 ? (
+                            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                              该日期暂无无硬违规的合规换班同事
+                            </Typography.Text>
+                          ) : (
+                            <Space direction="vertical" className="full" size={6}>
+                              {swapCandidates.map((c) => {
+                                const picked = Boolean(c.staff_id && swapTargetStaffId === c.staff_id);
+                                return (
+                                  <Button
+                                    key={c.staff}
+                                    type={picked ? "primary" : "default"}
+                                    block
+                                    onClick={() => {
+                                      if (c.staff_id) setSwapTargetStaffId(c.staff_id);
+                                    }}
+                                    data-testid={`mobile-swap-candidate-${c.staff}`}
+                                  >
+                                    {c.staff_name ?? c.staff}（对方 {c.their_shift} ↔ 我的{" "}
+                                    {c.my_shift ?? "—"}）
+                                  </Button>
+                                );
+                              })}
+                            </Space>
+                          )}
+                        </div>
+                      )}
+
+                      <Input
+                        maxLength={300}
+                        placeholder="换班说明（可选）"
+                        value={swapNote}
+                        onChange={(e) => setSwapNote(e.target.value)}
+                        data-testid="mobile-swap-note"
+                      />
+                      <Button
+                        type="primary"
+                        block
+                        loading={busy}
+                        disabled={!swapDate || !swapTargetStaffId}
+                        onClick={() => void handleSubmitMobileSwap()}
+                        data-testid="mobile-swap-submit"
+                      >
+                        发起换班申请
+                      </Button>
+                    </Space>
+                  </div>
+                ) : (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    当前周期尚未发布正式班表，发布后可查询合规同事并发起换班。
+                  </Typography.Text>
+                )}
+
+                {mySwapRequests.length > 0 && (
+                  <div style={{ marginTop: 12 }} data-testid="mobile-my-swaps">
+                    <Typography.Text strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
+                      我发起的换班（{mySwapRequests.length}）
+                    </Typography.Text>
+                    <List
+                      size="small"
+                      dataSource={mySwapRequests}
+                      renderItem={(item: S43ScheduleChangeRequest) => {
+                        const fallback = item.auto_approve_fallback_reason || fallbackReasons[item.id];
+                        return (
+                          <List.Item
+                            style={{ display: "block", padding: "8px 0" }}
+                            data-testid="mobile-my-swap-item"
+                          >
+                            <div className="mobile-approval-head">
+                              <span>
+                                {item.target_date} · {item.target_staff_name ?? "同事"}
+                              </span>
+                              <Tag
+                                color={S43_CHANGE_REQUEST_STATUS_COLOR[item.status]}
+                                style={{ marginInlineEnd: 0 }}
+                              >
+                                {S43_CHANGE_REQUEST_STATUS_TEXT[item.status] ?? item.status}
+                              </Tag>
+                            </div>
+                            {item.auto_approved && (
+                              <div className="mobile-approval-meta">已通过合规校验并免审批自动生效</div>
+                            )}
+                            {fallback && (
+                              <div className="mobile-pc-only-hint">降级人工审批：{fallback}</div>
+                            )}
+                            {canWithdrawChangeRequest(item, false, true, myStaffId) && (
+                              <div className="mobile-approval-actions">
+                                <Button
+                                  danger
+                                  loading={busy}
+                                  onClick={() => void handleWithdrawSwap(item)}
+                                  data-testid="mobile-swap-withdraw-btn"
+                                >
+                                  撤回换班
+                                </Button>
+                              </div>
+                            )}
+                          </List.Item>
+                        );
+                      }}
+                    />
+                  </div>
                 )}
               </Card>
             )}
@@ -1046,7 +2073,7 @@ function PortalContent() {
                     >
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                         <Tag color={item.read_at ? "default" : "blue"}>
-                          {BCC_EVENT_TYPE_TEXT[item.event_type] ?? item.event_type}
+                          {formatBccEventLabel(item.event_type, BCC_EVENT_TYPE_TEXT)}
                         </Tag>
                         {!item.read_at && (
                           <Button size="small" type="link" onClick={() => void markRead(item)}>
@@ -1069,6 +2096,37 @@ function PortalContent() {
         )}
       </main>
 
+      <Modal
+        open={Boolean(rejectModal)}
+        title={rejectModal?.kind === "peer_decline" ? "拒绝换班请求" : "填写驳回原因"}
+        onCancel={() => {
+          setRejectModal(null);
+          setRejectNote("");
+        }}
+        onOk={() => void handleConfirmRejectModal()}
+        okText={rejectModal?.kind === "peer_decline" ? "确认拒绝" : "确认驳回"}
+        okButtonProps={
+          { danger: true, "data-testid": "mobile-reject-confirm-btn" } as ButtonProps
+        }
+        confirmLoading={busy}
+        destroyOnHidden
+      >
+        <div data-testid="mobile-reject-modal">
+          <Input.TextArea
+            rows={3}
+            maxLength={300}
+            placeholder={
+              rejectModal?.kind === "peer_decline"
+                ? "拒绝说明（选填）"
+                : "请填写驳回原因（必填）"
+            }
+            value={rejectNote}
+            onChange={(e) => setRejectNote(e.target.value)}
+            data-testid="mobile-reject-note-input"
+          />
+        </div>
+      </Modal>
+
       <nav className="mobile-bottom-nav" aria-label="移动门户导航">
         <button
           type="button"
@@ -1087,8 +2145,14 @@ function PortalContent() {
           onClick={() => setTab("actions")}
           data-testid="mobile-nav-actions"
         >
-          <FormOutlined />
-          <span>意愿与开放班</span>
+          <Badge
+            count={isManager ? managerPendingCount : incomingPeerSwaps.length}
+            size="small"
+            offset={[8, 2]}
+          >
+            <FormOutlined />
+          </Badge>
+          <span>{isManager ? "待办审批" : "意愿与开放班"}</span>
         </button>
         <button
           type="button"

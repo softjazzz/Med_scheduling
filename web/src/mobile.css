@@ -1,6 +1,6 @@
-/* S40 stage 4 (AC-07): #/mobile H5 portal. Solid surfaces, no glass.
-   Control heights (44px) come from the local ConfigProvider in MobilePortal.tsx.
-   Uses tokens.css only. */
+/* S40 stage 4 (AC-07) + S43 H5 approvals & self-service: #/mobile H5 portal.
+   Solid surfaces, no glass. Control heights (44px) come from the local ConfigProvider
+   in MobilePortal.tsx. Uses tokens.css only. */
 
 .mobile-portal {
   display: flex;
@@ -42,12 +42,74 @@
 
 /* Content */
 .mobile-body { flex: 1; min-width: 0; max-width: 100%; padding: 12px; }
+.mobile-ward-bar { margin-bottom: var(--space-2); }
 .mobile-period-bar { margin-bottom: var(--space-3); }
 .mobile-portal .ant-card { box-shadow: var(--shadow-1); }
 .mobile-portal .ant-card-head { min-height: 54px; }
 .mobile-portal .ant-card-head-title { font-weight: 600; }
 .mobile-portal .ant-radio-wrapper { min-height: 44px; align-items: center; }
 .mobile-portal .ant-list-item-action { margin-inline-start: var(--space-2); }
+.mobile-portal .ant-btn { min-width: 44px; min-height: 44px; }
+.mobile-portal .ant-tag { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* S43 H5 approval & self-service blocks */
+.mobile-approval-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-body);
+}
+.mobile-approval-head > span,
+.mobile-approval-head > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mobile-approval-meta {
+  font-size: var(--fs-caption);
+  color: var(--ink-3);
+  margin-bottom: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.mobile-approval-attach {
+  margin-bottom: var(--space-2);
+}
+.mobile-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.mobile-approval-actions .ant-btn {
+  flex: 1 1 110px;
+}
+.mobile-pc-only-hint {
+  margin-bottom: var(--space-2);
+  padding: 6px 10px;
+  border-radius: var(--radius-tag);
+  border: 1px solid var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-caption);
+}
+.mobile-file-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.mobile-file-box .ant-btn {
+  max-width: 100%;
+  overflow: hidden;
+}
+.mobile-file-box .ant-btn > span:not(.ant-btn-icon) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-swap-form {
+  min-width: 0;
+}
 
 /* Bottom navigation */
 .mobile-bottom-nav {

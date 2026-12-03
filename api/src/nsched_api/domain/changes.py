@@ -212,21 +212,46 @@ def swap_problems(
     return _labels(problem, checker.new(roster, _swapped(roster, day, a, b), [a, b]))
 
 
-def swap_candidates(problem: ValidatedProblem, roster: Roster, day: date, staff: str) -> dict:
+def swap_candidates(
+    problem: ValidatedProblem,
+    roster: Roster,
+    day: date,
+    staff: str,
+    *,
+    excluded_staff: Iterable[str] | None = None,
+    staff_info: Mapping[str, Mapping[str, str]] | None = None,
+) -> dict[str, Any]:
     mine = roster.get((staff, day))
+    excluded = set(excluded_staff or ())
+    if staff in excluded:
+        return {
+            "date": day.isoformat(),
+            "staff": staff,
+            "my_shift": mine,
+            "candidates": [],
+            "unsuitable": 0,
+        }
     checker = ChangeChecker(problem)
     shared_before = checker.shared_violations(roster)
-    candidates, unsuitable = [], 0
+    candidates: list[dict[str, Any]] = []
+    unsuitable = 0
     for member in problem.staff:
         other = member.id
         theirs = roster.get((other, day))
-        if other == staff or theirs is None or theirs == mine:
+        if other == staff or theirs is None or theirs == mine or other in excluded:
             continue
         trial = _swapped(roster, day, staff, other)
         if checker.new(roster, trial, [staff, other], shared_before):
             unsuitable += 1
         else:
-            candidates.append({"staff": other, "their_shift": theirs, "my_shift": mine})
+            item: dict[str, Any] = {"staff": other, "their_shift": theirs, "my_shift": mine}
+            if staff_info is not None and other in staff_info:
+                info = staff_info[other]
+                if "staff_id" in info:
+                    item["staff_id"] = info["staff_id"]
+                if "staff_name" in info:
+                    item["staff_name"] = info["staff_name"]
+            candidates.append(item)
     return {
         "date": day.isoformat(),
         "staff": staff,

@@ -43,6 +43,7 @@ class RuleGovernanceUpsert(BaseModel):
     independent_duty_check_enabled: bool | None = None
     department_load_balance_enabled: bool | None = None
     emergency_tier2_tier3_enabled: bool | None = None
+    enforce_strict_monotonic: bool | None = None
     night_interval_hours: int | None = Field(default=None, ge=12, le=96)
     monthly_night_max: int | None = Field(default=None, ge=1, le=31)
     daily_work_minutes_max: int | None = Field(default=None, ge=240, le=1440)

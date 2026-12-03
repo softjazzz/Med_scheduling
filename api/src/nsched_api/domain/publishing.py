@@ -582,6 +582,7 @@ def publish_roster_mutation(
     rule_violation_code: str,
     rule_violation_message: str,
     invalidation_reason: str,
+    skip_external_sync: bool = False,
 ) -> tuple[int, list[dict[str, Any]], list[dict[str, Any]]]:
     """Unified transactional path for deriving a new roster version (and publishing when live).
 
@@ -768,6 +769,7 @@ def publish_roster_mutation(
             period_id,
             scope.principal.user_id,
             respect_auto_switch=True,
+            skip_external_sync=skip_external_sync,
         )
 
     return new_version, resolved_assignments, changes

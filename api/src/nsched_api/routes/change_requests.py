@@ -18,11 +18,12 @@ from nsched_api.domain.change_requests import (
     CHANGE_REQUEST_COLUMNS,
     CHANGE_REQUEST_FROM,
     approve_change_request,
+    attempt_auto_approve_swap,
     change_request_out,
     load_change_request_row,
     validate_change_request_payload,
 )
-from nsched_api.domain.notifications import dispatch_change_request_bcc
+from nsched_api.domain.notifications import dispatch_change_request_bcc, dispatch_swap_peer_bcc
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
 from nsched_api.ids import uuid7
@@ -42,6 +43,14 @@ class ChangeRequestCreate(BaseModel):
     target_date: date
     end_date: date | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
+    note: str | None = Field(default=None, max_length=300)
+    require_peer_consent: bool = False
+
+
+class ChangeRequestPeerRespond(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
     note: str | None = Field(default=None, max_length=300)
 
 
@@ -188,13 +197,18 @@ def create_change_request(
         )
 
         req_id = uuid7()
+        initial_status = (
+            "pending_peer"
+            if body.request_type == "shift_swap" and body.require_peer_consent
+            else "pending"
+        )
         conn.execute(
             """
             INSERT INTO schedule_change_request
                 (id, tenant_id, ward_id, period_id, request_type, requester_staff_id,
                  target_staff_id, target_date, end_date, base_roster_version, payload,
-                 note, submitted_by)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 note, status, submitted_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 req_id,
@@ -209,6 +223,7 @@ def create_change_request(
                 base_ver,
                 Jsonb(norm_payload),
                 body.note,
+                initial_status,
                 scope.principal.user_id,
             ),
         )
@@ -220,8 +235,21 @@ def create_change_request(
             "change_request.create",
             "schedule_change_request",
             str(req_id),
-            {"request_type": body.request_type, "base_roster_version": base_ver},
+            {
+                "request_type": body.request_type,
+                "base_roster_version": base_ver,
+                "status": initial_status,
+            },
         )
+        if initial_status == "pending_peer":
+            dispatch_swap_peer_bcc(
+                conn,
+                tenant_id=scope.tenant_id,
+                ward_id=scope.ward_id,
+                req_row=row,
+                event_type="swap_peer_requested",
+                created_by=scope.principal.user_id,
+            )
         return 201, change_request_out(row)
 
     def _auth_create(_conn: Conn) -> None:
@@ -276,11 +304,11 @@ def withdraw_change_request(
             raise ApiError(404, "REQUEST_NOT_FOUND", "没有找到这条班表变更申请")
         if scope.principal.is_nurse and existing["requester_staff_id"] != scope.principal.staff_id:
             raise ApiError(403, "FORBIDDEN", "仅可撤回本人发起的申请")
-        if existing["status"] != "pending":
+        if existing["status"] not in ("pending", "pending_peer"):
             raise ApiError(
                 409,
                 "REQUEST_STATE_CONFLICT",
-                "仅待审批的申请可以撤回",
+                "仅待同事确认或待审批的申请可以撤回",
                 current_status=existing["status"],
             )
         if existing["version"] != body.expected_version:
@@ -417,3 +445,232 @@ def reject_change_request(
         return 200, change_request_out(row)
 
     return run_write(request, scope, key, body.model_dump(mode="json"), operation)
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/change-requests/{request_id}/peer-accept")
+def peer_accept_change_request(
+    request: Request,
+    scope: ReadScope,
+    key: IdempotencyKey,
+    period_id: uuid.UUID,
+    request_id: uuid.UUID,
+    body: ChangeRequestPeerRespond,
+) -> JSONResponse:
+    """Target colleague accepts a ``pending_peer`` shift_swap (may auto-apply if ward allows)."""
+    auto_state: dict[str, Any] = {"try_auto": False, "post_version": 0}
+
+    def _auth_peer(_conn: Conn) -> None:
+        if not scope.principal.is_nurse:
+            raise ApiError(403, "ROLE_FORBIDDEN", "仅换班对象本人可同意或拒绝换班请求")
+        if scope.principal.staff_id is None:
+            raise ApiError(403, "STAFF_BINDING_REQUIRED", "请先完成本人实名绑定")
+
+    def operation(conn: Conn) -> tuple[int, Any]:
+        load_period(conn, scope.ward_id, period_id, lock=False)
+        existing = conn.execute(
+            "SELECT target_staff_id, status, version FROM schedule_change_request "
+            "WHERE id = %s AND period_id = %s FOR UPDATE",
+            (request_id, period_id),
+        ).fetchone()
+        if existing is None:
+            existing = conn.execute(
+                "SELECT target_staff_id, status, version FROM schedule_change_request "
+                "WHERE id = %s AND period_id = %s",
+                (request_id, period_id),
+            ).fetchone()
+        if existing is None:
+            raise ApiError(404, "REQUEST_NOT_FOUND", "没有找到这条换班申请")
+        if existing["target_staff_id"] != scope.principal.staff_id:
+            raise ApiError(403, "FORBIDDEN", "仅指定的换班对象本人可操作对方同意")
+        if existing["status"] != "pending_peer":
+            raise ApiError(
+                409,
+                "REQUEST_STATE_CONFLICT",
+                "该换班申请当前不处于待同事确认状态",
+                current_status=existing["status"],
+            )
+        if int(existing["version"]) != body.expected_version:
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "该申请已被修改，请刷新后重试",
+                current_version=int(existing["version"]),
+            )
+
+        clean_note = body.note.strip() if body.note else None
+        conn.execute(
+            """
+            UPDATE schedule_change_request
+               SET status = 'pending',
+                   peer_responded_by = %s,
+                   peer_responded_at = now(),
+                   peer_note = %s,
+                   version = version + 1
+             WHERE id = %s AND version = %s
+            """,
+            (scope.principal.user_id, clean_note, request_id, body.expected_version),
+        )
+        row = load_change_request_row(conn, request_id)
+        audit.record(
+            conn,
+            request,
+            scope,
+            "change_request.peer_accept",
+            "schedule_change_request",
+            str(request_id),
+            {"peer_note": clean_note},
+        )
+        ward_row = conn.execute(
+            "SELECT swap_auto_approve_enabled FROM ward WHERE id = %s",
+            (scope.ward_id,),
+        ).fetchone()
+        auto_enabled = bool(ward_row and ward_row["swap_auto_approve_enabled"])
+        if not auto_enabled:
+            dispatch_swap_peer_bcc(
+                conn,
+                tenant_id=scope.tenant_id,
+                ward_id=scope.ward_id,
+                req_row=row,
+                event_type="swap_peer_accepted",
+                created_by=scope.principal.user_id,
+            )
+            return 200, change_request_out(row) | {"auto_approve_fallback_reason": None}
+
+        auto_state["try_auto"] = True
+        auto_state["post_version"] = int(row["version"])
+        return 200, change_request_out(row) | {"auto_approve_fallback_reason": None}
+
+    resp = run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_auth_peer,
+    )
+    if resp.headers.get("Idempotent-Replayed") == "true" or not auto_state["try_auto"]:
+        return resp
+
+    db: Database = request.app.state.db
+    approved_body, fallback_reason = attempt_auto_approve_swap(
+        db,
+        request=request,
+        tenant_id=scope.tenant_id,
+        ward_id=scope.ward_id,
+        period_id=period_id,
+        request_id=request_id,
+        expected_version=auto_state["post_version"],
+        actor_user_id=scope.principal.user_id,
+        actor_display_name=scope.principal.display_name,
+    )
+
+    with db.tx_for_scope(scope) as nconn:
+        if approved_body is not None:
+            final_body = approved_body
+        else:
+            row = load_change_request_row(nconn, request_id)
+            dispatch_swap_peer_bcc(
+                nconn,
+                tenant_id=scope.tenant_id,
+                ward_id=scope.ward_id,
+                req_row=row,
+                event_type="swap_peer_accepted",
+                created_by=scope.principal.user_id,
+            )
+            final_body = change_request_out(row) | {"auto_approve_fallback_reason": fallback_reason}
+        nconn.execute(
+            "UPDATE idempotency_record SET body = %s WHERE user_id = %s AND key = %s",
+            (Jsonb(final_body), scope.principal.user_id, key),
+        )
+    return JSONResponse(final_body, status_code=200)
+
+
+@router.post("/wards/{ward_id}/periods/{period_id}/change-requests/{request_id}/peer-decline")
+def peer_decline_change_request(
+    request: Request,
+    scope: ReadScope,
+    key: IdempotencyKey,
+    period_id: uuid.UUID,
+    request_id: uuid.UUID,
+    body: ChangeRequestPeerRespond,
+) -> JSONResponse:
+    """Target colleague declines a ``pending_peer`` shift_swap."""
+
+    def _auth_peer(_conn: Conn) -> None:
+        if not scope.principal.is_nurse:
+            raise ApiError(403, "ROLE_FORBIDDEN", "仅换班对象本人可同意或拒绝换班请求")
+        if scope.principal.staff_id is None:
+            raise ApiError(403, "STAFF_BINDING_REQUIRED", "请先完成本人实名绑定")
+
+    def operation(conn: Conn) -> tuple[int, Any]:
+        load_period(conn, scope.ward_id, period_id, lock=False)
+        existing = conn.execute(
+            "SELECT target_staff_id, status, version FROM schedule_change_request "
+            "WHERE id = %s AND period_id = %s FOR UPDATE",
+            (request_id, period_id),
+        ).fetchone()
+        if existing is None:
+            existing = conn.execute(
+                "SELECT target_staff_id, status, version FROM schedule_change_request "
+                "WHERE id = %s AND period_id = %s",
+                (request_id, period_id),
+            ).fetchone()
+        if existing is None:
+            raise ApiError(404, "REQUEST_NOT_FOUND", "没有找到这条换班申请")
+        if existing["target_staff_id"] != scope.principal.staff_id:
+            raise ApiError(403, "FORBIDDEN", "仅指定的换班对象本人可操作对方拒绝")
+        if existing["status"] != "pending_peer":
+            raise ApiError(
+                409,
+                "REQUEST_STATE_CONFLICT",
+                "该换班申请当前不处于待同事确认状态",
+                current_status=existing["status"],
+            )
+        if int(existing["version"]) != body.expected_version:
+            raise ApiError(
+                409,
+                "VERSION_CONFLICT",
+                "该申请已被修改，请刷新后重试",
+                current_version=int(existing["version"]),
+            )
+        clean_note = body.note.strip() if body.note else None
+        conn.execute(
+            """
+            UPDATE schedule_change_request
+               SET status = 'peer_declined',
+                   peer_responded_by = %s,
+                   peer_responded_at = now(),
+                   peer_note = %s,
+                   version = version + 1
+             WHERE id = %s AND version = %s
+            """,
+            (scope.principal.user_id, clean_note, request_id, body.expected_version),
+        )
+        row = load_change_request_row(conn, request_id)
+        audit.record(
+            conn,
+            request,
+            scope,
+            "change_request.peer_decline",
+            "schedule_change_request",
+            str(request_id),
+            {"peer_note": clean_note},
+        )
+        dispatch_swap_peer_bcc(
+            conn,
+            tenant_id=scope.tenant_id,
+            ward_id=scope.ward_id,
+            req_row=row,
+            event_type="swap_peer_declined",
+            created_by=scope.principal.user_id,
+        )
+        return 200, change_request_out(row)
+
+    return run_write(
+        request,
+        scope,
+        key,
+        body.model_dump(mode="json"),
+        operation,
+        authorize=_auth_peer,
+    )

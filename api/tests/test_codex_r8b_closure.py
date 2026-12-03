@@ -672,10 +672,10 @@ def test_r8b_p1_3_null_granted_by_readonly_restoration(
             assert modes_31[dh_audit_read] == [("write",)], modes_31
             assert modes_31[dh_home_read] == [("write",)], modes_31
 
-        # Upgrade 0031 -> head (0032)!
+        # Upgrade 0031 -> head (0033)!
         migrate.upgrade(owner_url, "head")
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
-            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0032",)
+            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0033",)
             for label, uid, expected in (
                 ("audit-read", dh_audit_read, "read"),
                 ("home-read", dh_home_read, "read"),
@@ -943,11 +943,11 @@ def test_r8b_p1_4_pre_upgrade_0030_same_price_swap_backfill_both_orders(
                     ext_assignment=ext_n,
                 )
 
-        # Upgrade 0030 -> head (0032)!
+        # Upgrade 0030 -> head (0033)!
         migrate.upgrade(owner_url, "head")
 
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
-            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0032",)
+            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0033",)
             bs_row = conn.execute(
                 "SELECT effective_source_version, effective_shift_code, effective_is_night, "
                 "had_zero_delta_transition FROM external_support_billed_state "
@@ -1524,7 +1524,7 @@ def test_r8b_downgrade_0032_guards_and_clean_roundtrip(
         owner_url = cluster.url(OWNER_ROLE, dbname)
         owner_dsn = cluster.dsn(OWNER_ROLE, dbname)
 
-        migrate.upgrade(owner_url, "head")
+        migrate.upgrade(owner_url, "0032")
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
             assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0032",)
             pk_cols_32 = [
@@ -1586,7 +1586,7 @@ def test_r8b_downgrade_0032_guards_and_clean_roundtrip(
                 "work_date",
             ], pk_cols_31
 
-        migrate.upgrade(owner_url, "head")
+        migrate.upgrade(owner_url, "0032")
 
         # Seed tenant/ward/staff for stateful downgrade refusal tests
         with psycopg.connect(owner_dsn, autocommit=True) as conn:

@@ -28,7 +28,7 @@ from nsched_api.privacy_maintenance import (
 from nsched_api.settings import parse_privacy_keys
 
 SCHEMA = "nsched-upgrade-preflight/v1"
-HEAD_REVISION = "0032"
+HEAD_REVISION = "0033"
 REVISIONS = frozenset(
     {
         "0007",
@@ -56,6 +56,7 @@ REVISIONS = frozenset(
         "0029",
         "0030",
         "0031",
+        "0032",
         HEAD_REVISION,
     }
 )
@@ -1433,6 +1434,79 @@ def check_downgrade_preflight(conn: Conn, target_revision: str) -> dict[str, Any
         else:
             has_delta = _has_table(conn, "public.settlement_delta_record")
             has_billed = _has_table(conn, "public.external_support_billed_state")
+
+            # Crossing 0033 -> 0032
+            if cur_num >= 33 and tgt_num < 33:
+                s43_rows = 0
+                if _has_table(conn, "public.leave_request"):
+                    s43_rows += _count(conn, "SELECT count(*) AS n FROM public.leave_request")
+                if _has_table(conn, "public.support_ward_request"):
+                    s43_rows += _count(
+                        conn, "SELECT count(*) AS n FROM public.support_ward_request"
+                    )
+                if _has_column(conn, "app_user", "username"):
+                    s43_rows += _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.app_user "
+                        "WHERE username IS NOT NULL OR password_hash IS NOT NULL "
+                        "OR password_updated_at IS NOT NULL OR failed_login_count > 0 "
+                        "OR locked_until IS NOT NULL",
+                    )
+                if _has_column(conn, "ward", "swap_auto_approve_enabled"):
+                    s43_rows += _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.ward "
+                        "WHERE swap_auto_approve_enabled IS TRUE",
+                    )
+                if _has_column(conn, "schedule_change_request", "auto_approved"):
+                    s43_rows += _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.schedule_change_request "
+                        "WHERE status IN ('pending_peer', 'peer_declined') "
+                        "OR peer_responded_by IS NOT NULL OR peer_responded_at IS NOT NULL "
+                        "OR peer_note IS NOT NULL OR auto_approved IS TRUE",
+                    )
+                if _has_column(conn, "rule_governance_switch", "enforce_strict_monotonic"):
+                    s43_rows += _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.rule_governance_switch "
+                        "WHERE enforce_strict_monotonic IS NOT NULL",
+                    )
+                if _has_table(conn, "public.staff_support_ward"):
+                    s43_rows += _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.staff_support_ward ssw "
+                        "JOIN public.ward sw ON sw.id = ssw.support_ward_id "
+                        "AND sw.tenant_id = ssw.tenant_id "
+                        "WHERE sw.department_id IS DISTINCT FROM ssw.department_id",
+                    )
+                if _has_table(conn, "public.bcc_notification"):
+                    s43_rows += _count(
+                        conn,
+                        "SELECT count(*) AS n FROM public.bcc_notification "
+                        "WHERE event_type IN ("
+                        "'leave_request_approved', 'leave_request_rejected', "
+                        "'swap_peer_requested', 'swap_peer_accepted', "
+                        "'swap_peer_declined', 'swap_auto_approved', "
+                        "'support_request_approved', 'support_request_rejected'"
+                        ")",
+                    )
+                counts["s43_stateful_rows"] = s43_rows
+                if s43_rows > 0:
+                    blockers.append("DOWNGRADE_0033_S43_DATA_EXISTS")
+                    actions.append(
+                        {
+                            "code": "DOWNGRADE_0033_S43_DATA_EXISTS",
+                            "count": s43_rows,
+                            "blocked_operation": "alembic_downgrade_0033_to_0032",
+                            "reconciler_role": "nursing_dept（护理部与数据库管理员）",
+                            "remediation": (
+                                "库中已存在 S43 业务数据（自助请假、跨区支援二级申请、账号密码、"
+                                "换班对方同意/免审批或单调加严开关），降级至 0032 将导致数据丢失，"
+                                "禁止降级；请保持 0033 或从升级前备份恢复。"
+                            ),
+                        }
+                    )
 
             # Crossing 0032 -> 0031
             if cur_num >= 32 and tgt_num < 32:

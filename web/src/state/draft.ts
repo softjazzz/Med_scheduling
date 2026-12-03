@@ -170,6 +170,46 @@ export function setCell(d: Draft, staff: string, index: number, value: string): 
   return make(d.saved, snap, d.dates, [...d.past, current(d)], [], d.baseAssignments);
 }
 
+export interface SwapCellTarget {
+  staff: string;
+  index: number;
+}
+
+/**
+ * S43 AC-04: single-step atomic undoable primary-slot swap between two unlocked cells.
+ * Preserves oncall entries, locks, and baseAssignments; returns original draft on no-op or guard hit.
+ */
+export function swapCells(d: Draft, a: SwapCellTarget, b: SwapCellTarget): Draft {
+  if (a.staff === b.staff && a.index === b.index) return d;
+  const rowA = d.cells[a.staff];
+  const rowB = d.cells[b.staff];
+  if (!rowA || !rowB) return d;
+  if (d.dates[a.index] === undefined || d.dates[b.index] === undefined) return d;
+  if (isLocked(d, a.staff, a.index) || isLocked(d, b.staff, b.index)) return d;
+
+  const valA = rowA[a.index] ?? "";
+  const valB = rowB[b.index] ?? "";
+  if (valA === valB) return d;
+
+  const nextCells: Cells = { ...d.cells };
+  if (a.staff === b.staff) {
+    const nextRow = [...rowA];
+    nextRow[a.index] = valB;
+    nextRow[b.index] = valA;
+    nextCells[a.staff] = nextRow;
+  } else {
+    const nextRowA = [...rowA];
+    const nextRowB = [...rowB];
+    nextRowA[a.index] = valB;
+    nextRowB[b.index] = valA;
+    nextCells[a.staff] = nextRowA;
+    nextCells[b.staff] = nextRowB;
+  }
+
+  const snap: Snapshot = { cells: nextCells, oncall: d.oncall, locks: d.lockKeys };
+  return make(d.saved, snap, d.dates, [...d.past, current(d)], [], d.baseAssignments);
+}
+
 export interface BatchApplyOutcome {
   draft: Draft;
   applied: number;

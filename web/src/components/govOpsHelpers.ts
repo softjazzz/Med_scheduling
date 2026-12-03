@@ -270,6 +270,10 @@ export interface BuildGovernancePutParams {
   whitelist: readonly string[] | null;
   baselineWhitelist: readonly string[] | undefined;
   allowedWardKeys?: readonly string[];
+  strictMonotonic?: {
+    value: boolean | null;
+    dirty: boolean;
+  };
 }
 
 export function buildGovernancePutPayload(params: BuildGovernancePutParams): {
@@ -309,6 +313,14 @@ export function buildGovernancePutPayload(params: BuildGovernancePutParams): {
     if (val !== undefined) {
       payload[key] = val;
     }
+  }
+
+  if (
+    params.role === "nursing_dept" &&
+    params.scopeLevel !== "ward" &&
+    params.strictMonotonic?.dirty
+  ) {
+    payload.enforce_strict_monotonic = params.strictMonotonic.value;
   }
 
   if (
@@ -550,6 +562,12 @@ export const AUDIT_ACTION_TEXT: Record<string, string> = {
   "open_shift.approve": "审批开放班",
   "user.bind_staff": "实名绑定档案",
   "period.create": "新建排班周期",
+  "support_ward_request.create": "发起跨区支援申请",
+  "support_ward_request.approve": "通过跨区支援申请",
+  "support_ward_request.reject": "驳回跨区支援申请",
+  "support_ward_request.withdraw": "撤回跨区支援申请",
+  "auth.change_password": "修改本人登录密码",
+  "auth.admin_set_credentials": "管理员设置账号凭据",
 };
 
 export const AUDIT_TARGET_TYPE_TEXT: Record<string, string> = {
@@ -561,6 +579,7 @@ export const AUDIT_TARGET_TYPE_TEXT: Record<string, string> = {
   user: "用户账号",
   user_org_scope: "组织范围授权",
   staff_support_ward: "跨区支援授权",
+  support_ward_request: "跨区支援申请",
   shift_type: "病区班种",
   rule_set: "规则集",
   roster: "班表版本",

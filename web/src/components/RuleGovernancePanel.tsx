@@ -33,13 +33,18 @@ import type {
   GovernanceKey,
   GovernanceScopeLevel,
   OrgTreeResponse,
-  ScopeRuleGovernanceResponse,
 } from "../api/s42bTypes";
+import type {
+  S43RuleGovernanceResponse,
+  S43ScopeRuleGovernanceResponse,
+  StrictBoundEntry,
+} from "../api/s43bTypes";
 import type { RuleGovernanceResponse } from "../api/types";
 import { useSession } from "../context";
 import { GOVERNANCE_SOURCE_TEXT } from "../labels";
 import { errorText } from "../useLoad";
 import "./gov-ops.css";
+import "./s43b.css";
 import {
   buildGovernancePutPayload,
   canEditGovernanceScope,
@@ -48,6 +53,7 @@ import {
   hasMultiLevelGovernanceRead,
   isWhitelistChanged,
 } from "./govOpsHelpers";
+import { checkLocalStrictBoundViolation, formatStrictBoundHint } from "./s43bHelpers";
 
 interface Props {
   wardGov: RuleGovernanceResponse;
@@ -91,7 +97,7 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
 
   const [orgTree, setOrgTree] = useState<OrgTreeResponse | null>(null);
   const [treeLoading, setTreeLoading] = useState(false);
-  const [scopeGov, setScopeGov] = useState<ScopeRuleGovernanceResponse | null>(null);
+  const [scopeGov, setScopeGov] = useState<S43ScopeRuleGovernanceResponse | null>(null);
   const [scopeLoading, setScopeLoading] = useState(false);
   const [scopeError, setScopeError] = useState<string | null>(null);
 
@@ -99,6 +105,9 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
   const [govDirtyKeys, setGovDirtyKeys] = useState<Set<GovernanceKey>>(new Set());
   const [govResetKeys, setGovResetKeys] = useState<Set<GovernanceKey>>(new Set());
   const [govWhitelist, setGovWhitelist] = useState<string[] | null>(null);
+  const [strictDraft, setStrictDraft] = useState<boolean | null>(null);
+  const [strictDirty, setStrictDirty] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [govSaving, setGovSaving] = useState(false);
 
   // Reset back to current ward whenever active ward changes
@@ -144,7 +153,7 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
       setScopeLoading(true);
       setScopeError(null);
       try {
-        const resp = await api.get<ScopeRuleGovernanceResponse>(
+        const resp = await api.get<S43ScopeRuleGovernanceResponse>(
           `/rule-governance/scopes/${level}/${sid}`,
         );
         setScopeGov(resp);
@@ -185,6 +194,15 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
       : (scopeGov?.version ?? 0);
   const activeScopeId = scopeLevel === "ward" ? session.ward.id : selectedScopeId;
 
+  const wardGovS43 = wardGov as S43RuleGovernanceResponse;
+  const activeStrictEnforced = Boolean(
+    scopeLevel === "ward"
+      ? wardGovS43.strict_monotonic_enforced
+      : scopeGov?.strict_monotonic_enforced,
+  );
+  const activeStrictBounds: Record<string, StrictBoundEntry> =
+    (scopeLevel === "ward" ? wardGovS43.strict_bounds : scopeGov?.strict_bounds) ?? {};
+
   // Sync draft state whenever active governance source updates
   useEffect(() => {
     if (scopeLevel !== "ward" && !scopeGov) return;
@@ -197,6 +215,9 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
     setGovDirtyKeys(new Set());
     setGovResetKeys(new Set());
     setGovWhitelist(activeBaselineWhitelist ? [...activeBaselineWhitelist] : null);
+    setStrictDraft(scopeLevel === "ward" ? null : (scopeGov?.enforce_strict_monotonic ?? null));
+    setStrictDirty(false);
+    setSaveError(null);
   }, [scopeLevel, wardGov, scopeGov, activeEffective, activeBaselineWhitelist]);
 
   const canEditCurrent = useMemo(
@@ -303,6 +324,10 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
         whitelist: govWhitelist,
         baselineWhitelist: activeBaselineWhitelist,
         allowedWardKeys: wardGov.ward_overridable_keys,
+        strictMonotonic: {
+          value: strictDraft,
+          dirty: strictDirty,
+        },
       }),
     [
       activeVersion,
@@ -314,6 +339,8 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
       govWhitelist,
       activeBaselineWhitelist,
       wardGov.ward_overridable_keys,
+      strictDraft,
+      strictDirty,
     ],
   );
 
@@ -324,8 +351,9 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
       return;
     }
     setGovSaving(true);
+    setSaveError(null);
     try {
-      const saved = await api.put<ScopeRuleGovernanceResponse>(
+      const saved = await api.put<S43ScopeRuleGovernanceResponse>(
         `/rule-governance/scopes/${scopeLevel}/${activeScopeId}`,
         builtPayload.payload,
       );
@@ -336,13 +364,22 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
       await onWardGovReload();
     } catch (err) {
       if (err instanceof ApiError && err.code === "VERSION_CONFLICT") {
-        message.error("规则治理配置已被他人修改，已刷新最新配置，请重试");
+        const msg = "规则治理配置已被他人修改，已刷新最新配置，请重试";
+        setSaveError(msg);
+        message.error(msg);
         if (scopeLevel !== "ward") {
           await loadScopeGov(scopeLevel, activeScopeId);
         }
         await onWardGovReload();
+      } else if (err instanceof ApiError && err.code === "GOVERNANCE_CANNOT_LOOSEN") {
+        const details = err.errors.map((e) => e.message).filter(Boolean).join("；");
+        const msg = details ? `${err.display}（${details}）` : err.display;
+        setSaveError(msg);
+        message.error(msg);
       } else {
-        message.error(errorText(err));
+        const msg = errorText(err);
+        setSaveError(msg);
+        message.error(msg);
       }
     } finally {
       setGovSaving(false);
@@ -391,6 +428,11 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
                 <Tag color="green">可编辑</Tag>
               ) : (
                 <Tag>只读</Tag>
+              )}
+              {!isNurse && activeStrictEnforced && (
+                <Tag color="orange" icon={<LockOutlined />} data-testid="gov-strict-active-badge">
+                  上层只能加严
+                </Tag>
               )}
               {!isNurse && activeEffectiveWhitelist && (
                 <Typography.Text type="secondary">
@@ -462,6 +504,79 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
                 <Alert type="error" showIcon className="mb" title={scopeError} />
               )}
 
+              {saveError && (
+                <Alert
+                  type="error"
+                  showIcon
+                  closable
+                  onClose={() => setSaveError(null)}
+                  className="mb"
+                  data-testid="gov-save-error-alert"
+                  title={saveError}
+                />
+              )}
+
+              {!isNurse && (
+                <div
+                  className={`s43b-strict-banner${activeStrictEnforced ? " is-enforced" : ""}`}
+                  data-testid="gov-strict-monotonic-bar"
+                >
+                  <Space size={8} wrap align="center">
+                    <LockOutlined />
+                    <Typography.Text strong>上层规则只能加严</Typography.Text>
+                    <Tag
+                      color={activeStrictEnforced ? "orange" : "default"}
+                      data-testid="gov-strict-status-tag"
+                    >
+                      {activeStrictEnforced ? "已启用严格模式" : "未启用"}
+                    </Tag>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      开启后下级节点不可放宽治理参数，且非护理部不可删改国家/院级规则
+                    </Typography.Text>
+                  </Space>
+                  <Space size={8} wrap align="center">
+                    {isNursingDept && canEditCurrent && scopeLevel !== "ward" ? (
+                      <>
+                        <Switch
+                          size="small"
+                          checked={
+                            strictDirty
+                              ? Boolean(strictDraft)
+                              : scopeGov?.enforce_strict_monotonic !== null &&
+                                  scopeGov?.enforce_strict_monotonic !== undefined
+                                ? Boolean(scopeGov.enforce_strict_monotonic)
+                                : activeStrictEnforced
+                          }
+                          onChange={(checked) => {
+                            setStrictDraft(checked);
+                            setStrictDirty(true);
+                          }}
+                          aria-label="上层规则只能加严"
+                          data-testid="gov-strict-monotonic-switch"
+                        />
+                        {scopeGov?.enforce_strict_monotonic !== null &&
+                          scopeGov?.enforce_strict_monotonic !== undefined && (
+                            <Button
+                              size="small"
+                              type="link"
+                              style={{ padding: 0 }}
+                              onClick={() => {
+                                setStrictDraft(null);
+                                setStrictDirty(true);
+                              }}
+                              data-testid="gov-reset-enforce_strict_monotonic"
+                            >
+                              恢复继承
+                            </Button>
+                          )}
+                      </>
+                    ) : (
+                      <Tag>不可下放</Tag>
+                    )}
+                  </Space>
+                </div>
+              )}
+
               {scopeLevel !== "ward" && scopeLoading ? (
                 <div style={{ textAlign: "center", padding: 24 }}>
                   <Spin />
@@ -478,6 +593,8 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
                         (isNursingDept || (scopeLevel === "ward" && !locked));
                       const localOverridden = hasLocalOverride(item.key, entry);
                       const pendingReset = govResetKeys.has(item.key);
+                      const strictBound = activeStrictBounds[item.key];
+                      const strictViolated = checkLocalStrictBoundViolation(val, strictBound);
                       return (
                         <div key={item.key} className="governance-item" data-gov-key={item.key}>
                           <div className="governance-item-head">
@@ -554,6 +671,15 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
                                 </Tooltip>
                               )}
                           </div>
+                          {!isNurse && strictBound && (
+                            <div
+                              className={`s43b-strict-bound-hint${strictViolated ? " is-violated" : ""}`}
+                              data-testid={`gov-strict-bound-${item.key}`}
+                            >
+                              {formatStrictBoundHint(strictBound, item.unit)}
+                              {strictViolated ? "（已宽松于上级，保存将被拦截）" : ""}
+                            </div>
+                          )}
                           {editable && localOverridden && (
                             <div className="gov-item-footer">
                               {pendingReset ? (
@@ -598,14 +724,15 @@ export function RuleGovernancePanel({ wardGov, onWardGovReload }: Props) {
                           disabled={
                             govDirtyKeys.size === 0 &&
                             govResetKeys.size === 0 &&
-                            !whitelistChanged
+                            !whitelistChanged &&
+                            !strictDirty
                           }
                           onClick={() => void saveGovernance()}
                           data-testid="gov-save-btn"
                         >
                           保存治理配置
                         </Button>
-                        {(govDirtyKeys.size > 0 || govResetKeys.size > 0 || whitelistChanged) && (
+                        {(govDirtyKeys.size > 0 || govResetKeys.size > 0 || whitelistChanged || strictDirty) && (
                           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                             {govResetKeys.size > 0
                               ? `含 ${govResetKeys.size} 项将恢复上级继承（传 null）`

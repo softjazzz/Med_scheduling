@@ -6,6 +6,7 @@ import {
   CloseOutlined,
   CopyOutlined,
   DownloadOutlined,
+  PictureOutlined,
   PlusOutlined,
   PrinterOutlined,
   RedoOutlined,
@@ -13,6 +14,7 @@ import {
   RollbackOutlined,
   SaveOutlined,
   SendOutlined,
+  SwapOutlined,
   ThunderboltOutlined,
   UndoOutlined,
 } from "@ant-design/icons";
@@ -55,8 +57,10 @@ import { CrossWeekCopyModal } from "../components/CrossWeekCopyModal";
 import { InsightTabs } from "../components/InsightTabs";
 import { MonthlyRosterView } from "../components/MonthlyRosterView";
 import { type NewPeriod, PeriodModal } from "../components/PeriodModal";
+import { QuickSwapModal } from "../components/QuickSwapModal";
 import { JobProgress, JobResult } from "../components/ResultPanel";
 import { type BatchRange, type GridRow, RosterGrid } from "../components/RosterGrid";
+import { exportRosterPng } from "../components/rosterPngExport";
 import { SmartSolveDrawer } from "../components/SmartSolveDrawer";
 import { SwimlaneGrid } from "../components/SwimlaneGrid";
 import { useSession, wardPath } from "../context";
@@ -73,6 +77,8 @@ import {
   redo,
   setCell,
   setCellOncall,
+  swapCells,
+  type SwapCellTarget,
   toggleLock,
   undo,
 } from "../state/draft";
@@ -163,6 +169,8 @@ export function Workbench() {
   const [viewMode, setViewMode] = useState<ViewMode>("staff");
   const [sortMode, setSortMode] = useState<SortMode>("code");
   const [appearance, setAppearance] = useState<CardAppearance>(() => loadAppearance());
+  const [quickSwapOpen, setQuickSwapOpen] = useState(false);
+  const [exportingPng, setExportingPng] = useState(false);
 
   const updateAppearance = useCallback((next: CardAppearance) => {
     setAppearance(next);
@@ -885,6 +893,53 @@ export function Workbench() {
   const holidays = useMemo(() => new Set(period?.holidays ?? []), [period]);
   const lockedFn = useCallback((code: string, index: number) => (draft ? isLocked(draft, code, index) : false), [draft]);
 
+  const handleQuickSwap = useCallback(
+    (a: SwapCellTarget, b: SwapCellTarget) => {
+      setDraft((d) => {
+        if (!d) return d;
+        const next = swapCells(d, a, b);
+        return next === d ? d : next;
+      });
+      message.success("已快捷对调并写入草稿，正在由服务端校验规则；支持一键撤销");
+    },
+    [message],
+  );
+
+  const handleExportPng = useCallback(
+    async (viewedPublished: boolean) => {
+      if (!roster || !draft || !period) return;
+      setExportingPng(true);
+      try {
+        const effectiveViolations = validation ? validation.hard_violations : roster.hard_violations;
+        const result = await exportRosterPng({
+          wardName: session.ward.name,
+          startDate: period.start_date,
+          endDate: period.end_date,
+          version: roster.version,
+          published: viewedPublished,
+          hardViolations: effectiveViolations,
+          dirty: draft.dirty,
+          rows,
+          dates: roster.dates,
+          holidays,
+          cells: draft.cells,
+          oncallByCell: draft.oncall,
+          shifts,
+        });
+        message.success(
+          result.isDraft
+            ? `已导出班表图片（含草案水印）：${result.filename}`
+            : `已导出正式班表图片：${result.filename}`,
+        );
+      } catch (err) {
+        message.error(errorText(err));
+      } finally {
+        setExportingPng(false);
+      }
+    },
+    [roster, draft, period, validation, session.ward.name, rows, holidays, shifts, message],
+  );
+
   // -- render ------------------------------------------------------------------------------
 
   if (periodsQ.loading && !periodsQ.data) return <Spin />;
@@ -1148,6 +1203,14 @@ export function Workbench() {
                 导出 Excel
               </Button>
               <Button
+                icon={<PictureOutlined />}
+                loading={exportingPng}
+                data-testid="export-png-btn"
+                onClick={() => void handleExportPng(Boolean(viewed.published))}
+              >
+                导出图片
+              </Button>
+              <Button
                 icon={<PrinterOutlined />}
                 onClick={() => window.open(`#/print/${session.ward.id}/${period?.id}/${roster.version}`, "_blank")}
               >
@@ -1192,6 +1255,19 @@ export function Workbench() {
                     ]}
                   />
                   <CardAppearancePopover value={appearance} onChange={updateAppearance} />
+                  {editable && rosterReady && (
+                    <Button
+                      size="small"
+                      icon={<SwapOutlined />}
+                      data-testid="workbench-quick-swap-btn"
+                      onClick={() => {
+                        setEditor(null);
+                        setQuickSwapOpen(true);
+                      }}
+                    >
+                      快捷对调
+                    </Button>
+                  )}
                 </>
               )}
             </Space>
@@ -1484,6 +1560,22 @@ export function Workbench() {
               if (res.version !== null) setViewing(res.version);
             })();
           }}
+        />
+      )}
+
+      {rosterReady && draft && roster && pbase && editable && (
+        <QuickSwapModal
+          open={quickSwapOpen}
+          onClose={() => setQuickSwapOpen(false)}
+          wardId={session.ward.id}
+          pbase={pbase}
+          draft={draft}
+          roster={roster}
+          rows={rows}
+          shifts={shifts}
+          initialCell={selected}
+          published={isPublished}
+          onConfirmSwap={handleQuickSwap}
         />
       )}
 

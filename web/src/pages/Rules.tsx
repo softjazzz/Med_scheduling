@@ -6,6 +6,7 @@ import {
   DeleteOutlined,
   EditOutlined,
   HistoryOutlined,
+  LockOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
 import {
@@ -25,7 +26,8 @@ import {
 } from "antd";
 import { useState } from "react";
 
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
+import type { S43RuleGovernanceResponse } from "../api/s43bTypes";
 import type {
   RuleAttention,
   RuleEntry,
@@ -41,6 +43,7 @@ import { RuleEditor } from "../components/rule-editor/RuleEditor";
 import { RulePresetChips } from "../components/rule-editor/RulePresetChips";
 import { ShiftTransitionBuilder } from "../components/rule-editor/ShiftTransitionBuilder";
 import { RuleGovernancePanel } from "../components/RuleGovernancePanel";
+import { isUpperRuleLocked } from "../components/s43bHelpers";
 import { useSession, wardPath } from "../context";
 import {
   ATTENTION_TEXT,
@@ -86,7 +89,8 @@ export function Rules() {
   const [versions, setVersions] = useState<RuleSetVersionSummary[]>([]);
   const [viewing, setViewing] = useState<RuleSet | null>(null);
 
-  const gov = govQ.data;
+  const gov = govQ.data as S43RuleGovernanceResponse | undefined;
+  const strictMonotonicEnforced = Boolean(gov?.strict_monotonic_enforced);
   const rules = ruleSetQ.data?.rules ?? [];
   const version = ruleSetQ.data?.version ?? 0;
   const emptyWard = shiftsQ.data !== undefined && shiftsQ.data.length === 0;
@@ -130,7 +134,11 @@ export function Rules() {
           await saveRules(rules.filter((r) => r.rule.id !== entry.rule.id), `删除规则：${entry.rule.business_label}`);
           message.success("已删除");
         } catch (err) {
-          message.error(errorText(err));
+          if (err instanceof ApiError && err.code === "UPPER_RULE_LOCKED") {
+            message.error("已启用「上层规则只能加严」，仅护理部可修改或删除国家/院级规则");
+          } else {
+            message.error(errorText(err));
+          }
         }
       },
     });
@@ -152,7 +160,11 @@ export function Rules() {
       message.success(`已把第 ${v} 版恢复为新版本`);
       setHistoryOpen(false);
     } catch (err) {
-      message.error(errorText(err));
+      if (err instanceof ApiError && err.code === "UPPER_RULE_LOCKED") {
+        message.error("已启用「上层规则只能加严」，恢复该历史版本会修改已锁定的国家/院级规则，仅护理部可操作");
+      } else {
+        message.error(errorText(err));
+      }
     }
   };
 
@@ -183,6 +195,16 @@ export function Rules() {
           onWardGovReload={async () => {
             await govQ.reload();
           }}
+        />
+      )}
+
+      {strictMonotonicEnforced && session.me.role !== "nursing_dept" && session.me.role !== "nurse" && (
+        <Alert
+          type="info"
+          showIcon
+          className="mb"
+          data-testid="rules-upper-locked-banner"
+          title="已启用「上层规则只能加严」：国家与院级规则已锁定，仅护理部可修改或删除；本病区仍可新增更严格的科室或个人规则。"
         />
       )}
 
@@ -289,12 +311,30 @@ export function Rules() {
                     },
                     {
                       title: "来源",
-                      render: (_, r) => (
-                        <div>
-                          <div>{SOURCE_LEVEL_TEXT[r.meta.source_level]}</div>
-                          <div className="muted">{ORIGIN_TEXT[r.meta.origin ?? "manual"]}</div>
-                        </div>
-                      ),
+                      render: (_, r) => {
+                        const lockedUpper = isUpperRuleLocked(
+                          r.meta.source_level,
+                          strictMonotonicEnforced,
+                          session.me.role,
+                        );
+                        return (
+                          <div>
+                            <Space size={4} wrap>
+                              <span>{SOURCE_LEVEL_TEXT[r.meta.source_level]}</span>
+                              {lockedUpper && (
+                                <Tag
+                                  color="orange"
+                                  icon={<LockOutlined />}
+                                  data-testid={`rule-upper-lock-tag-${r.rule.id}`}
+                                >
+                                  上层锁定
+                                </Tag>
+                              )}
+                            </Space>
+                            <div className="muted">{ORIGIN_TEXT[r.meta.origin ?? "manual"]}</div>
+                          </div>
+                        );
+                      },
                     },
                     {
                       title: "理由",
@@ -340,23 +380,41 @@ export function Rules() {
                       ? [
                           {
                             title: "操作",
-                            render: (_: unknown, r: RuleEntry) => (
-                              <Space>
-                                <Button
-                                  size="small"
-                                  icon={<EditOutlined />}
-                                  aria-label={`修改 ${r.rule.business_label}`}
-                                  onClick={() => setEditor({ open: true, editing: r, initial: null })}
-                                />
-                                <Button
-                                  size="small"
-                                  danger
-                                  icon={<DeleteOutlined />}
-                                  aria-label={`删除 ${r.rule.business_label}`}
-                                  onClick={() => remove(r)}
-                                />
-                              </Space>
-                            ),
+                            render: (_: unknown, r: RuleEntry) => {
+                              const lockedUpper = isUpperRuleLocked(
+                                r.meta.source_level,
+                                strictMonotonicEnforced,
+                                session.me.role,
+                              );
+                              const lockTip = lockedUpper
+                                ? "已启用「上层规则只能加严」，仅护理部可修改或删除国家/院级规则"
+                                : undefined;
+                              return (
+                                <Space>
+                                  <Tooltip title={lockTip}>
+                                    <Button
+                                      size="small"
+                                      icon={<EditOutlined />}
+                                      disabled={lockedUpper}
+                                      aria-label={`修改 ${r.rule.business_label}`}
+                                      data-testid={`rule-edit-btn-${r.rule.id}`}
+                                      onClick={() => setEditor({ open: true, editing: r, initial: null })}
+                                    />
+                                  </Tooltip>
+                                  <Tooltip title={lockTip}>
+                                    <Button
+                                      size="small"
+                                      danger
+                                      icon={<DeleteOutlined />}
+                                      disabled={lockedUpper}
+                                      aria-label={`删除 ${r.rule.business_label}`}
+                                      data-testid={`rule-delete-btn-${r.rule.id}`}
+                                      onClick={() => remove(r)}
+                                    />
+                                  </Tooltip>
+                                </Space>
+                              );
+                            },
                           },
                         ]
                       : []),

@@ -281,22 +281,104 @@ def get_cover_candidates(
 
 @router.get("/wards/{ward_id}/periods/{period_id}/swap-candidates")
 def get_swap_candidates(
-    scope: ManagerReadScope,
+    scope: ReadScope,
     period_id: uuid.UUID,
     db: Annotated[Database, Depends(database)],
-    staff: Annotated[str, Query(max_length=64)],
     day: Annotated[date, Query(alias="date")],
+    staff: Annotated[str | None, Query(max_length=64)] = None,
 ) -> dict[str, Any]:
-    """Who can swap shifts with ``staff`` on ``date`` without breaking a hard rule (AC-13)."""
+    """Who can swap shifts with ``staff`` on ``date`` without breaking a hard rule (S10/S43).
+
+    Bound nurses may query compliant swap colleagues for themselves on published rosters only
+    (strictly masked, excluding cross-ward float-out/external-support slots).
+    """
+    day_iso = day.isoformat()
+    ward_str = str(scope.ward_id)
+
+    def _compute(conn: Conn, period: dict[str, Any], base: dict[str, Any], target_code: str):
+        if target_code not in base["cells"]:
+            raise ApiError(404, "STAFF_NOT_FOUND", "班表中没有这名人员")
+        active_staff = load_staff(conn, scope.ward_id, include_archived=False)
+        shift_by_code = {
+            str(s["code"]): s for s in load_shift_types(conn, scope.ward_id, include_archived=True)
+        }
+        dates = period_dates(period["start_date"], period["end_date"])
+        base_assignments = version_assignments(base, dates, scope.ward_id, shift_by_code, conn=conn)
+        excluded_codes: set[str] = set()
+        for item in base_assignments:
+            if str(item.get("date")) != day_iso or str(item.get("slot") or "primary") != "primary":
+                continue
+            if item.get("is_external_support"):
+                excluded_codes.add(str(item["staff"]))
+                continue
+            srv = item.get("service_scope")
+            if (
+                isinstance(srv, dict)
+                and srv.get("level") == "ward"
+                and str(srv.get("id") or "")
+                and str(srv.get("id")) != ward_str
+            ):
+                excluded_codes.add(str(item["staff"]))
+        staff_info = {
+            str(s["code"]): {"staff_id": str(s["id"]), "staff_name": str(s["name"])}
+            for s in active_staff
+        }
+        problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
+        roster = cells_to_roster(base["cells"], period["start_date"])
+        return swap_candidates(
+            problem,
+            roster,
+            day,
+            target_code,
+            excluded_staff=excluded_codes,
+            staff_info=staff_info,
+        ) | {"version": base["version"]}
+
+    if scope.principal.is_nurse:
+        if scope.principal.staff_id is None:
+            raise ApiError(403, "STAFF_BINDING_REQUIRED", "请先完成本人实名绑定后再查询换班同事")
+        with db.tx_for_scope(scope) as conn:
+            period = load_period(conn, scope.ward_id, period_id)
+            _in_period(period, day)
+            if period.get("published_version") is None:
+                raise ApiError(
+                    409, "PERIOD_NOT_PUBLISHED", "该周期尚未发布班表，暂不能查询合规换班同事"
+                )
+            me_row = conn.execute(
+                "SELECT code FROM staff WHERE id = %s AND ward_id = %s AND archived_at IS NULL",
+                (scope.principal.staff_id, scope.ward_id),
+            ).fetchone()
+            if me_row is None:
+                raise ApiError(403, "FORBIDDEN", "本人不在该病区在册名单中")
+            own_code = str(me_row["code"])
+            if staff is not None and staff.strip() and staff.strip() != own_code:
+                raise ApiError(403, "FORBIDDEN", "仅可查询本人的合规换班同事")
+            pub_ver = int(period["published_version"])
+
+        # Evaluate hard rules (including colleagues' confidential pregnancy night bans) in a
+        # controlled read-only worker tx; return only the masked candidate whitelist.
+        with db.tx(
+            scope.tenant_id,
+            read_ward_ids=(scope.ward_id,),
+            actor_role="worker",
+        ) as wconn:
+            wperiod = load_period(wconn, scope.ward_id, period_id)
+            base = load_version(wconn, period_id, pub_ver)
+            return _compute(wconn, wperiod, base, own_code)
+
+    if not staff or not staff.strip():
+        raise ApiError(
+            422,
+            "VALIDATION_FAILED",
+            "请指定人员代号",
+            errors=[{"path": "staff", "message": "管理角色查询换班同事必须提供 staff 参数"}],
+        )
+    target_code = staff.strip()
     with db.tx_for_scope(scope) as conn:
         period = load_period(conn, scope.ward_id, period_id)
         _in_period(period, day)
         base = _base_roster(conn, period)
-        problem = validated(build(conn, scope.ward_id, period), "请先修正配置")
-    if staff not in base["cells"]:
-        raise ApiError(404, "STAFF_NOT_FOUND", "班表中没有这名人员")
-    roster = cells_to_roster(base["cells"], period["start_date"])
-    return swap_candidates(problem, roster, day, staff) | {"version": base["version"]}
+        return _compute(conn, period, base, target_code)
 
 
 @router.post("/wards/{ward_id}/periods/{period_id}/swaps")

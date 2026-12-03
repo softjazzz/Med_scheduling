@@ -494,10 +494,10 @@ def test_r7b_item5_null_granted_by_delegation_cleanup_preservation_and_preflight
                 f"Expected 0030 to miss both NULL granted_by copies: {leaked_on_30}"
             )
 
-        # Upgrade 0030 -> head (0032)!
+        # Upgrade 0030 -> head (0033)!
         migrate.upgrade(owner_url, "head")
         with psycopg.connect(owner_dsn, autocommit=True) as conn:
-            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0032",)
+            assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0033",)
 
             # (a1) & (a2) MUST be removed!
             for label, uid in (("exact-null", dh_exact), ("renewed-null", dh_renewed)):

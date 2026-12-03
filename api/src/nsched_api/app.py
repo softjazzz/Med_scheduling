@@ -23,6 +23,7 @@ from nsched_api.routes import (
     ai_internal,
     ai_previews,
     approvals,
+    auth,
     change_requests,
     dashboard,
     history,
@@ -31,6 +32,7 @@ from nsched_api.routes import (
     jobs,
     joint_solve,
     leave_coverage,
+    leave_requests,
     ledgers,
     me,
     mobile,
@@ -48,6 +50,7 @@ from nsched_api.routes import (
     shift_types,
     staff,
     staff_import,
+    support_requests,
     templates,
     wards,
 )
@@ -109,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(TraceMiddleware)
     errors.install(app)
     for module in (
+        auth,
         me,
         org,
         wards,
@@ -121,6 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         templates,
         periods,
         leave_coverage,
+        leave_requests,
         change_requests,
         open_shifts,
         notifications,
@@ -131,6 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mobile,
         jobs,
         joint_solve,
+        support_requests,
         rosters,
         ledgers,
         approvals,

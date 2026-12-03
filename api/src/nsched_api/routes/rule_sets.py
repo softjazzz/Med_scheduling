@@ -18,10 +18,16 @@ from nsched_api.db import Conn, Database
 from nsched_api.domain.config import load_shift_types
 from nsched_api.domain.privacy import rule_for_person
 from nsched_api.domain.rule_catalog import CATALOG
+from nsched_api.domain.rule_governance import resolve_effective_governance
 from nsched_api.domain.rule_memory import attention, for_period, stamp
 from nsched_api.domain.rule_privacy import hydrate_version, pack_version, requires_private_storage
 from nsched_api.domain.rule_text import describe
-from nsched_api.domain.rules import RuleEntry, head_entries, validate_entries
+from nsched_api.domain.rules import (
+    RuleEntry,
+    check_upper_rules_locked,
+    head_entries,
+    validate_entries,
+)
 from nsched_api.domain.wards import lock_config
 from nsched_api.errors import ApiError
 from nsched_api.idempotency import IdempotencyKey, run_write
@@ -117,6 +123,11 @@ def save_rule_set(
 ) -> tuple[int, list[dict[str, Any]]]:
     """Validate and append a new version; returns (version, warnings)."""
     lock_config(conn, scope.ward_id)
+    if scope.principal.role != "nursing_dept":
+        gov = resolve_effective_governance(conn, scope.tenant_id, scope.ward_id)
+        if gov["strict_monotonic_enforced"]:
+            _head_ver, prev_entries = head_entries(conn, scope.ward_id, private=True)
+            check_upper_rules_locked(prev_entries, entries)
     errors, warnings = validate_entries(conn, scope.ward_id, entries)
     if errors:
         only_reasons = all(e["code"] == "RULE_REASON_REQUIRED" for e in errors)
